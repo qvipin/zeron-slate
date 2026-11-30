@@ -604,9 +604,30 @@ local function Composer(): Node
 		local s = open()
 		return if s and s.todos then s.todos else {}
 	end)
+	-- What runs behind it: this chat's subagents (the open chat's: its
+	-- transcript is the session shown), the chats a Zeron chat started
+	-- under it, and the processes it left running.
 	local tasks = ui.computed(function(): { any }
+		local out: { any } = {}
+		local shown = store.session:get()
+		local id = session_id:get()
+		if shown and id and shown.id == id then
+			out = lanes.tasks(id)
+		end
+		local first_ended = #out + 1
+		for i, t in out do
+			if t.ended then
+				first_ended = i
+				break
+			end
+		end
+		-- (Processes after the subagents that run, before those that ended.)
 		local s = open()
-		return if s and s.tasks then s.tasks else {}
+		for _, t in (if s and s.tasks then s.tasks else {}) do
+			table.insert(out, first_ended, t)
+			first_ended += 1
+		end
+		return out
 	end)
 	-- Its Cloud machine, on a chat that has one: its state and its alert.
 	local machine = CloudTray.bind {
@@ -1546,6 +1567,13 @@ local function Composer(): Node
 			end,
 			todos = todos,
 			tasks = tasks,
+			-- A subagent's row opens it, a tab of the session's panel.
+			on_open_task = function(ref: string)
+				local id = session_id:peek()
+				if id then
+					lanes.open_task(id, ref)
+				end
+			end,
 			-- What a subagent asks, answered on its row.
 			on_answer_task = function(ref: string, answer: string)
 				local id = session_id:peek()
