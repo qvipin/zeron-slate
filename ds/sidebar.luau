@@ -5141,7 +5141,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 	local usage: Node? = nil
 	-- (The usage strip's measured width.)
 	local strip_w = ui.use_state(0)
-	if props.user then
+	-- (Built in a function of its own: its locals on top of this one's pass
+	-- Luau's 200 registers a function, and the file fails to load.)
+	if props.user then (function()
 		-- Slate: each signed-in harness's plan, as Paseo shows them: its mark,
 		-- a pill of what's left of its week, that percent, exact ("wk"). The account in use (or
 		-- the first). Its session and week both in the tooltip.
@@ -5481,7 +5483,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 		else
 			foot = you
 		end
-	end
+	end)() end
 
 	-- The rail: an island of the menus' glass at the window's bottom left
 	-- (as the title bar's island at its top), its icons in a column: new
