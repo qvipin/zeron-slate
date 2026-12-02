@@ -68,6 +68,8 @@ local recipe = ui.variants {
 		},
 		-- Open, not selected: the hover wash, held.
 		{ current = true, selected = false, depth = "flat", bg = "$hover" },
+		-- Slate: raised too (the sidebar's Activity cards), the same wash.
+		{ current = true, selected = false, depth = "raised", bg = "$hover" },
 	},
 	defaults = { kind = "plain", interactive = false, selected = false, current = false, depth = "raised" },
 }

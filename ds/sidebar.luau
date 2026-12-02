@@ -1641,7 +1641,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					subagents_pill(function(): number
 						return cur().subagents or 0
 					end),
-					if s.pr then ui.show(details.pr, pr_badge(s.pr)) else nil,
+					-- (Its pull request as it stands now: one opened after the
+					-- row was made shows, as the foot's height already counts it.)
+					ui.show(function(): boolean
+						return details.pr:get() and cur().pr ~= nil
+					end, function(): Node
+						return ui.presence(function(): string
+							local pr = cur().pr
+							return if pr then `{pr.number}:{pr.state or ""}` else ""
+						end, function(_: string): Node
+							local pr = cur().pr
+							return if pr then pr_badge(pr) else ui.div {}
+						end, { shrink = 0 })
+					end),
 					ui.show(details.harness, ui.div { shrink = 0, agent(s, strong, cur) }),
 				}
 			)
@@ -1653,7 +1665,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				pt = ui.raw(FEED_PAD, "T3's card inset"),
 				opacity = function(): number
 					local st = cur().status
-					return if not strong() and st ~= nil and QUIET_NOW[st] and not hovered:get() then 0.7 else 1
+					return if not strong() and st ~= nil and QUIET_NOW[st] and not hovered:get() and not editing() then 0.7 else 1
 				end,
 				meta,
 				head,
@@ -3158,7 +3170,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		if act then
 			-- Slate: a hairline between pinned and the rest (T3 Code's pinned
 			-- divider, SidebarListMarkers' SidebarDragBoundary).
-			if #pins > 0 then
+			if #pins > 0 and feed then
 				add({ kind = "rule", key = "rule:pinned", place = "regular", chain = {}, base = function(): number
 					return RULE
 				end })
@@ -3172,7 +3184,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- next change.)
 			local now_t = os.time()
 			local function settled(s: Session): boolean
-				if s.status ~= nil then
+				-- (Never the one open: it stays in view, as the groups keep it.)
+				if s.status ~= nil or s.id == open_id then
 					return false
 				end
 				local pr = s.pr
