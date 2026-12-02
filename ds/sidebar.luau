@@ -3027,7 +3027,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	}
 	type Shape = { items: { Item }, at: { [string]: number }, counts: { [string]: number } }
 	-- Slate: the rank a chat under way holds in Activity's list while it
-	-- stays in place (`working_shelf` off), by its id.
+	-- stays in place (`working_shelf` off), by its id. Made afresh each
+	-- build from the last one's, so only chats still under way in Activity's
+	-- list keep theirs (another view, or gone, and it's let go).
 	local held_rank: { [string]: number } = {}
 	local function build_shape(by: Organize, act: boolean?): Shape
 		shape:get()
@@ -3249,6 +3251,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- The Activity view: one list (every session not pinned, the one back
 		-- last first), then its shelves at the list's foot, each folded until
 		-- opened: Working, Asleep, Earlier, Archived. No sections, no groups.
+		local was_held = held_rank
+		held_rank = {}
 		if act then
 			-- Slate: a hairline between pinned and the rest (T3 Code's pinned
 			-- divider, SidebarListMarkers' SidebarDragBoundary).
@@ -3294,15 +3298,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- move it makes; done, or asking for you, it takes its own again
 			-- (the top, as it came back). (`held`, kept between builds.)
 			local function rank_of(s: Session): number
-				if gather or s.status == nil or not UNDER_WAY[s.status] then
-					held_rank[s.id] = nil
+				-- (Asleep keeps Zeron's own order, soonest awake first.)
+				if gather or s.shelf == "asleep" or s.status == nil or not UNDER_WAY[s.status] then
 					return s.rank or 0
 				end
-				local r = held_rank[s.id]
-				if r == nil then
-					r = s.rank or 0
-					held_rank[s.id] = r
-				end
+				local r = was_held[s.id] or s.rank or 0
+				held_rank[s.id] = r
 				return r
 			end
 			local ranks: { [string]: number } = {}
@@ -5826,12 +5827,12 @@ fn layer(input:LayerInput)->vec4<f32> {
 					},
 					-- Slate: beside it, whether its chats under way fold into
 					-- Working (checked) or stay where they stand in the list,
-					-- their corner saying so (unchecked, the default). Zeron's own
-					-- words for it (Settings → Activity's), so it reads in every
-					-- language; Activity off, nothing to fold.
+					-- their corner saying so (unchecked, the default). Named as
+					-- the shelf is (Zeron's own word, so it reads in every
+					-- language, and fits the menu); Activity off, nothing to fold.
 					Menu.Row {
 						icon = "status-working",
-						label = locale.s("settings.activity.working.label"),
+						label = locale.s("ds.sidebar.working"),
 						disabled = not act,
 						checked = function(): boolean
 							return working_shelf:get() == true
