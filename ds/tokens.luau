@@ -55,7 +55,7 @@ function M.setup()
 			-- and its cards' lift chosen: none, as the list's rows are cut to
 			-- their own boxes (its fill and ring say chosen).
 			sidebar = {
-				rule = "mix({border.subtle}, {border.strong})",
+				rule = "mix({border.subtle}, {border.strong}, 0.5)",
 				card = { lift = "0 0 0 0 #00000000" },
 			},
 			-- The open session's title in the window's top strip: the text's
