@@ -825,6 +825,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local at_end: () -> boolean = function(): boolean
 		return false
 	end
+	-- Slate: the room over Activity's shelves as the list last laid it out
+	-- (`foot_room`, the list's to keep); the room there was as a shelf
+	-- opened, by its key (`shelf_room`); and the first page it then got
+	-- (`shelf_page`, worked out once, by its rows' own heights, in
+	-- `build_shape`): opening Earlier or Archived lists what fits the
+	-- empty room, so nothing above the shelves moves. Kept until it opens
+	-- again: a resize, or a card growing, never changes what shows.
+	local foot_room = 0
+	local shelf_room: { [string]: number } = {}
+	local shelf_page: { [string]: number } = {}
 
 	-- A scroll's edge fades: each as deep as there is more past it that way
 	-- (up to `depth`, 12 by default), easing out as an end comes. (`over`:
@@ -2617,10 +2627,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- How many of the Archived shelf show (Zeron's: 10, then 25 more a time).
 	local SHELF_FIRST, SHELF_MORE = 10, 25
 	local shelf_shown = ui.use_state(SHELF_FIRST)
-	-- Slate: Earlier's (Activity's settled) the same way: T3 Code's Settled
-	-- lists its first 10, then 25 more a time (SETTLED_TAIL_INITIAL_COUNT,
-	-- SETTLED_TAIL_PAGE_COUNT).
-	local settled_shown = ui.use_state(SHELF_FIRST)
+	-- Slate: Activity's Earlier and Archived page as T3 Code's Settled does
+	-- (SETTLED_TAIL_INITIAL_COUNT, SETTLED_TAIL_PAGE_COUNT: 10, then 25 more
+	-- a time), their first page what fits the room as each opens
+	-- (`shelf_page`, at least SHELF_FIT, at most SHELF_FIRST); here, how many
+	-- "Show N more" has added past it, by shelf, from none as it opens.
+	local SHELF_FIT = 3
+	local shelf_past = ui.use_state({} :: { [string]: number })
 	local groups_open = opened["::groups"]
 	-- The empty projects' fold: closed until it's opened (kept with the
 	-- folds, `folded`, as open: the one fold that starts closed).
@@ -2769,6 +2782,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- its end, read before anything moves.)
 		local shelf = string.match(f.key, "^shelf:(.*)$")
 		local was_end = shelf ~= nil and at_end()
+		-- (Slate: and, opening, the room there is for it: its first page is
+		-- worked out afresh, nothing past it shown yet.)
+		if shelf and on then
+			shelf_room[shelf] = foot_room
+			shelf_page[shelf] = nil
+			local past = shelf_past:peek()
+			if past[shelf] then
+				local p = table.clone(past)
+				p[shelf] = nil
+				shelf_past:set(p)
+			end
+		end
 		f.write(on)
 		-- (Its rows take their places again as it starts and as it settles:
 		-- while it moves, those past what shows stand in as one; see
@@ -3356,6 +3381,39 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			if lf.present then
 				sessions_rows("activity", ranked(list), "none", { lf }, "regular")
 			end
+			-- Slate: how many of Earlier's or Archived's (`all`) show: the first
+			-- page, then what "Show N more" has added. The first page, worked
+			-- out once as the shelf opens (`shelf_room`), is as many of its
+			-- cards, by their own heights, as fit the room over the shelves with
+			-- the row for more under them, kept between SHELF_FIT and
+			-- SHELF_FIRST; with no room (the list past the view already), the
+			-- fewest, so the least is pushed past the foot. Open as the view
+			-- came (no room measured), SHELF_FIRST, as before.
+			local function paged(key: string, all: { Session }): number
+				local n = shelf_page[key]
+				if n == nil then
+					local room = shelf_room[key]
+					if room == nil then
+						n = SHELF_FIRST
+					else
+						local more_h = SLOT + gap_after
+						-- (A point spare: rows stand on whole points.)
+						room -= 1
+						local used, fits = 0, 0
+						for i, s in all do
+							local h = session_h(s, "none", feed) + gap_after
+							if used + h + (if i < #all then more_h else 0) > room then
+								break
+							end
+							used += h
+							fits = i
+						end
+						n = math.clamp(fits, SHELF_FIT, SHELF_FIRST)
+					end
+					shelf_page[key] = n
+				end
+				return math.min(#all, (n :: number) + (shelf_past:get()[key] or 0))
+			end
 			local shelves = {
 				{ key = "working", title = "ds.sidebar.working", sessions = ranked(shelved.working) },
 				{ key = "asleep", title = "ds.sidebar.asleep", sessions = ranked(shelved.asleep) },
@@ -3386,10 +3444,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return shelf_fold(key)
 					end, open = shelf_open(key), base = title_h })
 					if f.present then
-						-- (Slate: Earlier, its first few and a row for more, as
+						-- (Slate: Earlier, its first page and a row for more, as
 						-- T3's Settled; the rest, all of theirs.)
 						local all = one.sessions
-						local n = if key == "settled" then math.min(#all, settled_shown:get()) else #all
+						local n = if key == "settled" then paged(key, all) else #all
 						sessions_rows(key, if n < #all then { table.unpack(all, 1, n) } else all, "none", { f }, "regular")
 						if n < #all then
 							add({ kind = "more", key = `more:{key}`, place = "regular", chain = { f }, n = #all - n, base = function(): number
@@ -3406,7 +3464,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return shelf_fold("archived")
 				end, open = shelf_open("archived"), base = title_h })
 				if af.present then
-					local n = math.min(#stored, shelf_shown:get())
+					local n = paged("archived", stored)
 					sessions_rows("archived", { table.unpack(stored, 1, n) }, "none", { af }, "archived")
 					if #stored > n then
 						add({ kind = "more", key = "more:archived", place = "archived", chain = { af }, n = #stored - n, base = function(): number
@@ -4414,6 +4472,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local fill = math.max(NONE, view - (total - out[fill_at]))
 				total += fill - out[fill_at]
 				out[fill_at] = fill
+				-- (Slate: kept for a shelf opening next, `shelf_room`.)
+				foot_room = fill
 			end
 			-- Slate: Activity's rows stand on whole points, however their
 			-- places ease (a fold, the room, a slide): each row's height is
@@ -4826,9 +4886,16 @@ fn layer(input:LayerInput)->vec4<f32> {
 						return locale.s("ds.sidebar.show_more", { n = now().n or 0 })
 					end)),
 					on_click = function()
-						-- (Slate: Earlier's its own count.)
-						local shown = if key == "more:settled" then settled_shown else shelf_shown
-						shown:set(shown:peek() + SHELF_MORE)
+						-- (Slate: Activity's Earlier and Archived, past their
+						-- first page, `shelf_past`.)
+						if act then
+							local shelf = string.sub(key, #"more:" + 1)
+							local p = table.clone(shelf_past:peek())
+							p[shelf] = (p[shelf] or 0) + SHELF_MORE
+							shelf_past:set(p)
+							return
+						end
+						shelf_shown:set(shelf_shown:peek() + SHELF_MORE)
 					end,
 				}
 			else
