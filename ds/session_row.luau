@@ -116,8 +116,9 @@ function M.label(text: string | () -> string, strong: (() -> boolean)?, weight: 
 	}
 end
 
-function M.hint(text: string | () -> string): Node
-	return ui.text { text, shrink = 0, text_size = "$font.size.xs", color = "$text.tertiary", tabular = true }
+-- (`ink`: its colour, where a list reads its times otherwise; tertiary else.)
+function M.hint(text: string | () -> string, ink: string?): Node
+	return ui.text { text, shrink = 0, text_size = "$font.size.xs", color = ink or "$text.tertiary", tabular = true }
 end
 
 -- Its harness's mark, faint unless the session asks to be seen; an agent
@@ -194,15 +195,16 @@ function M.when(s: Session): string
 	return t or ""
 end
 
--- Its corner at rest: its state's glyph, else how long ago it moved.
-function M.standing(cur: () -> Session): Node
+-- Its corner at rest: its state's glyph, else how long ago it moved (in
+-- `ink`, where given).
+function M.standing(cur: () -> Session, ink: string?): Node
 	return ui.presence(function(): string
 		return cur().status or "time"
 	end, function(kind: string): Node
 		if kind == "time" then
 			return M.hint(function(): string
 				return M.when(cur())
-			end)
+			end, ink)
 		end
 		return M.state(kind :: status.Kind, true)
 	end)
@@ -229,6 +231,8 @@ export type CornerProps = {
 	-- What the pointer finds there (archive, unarchive); nil, the corner
 	-- stays as it is under the pointer.
 	action: Node?,
+	-- Slate: its time's colour (Activity's rows read it a step brighter).
+	ink: string?,
 }
 
 -- The corner as a row wears it: its state (or time) at rest; under the
@@ -255,7 +259,7 @@ function M.Corner(props: CornerProps): Node
 				return if (action ~= nil and hovered:get()) or jump() ~= nil then 0 else 1
 			end,
 			pointer_events = "none",
-			M.standing(props.cur),
+			M.standing(props.cur, props.ink),
 		},
 		ui.show(
 			function(): boolean
