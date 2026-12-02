@@ -832,7 +832,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- `build_shape`): opening Earlier or Archived lists what fits the
 	-- empty room, so nothing above the shelves moves. Kept until it opens
 	-- again: a resize, or a card growing, never changes what shows.
-	local foot_room = 0
+	local foot_room: () -> number? = function(): number?
+		return nil
+	end
 	local shelf_room: { [string]: number } = {}
 	local shelf_page: { [string]: number } = {}
 
@@ -2785,7 +2787,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- (Slate: and, opening, the room there is for it: its first page is
 		-- worked out afresh, nothing past it shown yet.)
 		if shelf and on then
-			shelf_room[shelf] = foot_room
+			shelf_room[shelf] = foot_room()
 			shelf_page[shelf] = nil
 			local past = shelf_past:peek()
 			if past[shelf] then
@@ -4472,8 +4474,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local fill = math.max(NONE, view - (total - out[fill_at]))
 				total += fill - out[fill_at]
 				out[fill_at] = fill
-				-- (Slate: kept for a shelf opening next, `shelf_room`.)
-				foot_room = fill
 			end
 			-- Slate: Activity's rows stand on whole points, however their
 			-- places ease (a fold, the room, a slide): each row's height is
@@ -4501,6 +4501,33 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- heading at the view's top. Its fold settled, the list is the
 		-- reader's to scroll again.
 		if act then
+			-- Slate: the room at the foot as it will stand once every fold
+			-- has settled (one closing counts as closed, one opening as
+			-- open), for a shelf opening now (`shelf_room`): clicked mid-way
+			-- through another's fold, it fits what will be there, not that
+			-- frame's. No room (the rail), none: its first page is the 10.
+			foot_room = function(): number?
+				local s = sh:peek()
+				local at = s.at["spacer"]
+				local view = list_view:peek()
+				if not at or not view or not view.height then
+					return nil
+				end
+				local rest = 0
+				for i, it in s.items do
+					if i ~= at then
+						local h = if it.kind == "gap" then (it.gap :: Gap).h * (it.gap :: Gap).a.to else it.base()
+						for _, f in it.chain do
+							h *= f.h.to
+						end
+						if it.grow then
+							h *= it.grow.to
+						end
+						rest += math.max(h, NONE)
+					end
+				end
+				return math.max(NONE, view.height - rest)
+			end
 			ui.effect(function()
 				local hs = heights:get()
 				local dk = docked
@@ -4535,6 +4562,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- stands where it was left, not at its end.)
 			ui.on_cleanup(function()
 				docked = nil
+				foot_room = function(): number?
+					return nil
+				end
 			end)
 		end
 		local function item_of(key: string): Item?
