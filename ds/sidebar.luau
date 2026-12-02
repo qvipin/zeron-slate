@@ -823,8 +823,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- its heading leaves the view's top.
 	-- Slate: the room over Activity's shelves as the list last laid it out
 	-- (`foot_room`, the list's to keep); the room there was as a shelf
-	-- opened, by its key (`shelf_room`); and the first page it then got
-	-- (`shelf_page`, worked out once, by its rows' own heights, in
+	-- opened, by its key (`hold.room`); and the first page it then got
+	-- (`hold.page`, worked out once, by its rows' own heights, in
 	-- `build_shape`): opening Earlier or Archived lists what fits the
 	-- empty room, so nothing above the shelves moves. Kept until it opens
 	-- again: a resize, or a card growing, never changes what shows.
@@ -2643,7 +2643,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- Slate: Activity's Earlier and Archived page as T3 Code's Settled does
 	-- (SETTLED_TAIL_INITIAL_COUNT, SETTLED_TAIL_PAGE_COUNT: 10, then 25 more
 	-- a time), their first page what fits the room as each opens
-	-- (`shelf_page`, at least SHELF_FIT, at most SHELF_FIRST); here, how many
+	-- (`hold.page`, at least SHELF_FIT, at most SHELF_FIRST); here, how many
 	-- "Show N more" has added past it, by shelf, from none as it opens.
 	local SHELF_FIT = 3
 	local shelf_past = ui.use_state({} :: { [string]: number })
@@ -3396,7 +3396,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			-- Slate: how many of Earlier's or Archived's (`all`) show: the first
 			-- page, then what "Show N more" has added. The first page, worked
-			-- out once as the shelf opens (`shelf_room`), is as many of its
+			-- out once as the shelf opens (`hold.room`), is as many of its
 			-- cards, by their own heights, as fit the room over the shelves with
 			-- the row for more under them, kept between SHELF_FIT and
 			-- SHELF_FIRST; with no room (the list past the view already), the
@@ -4514,7 +4514,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		if act then
 			-- Slate: the room at the foot as it will stand once every fold
 			-- has settled (one closing counts as closed, one opening as
-			-- open), for a shelf opening now (`shelf_room`): clicked mid-way
+			-- open), for a shelf opening now (`hold.room`): clicked mid-way
 			-- through another's fold, it fits what will be there, not that
 			-- frame's. No room (the rail), none: its first page is the 10.
 			local room = function(): number?
