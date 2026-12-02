@@ -4471,6 +4471,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					docked = nil
 				end
 			end)
+			-- (Activity left mid-fold, the hold goes with it: back, the list
+			-- stands where it was left, not at its end.)
+			ui.on_cleanup(function()
+				docked = nil
+			end)
 		end
 		local function item_of(key: string): Item?
 			local s = sh:get()
