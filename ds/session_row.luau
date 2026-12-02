@@ -196,8 +196,8 @@ function M.when(s: Session): string
 end
 
 -- Its corner at rest: its state's glyph, else how long ago it moved (in
--- `ink`, where given).
-function M.standing(cur: () -> Session, ink: string?): Node
+-- `ink`, where given; the glyph `glyph_y` off the line's middle).
+function M.standing(cur: () -> Session, ink: string?, glyph_y: number?): Node
 	return ui.presence(function(): string
 		return cur().status or "time"
 	end, function(kind: string): Node
@@ -205,6 +205,9 @@ function M.standing(cur: () -> Session, ink: string?): Node
 			return M.hint(function(): string
 				return M.when(cur())
 			end, ink)
+		end
+		if glyph_y then
+			return ui.div { y = glyph_y, M.state(kind :: status.Kind, true) }
 		end
 		return M.state(kind :: status.Kind, true)
 	end)
@@ -239,6 +242,9 @@ export type CornerProps = {
 	-- right end keeps), not centred on the time.
 	line: number?,
 	flush: boolean?,
+	-- Slate: how far its glyphs (its state's, its action's) sit from the
+	-- line's middle, as the line's other glyphs do (Activity's cards).
+	glyph_y: number?,
 }
 
 -- The corner as a row wears it: its state (or time) at rest; under the
@@ -272,7 +278,7 @@ function M.Corner(props: CornerProps): Node
 				return (action ~= nil and hovered:get()) or jump() ~= nil
 			end,
 			pointer_events = "none",
-			M.standing(props.cur, props.ink),
+			M.standing(props.cur, props.ink, props.glyph_y),
 		},
 		ui.show(
 			function(): boolean
@@ -301,6 +307,7 @@ function M.Corner(props: CornerProps): Node
 						absolute = true,
 						right = -(button - glyph) / 2,
 						top = (h - button) / 2,
+						y = props.glyph_y,
 						h = button,
 						items = "center",
 						action,

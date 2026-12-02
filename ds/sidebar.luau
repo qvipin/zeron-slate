@@ -1556,6 +1556,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				ink = ink,
 				line = if card then FEED_LINE else nil,
 				flush = card,
+				glyph_y = if card then OPTICAL else nil,
 				action = ui.show(
 					function(): boolean
 						return on_shelf:get()
@@ -1607,7 +1608,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return if p then p.id else ""
 					end, tile_now, { shrink = 0, y = OPTICAL })
 				end),
-				ui.show(pinned, ui.div { shrink = 0, y = OPTICAL, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
+				-- (In a glyph's column, as line 3's are.)
+				ui.show(pinned, ui.div { w = FEED_GLYPH, shrink = 0, items = "center", y = OPTICAL, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
 				FadeText {
 					project_name,
 					shrink = 1,
@@ -1869,13 +1871,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			drag_preview = function()
 				-- (Slate: an Activity row's, its meta line and its title, as tall
 				-- as its row.)
+				-- (Its card as the row's: inset as far, as wide, as round, its
+				-- ring the glass's own point, its words where they stood.)
 				if feed then
 					local p = project_of(s.id)
 					local lifted: ContainerProps = {
-						w = room_now() - PAD * 2,
+						w = room_now() - PAD * 2 - CARD_INSET * 2,
 						h = session_h(cur(), by_here:peek(), true),
-						pl = ui.raw(TOP, "where the row's words stood"),
-						pt = ui.raw(FEED_PAD, "T3's card inset"),
+						ml = ui.raw(CARD_INSET, "a card clear of the sidebar's edges"),
+						pl = ui.raw(TOP - CARD_INSET - CARD_RING, "where the row's words stood"),
+						pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
 						rounded = "$radius.md",
 						ui.row { w_full = true, h = FEED_LINE, items = "center", hint(if p then p.name else "") },
 						ui.row {
@@ -1888,7 +1893,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						},
 					}
 					Glass.style(lifted, "menu")
-					return ui.column(lifted)
+					-- (The glass's ring, a point, as the card's.)
+					lifted.border = CARD_RING
+					return ui.row {
+						w = room_now() - PAD * 2,
+						h = session_h(cur(), by_here:peek(), true),
+						ui.column(lifted),
+					}
 				end
 				local card: ContainerProps = {
 					w = room_now() - PAD * 2,
@@ -4295,16 +4306,32 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- closes as it opens (on its fold's own motion), so the shelves
 				-- rise under the list and the open one is as tall as its rows,
 				-- the room left over under it, not filled by it from the foot.
-				local open = 0
+				-- (The shelves' openness together, 1 - Π(1 - h): one closing
+				-- as another opens never lets the room grow back between.)
+				local shut = 1
 				for key, f in folds_by do
 					local shelf = string.match(key, "^shelf:(.*)$")
 					if shelf and s.at[`title:{shelf}`] then
-						open = math.max(open, math.clamp(value(f.h, t), 0, 1))
+						shut *= 1 - math.clamp(value(f.h, t), 0, 1)
 					end
 				end
-				fill = math.max(NONE, fill * (1 - open))
+				fill = math.max(NONE, fill * shut)
 				total += fill - out[fill_at]
 				out[fill_at] = fill
+			end
+			-- Slate: Activity's rows stand on whole points, however their
+			-- places ease (a fold, the spacer): each row's height is what its
+			-- rounded place leaves, so the list's length stays what it was.
+			if act then
+				local at, was = 0, 0
+				for i, h in out do
+					local to = math.round(at + h)
+					at += h
+					if h > NONE then
+						out[i] = math.max(NONE, to - was)
+						was = to
+					end
+				end
 			end
 			list_total = total
 			live.shape, live.heights = s, out
