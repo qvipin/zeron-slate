@@ -327,8 +327,6 @@ local FEED_GLYPH = 16
 -- or their pull request merged or closed) fold under Earlier at its foot,
 -- as T3 Code settles a thread after 7 days (docs/user/thread-sidebar.md).
 local SETTLE_AFTER = 7 * 86400
--- Slate: the hairline between Activity's pinned and the rest: its room.
-local RULE = 9
 -- A section's title (Pinned, yours, the groups'): a short row over its
 -- sessions.
 -- Slate: titles as tall as a row (30), so their highlight has a row's padding.
@@ -817,6 +815,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- The list's scroll position, and its element.
 	local list_offset = props.offset or ui.use_state(0)
 	local list_view = ui.ref()
+	-- Slate: Activity's shelf opening or closing while the list stands at
+	-- its end (`at_end`, the list's, below; all of it in view counts): the
+	-- end held as its rows grow or go (`docked`, until its fold settles),
+	-- so the foot stays put and the shelf grows up from it however long
+	-- the list, never only past the view's foot. Opening, never so far that
+	-- its heading leaves the view's top.
+	local docked: { key: string, opening: boolean, till: number }? = nil
+	local at_end: () -> boolean = function(): boolean
+		return false
+	end
 
 	-- A scroll's edge fades: each as deep as there is more past it that way
 	-- (up to `depth`, 12 by default), easing out as an end comes. (`over`:
@@ -2757,6 +2765,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		return f
 	end
 	local function fold_set(f: Fold, on: boolean)
+		-- (Slate: an Activity shelf's, `docked`: whether the list stood at
+		-- its end, read before anything moves.)
+		local shelf = string.match(f.key, "^shelf:(.*)$")
+		local was_end = shelf ~= nil and at_end()
 		f.write(on)
 		-- (Its rows take their places again as it starts and as it settles:
 		-- while it moves, those past what shows stand in as one; see
@@ -2781,6 +2793,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				shape:set(shape:peek() + 1)
 			end)
 			f.h.css = true
+		end
+		if shelf then
+			docked = if was_end then { key = shelf, opening = on, till = f.h.at + f.h.delay + f.h.dur } else nil
 		end
 	end
 	-- The folds, by key: pinned, the groups, each group, each section.
@@ -3236,7 +3251,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			return chain
 		end
-		if #pins > 0 or d ~= nil then
+		-- Slate: Activity's pinned (its cards, `feed`) as T3 Code's: no
+		-- heading, no fold, no rule or room after them, only their cards at
+		-- the list's top, the next card a card's gap under the last, each
+		-- marked by its pin (Sidebar.tsx's pinned-header and pinned-divider
+		-- are SidebarListMarkers' SidebarDragBoundary: 0 tall, a label shown
+		-- only while a thread is dragged). Dragged with none pinned yet, the
+		-- place to pin it opens as in every view.
+		if feed and #pins > 0 then
+			sessions_rows("pinned", pins, "none", {}, "pinned")
+		elseif #pins > 0 or d ~= nil then
 			local f = pinned_fold()
 			local for_drag = #pins == 0
 			add({ kind = "title", key = "title:pinned", place = "pinned", chain = zoned({}, for_drag), title = "ds.sidebar.pinned", n = #pins, fold = pinned_fold, open = pins_open, base = title_h })
@@ -3254,13 +3278,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local was_held = held_rank
 		held_rank = {}
 		if act then
-			-- Slate: a hairline between pinned and the rest (T3 Code's pinned
-			-- divider, SidebarListMarkers' SidebarDragBoundary).
-			if #pins > 0 and feed then
-				add({ kind = "rule", key = "rule:pinned", place = "regular", chain = {}, base = function(): number
-					return RULE
-				end })
-			end
 			local list: { Session } = {}
 			local shelved: { [string]: { Session } } = { working = {}, asleep = {}, settled = {} }
 			-- Slate: settled, as T3 Code settles a thread on its own: nothing
@@ -3346,11 +3363,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				{ key = "settled", title = "settings.archived.group.earlier", sessions = ranked(shelved.settled) },
 			}
 			local stored: { Session } = if props.archived then follow(props.archived, {} :: { Session }) else {}
-			-- Slate: the shelves follow the list's last row, not the view's
-			-- foot (no room filling in before them): a shelf opened unfolds
-			-- downward from its heading, which stays where it stood, and nothing
-			-- above it moves. (T3 Code's Settled toggle sits after its list and
-			-- opens in place, its first few, then "Show N more".)
+			-- Slate: the shelves docked at the view's foot, as T3 Code's are
+			-- (Sidebar.tsx: one list, `flex-1`, its first shelf heading
+			-- `mt-auto`): the room the rest leave fills in before them, its
+			-- height the list's to work out (`heights`), and nothing else. An
+			-- open shelf's rows sit under its heading, in the same list; the
+			-- room gives them its height as they open, so the headings over
+			-- them rise together with it, those under them stay at the foot, and
+			-- with no room left the list scrolls on past them, as T3's does.
+			-- (Earlier lists its first few, then "Show N more", as T3's
+			-- Settled.)
+			if feed and #shelved.working + #shelved.asleep + #shelved.settled + #stored > 0 then
+				add({ kind = "spacer", key = "spacer", place = "regular", chain = {}, base = function(): number
+					return 0
+				end })
+			end
 			for _, one in shelves do
 				if #one.sessions > 0 then
 					local key = one.key
@@ -4092,6 +4119,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- a drag make it; its rows' heights as they stand now (read every frame
 	-- something moves, and only then).
 	local list_total = 0
+	-- (Slate: `docked`'s test: scrolled to the end, within a point.)
+	at_end = function(): boolean
+		local view = list_view:peek()
+		local most = math.max(0, list_total - ((view and view.height) or 0))
+		return list_offset:peek() >= most - 1
+	end
 	-- A row's height as the list lays it out (zgx's `ui.list`: a height
 	-- above 0 as it is, however small; 0 or none, a point). Where rows stood,
 	-- for their slides and glides, must be where the list put them: rows
@@ -4368,9 +4401,24 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				out[i] = h
 				total += h
 			end
+			-- Slate: Activity's shelves stand at the view's foot: the room the
+			-- rest leave fills in before them, following the view's height,
+			-- whatever is open (T3 Code's `mt-auto`, an auto margin: all the
+			-- room there is, and none once the list fills the view). A shelf
+			-- opening takes from it what its rows grow by, frame by frame on
+			-- its fold's motion, so the foot never moves and the headings over
+			-- the shelf rise as one, each its own height above the next.
+			local fill_at = s.at["spacer"]
+			if fill_at then
+				local view = list_view.height or 0
+				local fill = math.max(NONE, view - (total - out[fill_at]))
+				total += fill - out[fill_at]
+				out[fill_at] = fill
+			end
 			-- Slate: Activity's rows stand on whole points, however their
-			-- places ease (a fold, a slide): each row's height is what its
-			-- rounded place leaves, so the list's length stays what it was.
+			-- places ease (a fold, the room, a slide): each row's height is
+			-- what its rounded place leaves, so the list's length stays what
+			-- it was.
 			if act then
 				local at, was = 0, 0
 				for i, h in out do
@@ -4387,6 +4435,43 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			laid.shape, laid.heights = s, out
 			return out
 		end)
+		-- Slate: a shelf docked as it opens or closes (`docked`): each frame
+		-- of its fold, the list held at its end, as the room above the
+		-- shelves holds it while there is any; opening, no further than its
+		-- heading at the view's top. Its fold settled, the list is the
+		-- reader's to scroll again.
+		if act then
+			ui.effect(function()
+				local hs = heights:get()
+				local dk = docked
+				if not dk then
+					return
+				end
+				local view = list_view:peek()
+				local view_h = if view then view.height else nil
+				if not view_h then
+					return
+				end
+				local s = sh:peek()
+				local total, head = 0, nil :: number?
+				for i, h in hs do
+					if s.items[i] and s.items[i].key == `title:{dk.key}` then
+						head = total
+					end
+					total += laid_h(h)
+				end
+				local to = math.max(0, total - view_h)
+				if dk.opening and head then
+					to = math.min(to, head)
+				end
+				if math.abs(list_offset:peek() - to) > 0.01 then
+					list_offset:set(to)
+				end
+				if clock:peek() >= dk.till then
+					docked = nil
+				end
+			end)
+		end
 		local function item_of(key: string): Item?
 			local s = sh:get()
 			local i = s.at[key]
@@ -4686,17 +4771,6 @@ fn layer(input:LayerInput)->vec4<f32> {
 					-- Its trunk while it sits in a group that draws one.
 					tree_of = tree_at(),
 				})
-			elseif it.kind == "rule" then
-				-- Slate: Activity's hairline under pinned, on the titles' line.
-				node = ui.div {
-					w_full = true,
-					h = RULE,
-					justify = "center",
-					pl = ui.raw(TOP, "the top level's line"),
-					pr = ui.raw(TOP, "the cards' words' right line"),
-					-- (A step brighter than the subtle border: $zeron.sidebar.rule.)
-					ui.div { w_full = true, h = 1, bg = "$zeron.sidebar.rule" },
-				}
 			elseif it.kind == "drop" then
 				node = drop_here(it.text :: string)
 			elseif it.kind == "pager" then
