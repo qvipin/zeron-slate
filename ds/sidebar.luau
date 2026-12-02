@@ -3248,8 +3248,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local af = archived_fold()
 			add({ kind = "title", key = "title:archived", place = "archived", chain = {}, title = "ds.sidebar.archived", n = #shelf, fold = archived_fold, open = archived_open, base = function(): number
 				-- Slate: folded, it's the list's last row, over the foot: no
-				-- row's gap after it, and less room under its words.
-				return if archived_fold().present then title_h() else TITLE - 6
+				-- row's gap after it. (Never shorter than its heading, which
+				-- stands TITLE tall: a shorter slot cut off its wash under the
+				-- pointer, and it jumped as it folded and opened.)
+				return if archived_fold().present then title_h() else TITLE
 			end })
 			if af.present then
 				local n = math.min(#shelf, shelf_shown:get())
@@ -4772,7 +4774,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			min_h = USAGE_H,
 			-- Slate: snug under the list's last row (its own room below its
 			-- words is the gap), a line's room under it.
-			pt = ui.raw(3, "snug under the list's last row"),
+			pt = ui.raw(0, "snug under the list's last row"),
 			pb = ui.raw(9, "a line's room"),
 			flex_wrap = true,
 			items = "center",
