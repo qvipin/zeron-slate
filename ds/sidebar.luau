@@ -835,7 +835,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local foot_room: () -> number? = function(): number?
 		return nil
 	end
-	local shelf_room: { [string]: number } = {}
+	local shelf_room: { [string]: number? } = {}
 	local shelf_page: { [string]: number } = {}
 
 	-- A scroll's edge fades: each as deep as there is more past it that way
@@ -4506,7 +4506,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- open), for a shelf opening now (`shelf_room`): clicked mid-way
 			-- through another's fold, it fits what will be there, not that
 			-- frame's. No room (the rail), none: its first page is the 10.
-			foot_room = function(): number?
+			local room = function(): number?
 				local s = sh:peek()
 				local at = s.at["spacer"]
 				local view = list_view:peek()
@@ -4528,6 +4528,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end
 				return math.max(NONE, view.height - rest)
 			end
+			foot_room = room
 			ui.effect(function()
 				local hs = heights:get()
 				local dk = docked
@@ -4562,8 +4563,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- stands where it was left, not at its end.)
 			ui.on_cleanup(function()
 				docked = nil
-				foot_room = function(): number?
-					return nil
+				-- (Only if still this list's: a newer one, crossfading in,
+				-- keeps its own.)
+				if foot_room == room then
+					foot_room = function(): number?
+						return nil
+					end
 				end
 			end)
 		end
