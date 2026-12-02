@@ -14,6 +14,7 @@
 
 local ds = require("@ds")
 local motion = require("@ds/motion")
+local seam = require("@ds/seam")
 local locale = require("@ds/locale")
 local route = require("@app/screens/shell/route")
 -- Slate: what there is to update (Zeron, and the agents on every device), as
@@ -415,6 +416,8 @@ return function(props: Props): Node
 	local drag_held = ui.use_state(nil :: { w: number, docked: boolean }?)
 	-- The pointer over its edge (its hairline stronger, as the sidebar's).
 	local edge_over = ui.use_state(false)
+	-- (Its edge dragged past an end bounces there: ds/seam.)
+	local edge_drag = seam.drag()
 	-- (Open for this session, and the window has room for it: hidden for
 	-- room, it stays open, and comes back as the window widens.)
 	-- (A plugin's page has a panel of its own too: its plugin's tabs.)
@@ -442,6 +445,7 @@ return function(props: Props): Node
 		if (not shown:get() or expanded()) and (resizing or drag_held:peek() ~= nil) then
 			resizing = false
 			drag_held:set(nil)
+			edge_drag.release()
 		end
 	end)
 	-- Its part beside the tree as it stands. A window resize moves it only
@@ -653,12 +657,12 @@ return function(props: Props): Node
 			-- where it goes moves at once; a step under way goes on.
 			base = to
 		end
-		open_w:set(base + off:peek())
+		open_w:set(base + off:peek() + edge_drag.nudge:peek())
 	end)
-	-- (Following the step as it eases.)
+	-- (Following the step as it eases, and its edge's bounce.)
 	ui.effect(function()
 		local o = off:get()
-		local w = base + o
+		local w = base + o + edge_drag.nudge:get()
 		if open_w:peek() ~= w then
 			open_w:set(w)
 		end
@@ -690,6 +694,40 @@ return function(props: Props): Node
 				end
 			end
 		end
+	end)
+	-- Split again, as it opens: its share of what the sidebar and its tree
+	-- leave, and its part beside the tree put there now (one that gave way
+	-- for room comes back). Its edge double-clicked, or the sidebar's.
+	local function resplit()
+		local vw = fit.viewport:peek()
+		if vw <= 0 then
+			return
+		end
+		local side, keep = sidebar_settled(), reserve()
+		files_w:set(keep + fit.content_split(math.max(vw - side - keep, 0)))
+		local allowed = vw - side - tree_part() - fit.CHAT_PANEL_MIN
+		local r = math.max(math.min(math.max(right_pref(), fit.RIGHT_PANE_MIN - tree_part()), allowed), 0)
+		if r ~= right_w:peek() then
+			right_w:set(r)
+		end
+	end
+	-- The sidebar's edge double-clicked (its width put back): the chat and
+	-- this split again, the width chosen forgotten, as Zeron's (a seam's
+	-- reset restores the whole layout).
+	local resets = shell_view.seam_reset:peek()
+	ui.effect(function()
+		local n = shell_view.seam_reset:get()
+		if n == resets then
+			return
+		end
+		resets = n
+		if not shown:peek() or shell_view.expanded:peek() then
+			return
+		end
+		if chosen:peek() then
+			chosen:set(false)
+		end
+		resplit()
 	end)
 	-- The panel's content width: opening or closing, the width it rests at
 	-- (its edge reveals it, its strip held: see `hold`); else the panel's
@@ -824,18 +862,30 @@ return function(props: Props): Node
 				return true
 			end,
 			on_press = function(e)
+				-- (Double-clicked: no width chosen any more, and it splits
+				-- with the chat again, as it does opening; Zeron's seam.)
+				if e.clicks == 2 then
+					if chosen:peek() then
+						chosen:set(false)
+					end
+					resplit()
+					return
+				end
 				-- (From where it stands, its tree docked or floating.)
 				from_x, from_w, resizing = e.x, open_w:peek(), true
 				drag_held:set({ w = inner_w(), docked = tree_docked:peek() })
 			end,
 			on_pointer_move = function(e)
 				if resizing then
-					set_width(from_w - (e.x - from_x))
+					local want = from_w - (e.x - from_x)
+					edge_drag.at(want, FILES_MIN, math.max(FILES_MIN, fit.viewport:peek() - sidebar_settled() - fit.CHAT_PANEL_MIN))
+					set_width(want)
 				end
 			end,
 			on_release = function()
 				resizing = false
 				drag_held:set(nil)
+				edge_drag.release()
 			end,
 		},
 	}

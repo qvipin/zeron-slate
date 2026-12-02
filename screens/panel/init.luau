@@ -54,6 +54,7 @@
 -- Closing a tab with unsaved changes asks first, out of their reach.
 
 local ds = require("@ds")
+local SessionRow = require("@ds/session_row")
 local control = require("@ds/control")
 local token = require("@ds/token")
 local motion = require("@ds/motion")
@@ -102,7 +103,15 @@ end
 
 -- A lane's tab (a side chat, a subagent: screens/chat/lane_tab), loaded
 -- the same way; the lanes card opens them through `open_lane_tab`.
-type LaneModule = { Tab: (props: { tab: any }) -> Node, title: (tab: any) -> string, icon: (tab: any) -> string }
+type LaneModule = {
+	Tab: (props: { tab: any }) -> Node,
+	title: (tab: any) -> string,
+	icon: (tab: any) -> string,
+	tile: (tab: any, size: number?) -> Node,
+	state: (tab: any) -> string?,
+	open_find: (tab: any) -> boolean,
+	open_model: (tab: any) -> boolean,
+}
 local Lanes: LaneModule? = nil
 local lanes_card: any = nil
 do
@@ -363,6 +372,36 @@ function M.find_in_browser(): boolean
 	return true
 end
 
+-- The app's ⌘F, in a chat's lane with the keyboard: its own find bar, over its
+-- own transcript: true; else false, and the shell goes on to its own Find.
+function M.find_in_lane(): boolean
+	local k = if shown_key then shown_key() else nil
+	if not k or not Lanes or focus_in ~= k then
+		return false
+	end
+	local s = state.of(k)
+	local tab = if s.active then state.find(k, s.active) else nil
+	if not tab or (tab.kind ~= "side_chat" and tab.kind ~= "subagent") then
+		return false
+	end
+	return Lanes.open_find(tab)
+end
+
+-- The app's ⌘/, in a side chat with the keyboard: its own model picker: true;
+-- else false, and the shell opens the chat page's.
+function M.model_in_lane(): boolean
+	local k = if shown_key then shown_key() else nil
+	if not k or not Lanes or focus_in ~= k then
+		return false
+	end
+	local s = state.of(k)
+	local tab = if s.active then state.find(k, s.active) else nil
+	if not tab or tab.kind ~= "side_chat" then
+		return false
+	end
+	return Lanes.open_model(tab)
+end
+
 -- Close the visible panel's active tab regardless of keyboard focus. The
 -- shell keeps the panel mounted while hidden, so its layout supplies visibility.
 function M.close_active_tab(): boolean
@@ -508,10 +547,13 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	-- The one already there: by `data.key` when the plugin gives one (a
 	-- commit, whose subject two may share), else by its title.
 	local key = if type(tab.data) == "table" then tab.data.key else nil
+	-- (Or its address: the same page, under whichever title it was opened with.)
+	local address = if type(tab.data) == "table" then tab.data.url else nil
 	local found: string? = nil
 	for _, t in state.of(k).tabs do
 		if t.kind == "plugin" and t.plugin == tab.plugin and t.plugin_kind == tab.kind then
-			local same = if key ~= nil then type(t.data) == "table" and t.data.key == key else t.title == tab.title
+			local there = if type(t.data) == "table" then t.data else {}
+			local same = if key ~= nil then there.key == key else t.title == tab.title or (address ~= nil and there.url == address)
 			if same then
 				found = t.id
 			end
@@ -763,7 +805,14 @@ M.Panel = ui.component(function(props: Props): Node
 				return FileIcon { name = name, size = 14 }
 			end)
 		end
-		local icon = make_icon()
+		-- Slate: a side chat's tab shows its project's tile (Zeron's v3 tab's).
+		local function make_lead(): Node
+			if tab.kind == "side_chat" and Lanes then
+				return Lanes.tile(tab, 16)
+			end
+			return make_icon()
+		end
+		local icon = make_lead()
 		-- Being dragged: the tab left behind dims, its preview under the
 		-- pointer (the tab itself, chosen, on the menus' glass).
 		local dragging = ui.use_state(false)
@@ -893,7 +942,7 @@ M.Panel = ui.component(function(props: Props): Node
 						items = "center",
 						rounded = "$radius.lg",
 						color = "$text.primary",
-						ui.div { y = 0.5, shrink = 0, make_icon() },
+						ui.div { y = 0.5, shrink = 0, make_lead() },
 						FadeText {
 							title,
 							max_w = LABEL_MAX,
@@ -982,6 +1031,19 @@ M.Panel = ui.component(function(props: Props): Node
 						rounded = "$radius.full",
 						bg = "$accent",
 					}),
+					-- Slate: a side chat's state (awaits a person, or at work), as
+					-- Zeron's v3 tab ends: not under the pointer, nor while unsaved.
+					ui.presence(function(): string
+						if hovered:get() or dirty() then
+							return ""
+						end
+						return (if tab.kind == "side_chat" and Lanes then Lanes.state(tab) else nil) or ""
+					end, function(which: string): Node
+						if which == "" then
+							return ui.div {}
+						end
+						return ui.div { id = `panel-tab-{id}-state`, SessionRow.state(which :: any) }
+					end, { shrink = 0 }),
 				},
 			},
 		}

@@ -30,7 +30,6 @@
 local ds = require("@ds")
 local material = require("@ds/material")
 local auth = require("@account/auth")
-local activity = require("@app/screens/shell/activity")
 local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
 local boundary = require("@app/screens/shell/boundary")
@@ -115,6 +114,10 @@ return function(): Node
 		-- editor keeps its own: screens/panel/browser's find bar.)
 		local panel: any = boundary.load("@app/screens/panel")
 		if panel and panel.find_in_browser and (panel.find_in_browser :: any)() == true then
+			return true
+		end
+		-- (So does a chat's lane with it: its own transcript's.)
+		if panel and panel.find_in_lane and (panel.find_in_lane :: any)() == true then
 			return true
 		end
 		local search: any = boundary.load("@app/screens/settings/search")
@@ -237,6 +240,11 @@ return function(): Node
 	-- ⌘/: the composer's model picker (a focused code editor keeps ⌘/ for
 	-- its comments: it takes the key first).
 	runs["shell.model_picker"] = function()
+		-- (A side chat with the keyboard: its own.)
+		local panel: any = boundary.load("@app/screens/panel")
+		if panel and panel.model_in_lane and (panel.model_in_lane :: any)() == true then
+			return
+		end
 		local chat: any = boundary.load("@app/screens/chat")
 		if chat and chat.open_model_picker then
 			(chat.open_model_picker :: any)()
@@ -494,7 +502,7 @@ return function(): Node
 				min_h = 0,
 				w_full = true,
 				boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
-					return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = TITLE_H }
+					return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = TITLE_H, card = false }
 				end),
 				boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
 					return Page { files = files, width = window_w }
@@ -601,17 +609,6 @@ return function(): Node
 							here = function(): boolean
 								local _, here = device()
 								return here
-							end,
-							waiting = function(): string?
-								local c = chat()
-								if not c or c.status ~= "waiting" then
-									return nil
-								end
-								local names: { [string]: string } = {}
-								for _, d in sessions.devices:get() do
-									names[d.id] = d.name
-								end
-								return activity.waiting_on(c, names)
 							end,
 							project = function(): string?
 								local c = chat()

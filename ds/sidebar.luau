@@ -54,6 +54,7 @@ local IconButton = icon_button.IconButton
 local ToggleButton = require("@self/toggle_button")
 local ContextMenu = require("@self/context_menu")
 local motion = require("@self/motion")
+local seam = require("@self/seam")
 local locale = require("@self/locale")
 -- A session's row, its corner, its group's header and pager: shared with
 -- every other list of sessions (the panel home's).
@@ -175,6 +176,11 @@ export type Props = {
 	island: boolean?,
 	-- Its width open (dragging its edge resizes it, 242 to 400).
 	width: State<number>?,
+	-- The width a double click on its edge puts back (the theme's own else).
+	default_width: number?,
+	-- Its edge double-clicked, after its width is back to its default: the
+	-- app re-splits what's beside it.
+	on_reset: (() -> ())?,
 	selected: State<string?>,
 	pinned: Live<{ Session }>?,
 	projects: Live<{ Project }>,
@@ -394,6 +400,8 @@ return ui.component(function(props: Props): Node
 	local resizing = false
 	local dragging = ui.use_state(false)
 	local edge_over = ui.use_state(false)
+	-- (Its edge dragged past an end bounces there: ds/seam.)
+	local edge_drag = seam.drag()
 	local from_x, from_w = 0, 0
 	local easing: any = nil
 	local steps = 0
@@ -444,11 +452,11 @@ return ui.component(function(props: Props): Node
 		else
 			base = to
 		end
-		shown_w:set(math.max(base + step:peek(), 0))
+		shown_w:set(math.max(base + step:peek() + edge_drag.nudge:peek(), 0))
 	end)
-	-- (Following the step as it eases.)
+	-- (Following the step as it eases, and the edge's bounce.)
 	ui.effect(function()
-		local w = math.max(base + step:get(), 0)
+		local w = math.max(base + step:get() + edge_drag.nudge:get(), 0)
 		if shown_w:peek() ~= w then
 			shown_w:set(w)
 		end
@@ -5685,18 +5693,29 @@ fn layer(input:LayerInput)->vec4<f32> {
 				edge_over:set(inside)
 			end,
 			on_press = function(e)
+				-- (Double-clicked: its default width back, as Zeron's seam.)
+				if e.clicks == 2 then
+					wide:set(props.default_width or WIDE)
+					if props.on_reset then
+						props.on_reset()
+					end
+					return
+				end
 				from_x, from_w = e.x, wide:peek()
 				resizing = true
 				dragging:set(true)
 			end,
 			on_pointer_move = function(e)
 				if resizing then
-					wide:set(math.clamp(from_w + e.x - from_x, MIN_W, MAX_W))
+					local want = from_w + e.x - from_x
+					edge_drag.at(want, MIN_W, if limit then math.min(MAX_W, limit()) else MAX_W)
+					wide:set(math.clamp(want, MIN_W, MAX_W))
 				end
 			end,
 			on_release = function()
 				resizing = false
 				dragging:set(false)
+				edge_drag.release()
 			end,
 		},
 	}
