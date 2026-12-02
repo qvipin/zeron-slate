@@ -774,9 +774,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function feed_branch(s: Session): string?
 		return if details.branch:get() and s.branch ~= nil and s.branch ~= "" then s.branch else nil
 	end
+	-- Slate: whether an Activity card has its third line: only with something
+	-- of its own to say (where it runs, its branch, its pull request, its
+	-- subagents). The harness's mark alone doesn't earn a line, it sits at the
+	-- title's end instead (T3's resolveSidebarRowLines folds its agents onto
+	-- the title line), so a card without a branch isn't a line too tall. Its
+	-- height and its lines both read this, so they can't disagree.
 	local function feed_foot(s: Session): boolean
-		return details.harness:get()
-			or feed_device(s) ~= nil
+		return feed_device(s) ~= nil
 			or feed_branch(s) ~= nil
 			or (details.pr:get() and s.pr ~= nil)
 			or (s.subagents or 0) > 0
@@ -1585,7 +1590,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- bright unless it recedes (`strong`, T3's shouldRecedeSidebarThread);
 		-- and a third line, where it runs and its branch, then its subagents,
 		-- its pull request and its harness's mark at its end, folding away with
-		-- nothing to say (`feed_foot`, which its height reads too).
+		-- nothing else to say, the mark then at the title's end (`feed_foot`,
+		-- which its height reads too).
 		local function feed_words(): Node
 			local function pinned(): boolean
 				return (if list_now then list_now() else (place :: Place).list) == "pinned"
@@ -1628,6 +1634,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				gap = "$zeron.space.tight",
 				items = "center",
 				title,
+				-- Slate: the harness's mark, at the title's end while the card has
+				-- no third line to hold it (the title gives way before it), where
+				-- the third line's would stand.
+				ui.show(function(): boolean
+					return details.harness:get() and not feed_foot(cur())
+				end, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
 			}
 			-- (Each text gives way as the line crowds, and keeps no more than it
 			-- needs: T3's sidebarRowItemFlexClassName.)
