@@ -292,6 +292,14 @@ local FOOT = 46
 -- toggle from the bar, kept).
 local USAGE_H = 36
 local usage_on = ui.persist("slate_sidebar_usage", true)
+-- Slate: whether Activity's chats under way fold into Working (on), or stay
+-- where they stand in the list, their corner saying they're at work (off,
+-- the default). Yours to choose beside Activity in the view menu, kept.
+-- (T3 Code's Working section, Settings → General, per device.)
+local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
+-- Slate: under way, as Zeron's Activity has it (screens/shell/activity's
+-- UNDER_WAY): running, or waiting on work that will wake it.
+local UNDER_WAY: { [string]: boolean } = { working = true, connecting = true, waiting = true }
 -- How far it resizes (Zeron's: 242 to 400, 256 by default).
 local MIN_W, MAX_W = 242, 400
 -- A regular session row: two lines (the title's 17, a gap, the detail's 14)
@@ -1584,8 +1592,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			}
 		end
 		-- Slate: an Activity row, as T3 Code's sidebar card (SidebarThreadRow's
-		-- default layout): a meta line, its project's tile, pinned's glyph
-		-- after it and its project's name, its state else its time at its end
+		-- default layout): a meta line, its project's tile and its project's
+		-- name, pinned's glyph then its state else its time at its end
 		-- (the status in the time's place); its title under it, medium and
 		-- bright unless it recedes (`strong`, T3's shouldRecedeSidebarThread);
 		-- and a third line, where it runs and its branch, then its subagents,
@@ -1614,8 +1622,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return if p then p.id else ""
 					end, tile_now, { shrink = 0, y = OPTICAL })
 				end),
-				-- (In a glyph's column, as line 3's are.)
-				ui.show(pinned, ui.div { w = FEED_GLYPH, shrink = 0, items = "center", y = OPTICAL, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
 				FadeText {
 					project_name,
 					shrink = 1,
@@ -1624,6 +1630,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					color = "$text.secondary",
 				},
 				ui.div { grow = 1 },
+				-- Slate: pinned's glyph at the line's right end, just before its
+				-- corner (as T3's one-line rows hold it, after the title and
+				-- before the status slot), never between the tile and the name:
+				-- a pinned card's project name starts on the very line every
+				-- other card's does. (The corner keeps its width under the
+				-- pointer, its action laid over it, so the glyph never slides.)
+				ui.show(pinned, ui.div { shrink = 0, y = OPTICAL, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
 				corner_of("$text.secondary", true),
 			}
 			local head = ui.row {
@@ -2596,6 +2609,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- How many of the Archived shelf show (Zeron's: 10, then 25 more a time).
 	local SHELF_FIRST, SHELF_MORE = 10, 25
 	local shelf_shown = ui.use_state(SHELF_FIRST)
+	-- Slate: Earlier's (Activity's settled) the same way: T3 Code's Settled
+	-- lists its first 10, then 25 more a time (SETTLED_TAIL_INITIAL_COUNT,
+	-- SETTLED_TAIL_PAGE_COUNT).
+	local settled_shown = ui.use_state(SHELF_FIRST)
 	local groups_open = opened["::groups"]
 	-- The empty projects' fold: closed until it's opened (kept with the
 	-- folds, `folded`, as open: the one fold that starts closed).
@@ -3009,6 +3026,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		gs: { Group }?,
 	}
 	type Shape = { items: { Item }, at: { [string]: number }, counts: { [string]: number } }
+	-- Slate: the rank a chat under way holds in Activity's list while it
+	-- stays in place (`working_shelf` off), by its id.
+	local held_rank: { [string]: number } = {}
 	local function build_shape(by: Organize, act: boolean?): Shape
 		shape:get()
 		gaps_shape:get()
@@ -3256,16 +3276,48 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end
 				return type(s.time) == "number" and now_t - s.time >= SETTLE_AFTER
 			end
+			-- Slate: Working is yours to have (`working_shelf`), whatever Zeron's
+			-- own setting says: on, every chat under way folds into it (asleep
+			-- ones stay asleep); off, none does, each staying in the list.
+			local gather = working_shelf:get()
+			local function shelf_of(s: Session): string?
+				if s.shelf == "asleep" then
+					return "asleep"
+				end
+				if gather and s.status ~= nil and UNDER_WAY[s.status] then
+					return "working"
+				end
+				return if s.shelf == "working" then nil else s.shelf
+			end
+			-- Slate: staying in place, a chat under way keeps the place it had as
+			-- it set to work (its rank then), not climbing to the top with each
+			-- move it makes; done, or asking for you, it takes its own again
+			-- (the top, as it came back). (`held`, kept between builds.)
+			local function rank_of(s: Session): number
+				if gather or s.status == nil or not UNDER_WAY[s.status] then
+					held_rank[s.id] = nil
+					return s.rank or 0
+				end
+				local r = held_rank[s.id]
+				if r == nil then
+					r = s.rank or 0
+					held_rank[s.id] = r
+				end
+				return r
+			end
+			local ranks: { [string]: number } = {}
 			for _, s in index:get().everything do
+				ranks[s.id] = rank_of(s)
 				if placed[s.id] == "pinned" then
 					continue
 				end
-				local on = if s.shelf then shelved[s.shelf] elseif settled(s) then shelved.settled else nil
+				local sh = shelf_of(s)
+				local on = if sh then shelved[sh] elseif settled(s) then shelved.settled else nil
 				table.insert(on or list, s)
 			end
 			local function ranked(all: { Session }): { Session }
 				table.sort(all, function(a: Session, b: Session): boolean
-					local x, y = a.rank or 0, b.rank or 0
+					local x, y = ranks[a.id] or 0, ranks[b.id] or 0
 					if x ~= y then
 						return x > y
 					end
@@ -3293,13 +3345,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				{ key = "settled", title = "settings.archived.group.earlier", sessions = ranked(shelved.settled) },
 			}
 			local stored: { Session } = if props.archived then follow(props.archived, {} :: { Session }) else {}
-			-- (The room the rest leave, so the shelves stand at the foot: its
-			-- height is the list's to work out, `heights`.)
-			if #shelved.working + #shelved.asleep + #shelved.settled + #stored > 0 then
-				add({ kind = "spacer", key = "spacer", place = "regular", chain = {}, base = function(): number
-					return 0
-				end })
-			end
+			-- Slate: the shelves follow the list's last row, not the view's
+			-- foot (no room filling in before them): a shelf opened unfolds
+			-- downward from its heading, which stays where it stood, and nothing
+			-- above it moves. (T3 Code's Settled toggle sits after its list and
+			-- opens in place, its first few, then "Show N more".)
 			for _, one in shelves do
 				if #one.sessions > 0 then
 					local key = one.key
@@ -3308,7 +3358,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return shelf_fold(key)
 					end, open = shelf_open(key), base = title_h })
 					if f.present then
-						sessions_rows(key, one.sessions, "none", { f }, "regular")
+						-- (Slate: Earlier, its first few and a row for more, as
+						-- T3's Settled; the rest, all of theirs.)
+						local all = one.sessions
+						local n = if key == "settled" then math.min(#all, settled_shown:get()) else #all
+						sessions_rows(key, if n < #all then { table.unpack(all, 1, n) } else all, "none", { f }, "regular")
+						if n < #all then
+							add({ kind = "more", key = `more:{key}`, place = "regular", chain = { f }, n = #all - n, base = function(): number
+								return SLOT + gap_after
+							end })
+						end
 					end
 				end
 			end
@@ -4308,31 +4367,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				out[i] = h
 				total += h
 			end
-			-- (Activity's shelves stand at the view's foot: the room the rest
-			-- leave fills before them, following the view's height.)
-			local fill_at = s.at["spacer"]
-			if fill_at then
-				local view = list_view.height or 0
-				local fill = math.max(NONE, view - (total - out[fill_at]))
-				-- Slate: only while every shelf is folded. One opening, the room
-				-- closes as it opens (on its fold's own motion), so the shelves
-				-- rise under the list and the open one is as tall as its rows,
-				-- the room left over under it, not filled by it from the foot.
-				-- (The shelves' openness together, 1 - Π(1 - h): one closing
-				-- as another opens never lets the room grow back between.)
-				local shut = 1
-				for key, f in folds_by do
-					local shelf = string.match(key, "^shelf:(.*)$")
-					if shelf and s.at[`title:{shelf}`] then
-						shut *= 1 - math.clamp(value(f.h, t), 0, 1)
-					end
-				end
-				fill = math.max(NONE, fill * shut)
-				total += fill - out[fill_at]
-				out[fill_at] = fill
-			end
 			-- Slate: Activity's rows stand on whole points, however their
-			-- places ease (a fold, the spacer): each row's height is what its
+			-- places ease (a fold, a slide): each row's height is what its
 			-- rounded place leaves, so the list's length stays what it was.
 			if act then
 				local at, was = 0, 0
@@ -4710,7 +4746,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 						return locale.s("ds.sidebar.show_more", { n = now().n or 0 })
 					end)),
 					on_click = function()
-						shelf_shown:set(shelf_shown:peek() + SHELF_MORE)
+						-- (Slate: Earlier's its own count.)
+						local shown = if key == "more:settled" then settled_shown else shelf_shown
+						shown:set(shown:peek() + SHELF_MORE)
 					end,
 				}
 			else
@@ -5783,6 +5821,23 @@ fn layer(input:LayerInput)->vec4<f32> {
 						end,
 						on_click = function()
 							on:set(not on:peek())
+							view_open:set(false)
+						end,
+					},
+					-- Slate: beside it, whether its chats under way fold into
+					-- Working (checked) or stay where they stand in the list,
+					-- their corner saying so (unchecked, the default). Zeron's own
+					-- words for it (Settings → Activity's), so it reads in every
+					-- language; Activity off, nothing to fold.
+					Menu.Row {
+						icon = "status-working",
+						label = locale.s("settings.activity.working.label"),
+						disabled = not act,
+						checked = function(): boolean
+							return working_shelf:get() == true
+						end,
+						on_click = function()
+							working_shelf:set(not working_shelf:peek())
 							view_open:set(false)
 						end,
 					},
