@@ -50,6 +50,14 @@ function M.setup()
 			-- Zeron's transcript draws its tools): the text's own ink, faint
 			-- (Zeron's hairline at 12%), so it reads in both themes.
 			tree = "alpha({text.primary}, 0.12)",
+			-- Slate: the sidebar's Activity view. Its hairline under pinned, half
+			-- way from the subtle border to the strong one (each theme's own),
+			-- and its cards' lift chosen: none, as the list's rows are cut to
+			-- their own boxes (its fill and ring say chosen).
+			sidebar = {
+				rule = "mix({border.subtle}, {border.strong})",
+				card = { lift = "0 0 0 0 #00000000" },
+			},
 			-- The open session's title in the window's top strip: the text's
 			-- own ink a little under full (Zeron's at 85%), so it reads as the
 			-- window's, not as the page's heading.

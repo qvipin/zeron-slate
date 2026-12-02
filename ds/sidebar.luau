@@ -298,12 +298,23 @@ local MIN_W, MAX_W = 242, 400
 -- inside a compact row's top and bottom inset.
 local TALL = 46
 -- Slate: Activity's rows, as T3 Code's sidebar cards (SidebarThreadRow,
--- sidebarCardHeightRem): an 8 point inset above and below, a 20 point meta
--- line, the title's 20 four under it, and, with something to say, a 16
--- point line two under that. 60 tall, or 78.
-local FEED_PAD, FEED_LINE, FEED_TITLE_GAP, FEED_FOOT, FEED_FOOT_GAP = 8, 20, 4, 16, 2
-local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_TITLE_GAP
-local FEED_TALL = FEED_SHORT + FEED_FOOT_GAP + FEED_FOOT
+-- sidebarCardHeightRem): 8 points in from the card's edge all round, a 20
+-- point meta line, the title's line, and, with something to say, a third.
+-- Every line 20 tall and 2 apart (T3's are 20, 20 and 16, 4 and 2 apart:
+-- with each line's words centred in its 20, the room between one line's
+-- words and the next's is the same down the card, and the same above the
+-- first as under the last). 58 tall, or 80.
+local FEED_PAD, FEED_LINE, FEED_GAP = 8, 20, 2
+local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_GAP
+local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_LINE
+-- Slate: an Activity card stands this far in from the sidebar's edges (its
+-- ring and corners clear of them, nothing of it cut), its ring a point
+-- inside that; its words still on the top level's line (TOP), 8 in from
+-- the ring as they are from its top and bottom.
+local CARD_INSET, CARD_RING = 3, 1
+-- Slate: a glyph's column on a card's lines, as wide as the project's tile,
+-- so the words after a glyph start where the project's name does.
+local FEED_GLYPH = 16
 -- Slate: Activity's quiet sessions (no state, the last move this long ago,
 -- or their pull request merged or closed) fold under Earlier at its foot,
 -- as T3 Code settles a thread after 7 days (docs/user/thread-sidebar.md).
@@ -993,13 +1004,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local inner = if r.wide or railed() then 0 else (r.edge or EDGE)
 			return inner + (if r.indent then r.indent() else 0)
 		end
+		-- Slate: a card (Activity's) stands CARD_INSET in from either edge,
+		-- its ring inside that: what's inside it is that much narrower.
+		local card = r.card == true and not r.wide
+		local card_in = if card then CARD_INSET + CARD_RING else 0
 		local function width(): number
 			if r.wide then
 				return FLY_ROW
 			elseif railed() then
 				return RAIL_SLOT
 			end
-			return room() - PAD * 2 - (r.less or 0)
+			return room() - PAD * 2 - (r.less or 0) - (if card then CARD_INSET * 2 else 0)
 		end
 		local height = if railed() and not r.wide then RAIL_SLOT elseif r.h then eased(r.h, SLIDE) else SLOT
 		-- Its slot: the rail's own size there; closed, the words' inset.
@@ -1021,7 +1036,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- Its words at the open width (on the rail, clipped as it
 				-- narrows, not re-laid out).
 				w = function(): number
-					-- (Slate: EDGE kept clear at its right end too.)
+					-- (Slate: EDGE kept clear at its right end too; a card's
+					-- words run to its ring, its lines' own inset the same as
+					-- its left's.)
+					if card then
+						return room() - PAD * 2 - (r.less or 0) - card_in * 2 - indent() - slot_w()
+					end
 					return (if r.wide then FLY_ROW else room() - PAD * 2 - indent() - EDGE - (r.less or 0)) - slot_w()
 				end,
 				h_full = true,
@@ -1113,14 +1133,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				w = width,
 				h = height,
 				shrink = 0,
-				border = 0,
+				-- (Slate: a card's ring, clear at rest, the selected ring when
+				-- chosen; drawn inside it, so its row's box never cuts it. Its
+				-- lift, which the row's box would cut, is its own token's.)
+				border = if card then CARD_RING else 0,
+				shadow = if card then "$zeron.sidebar.card.lift" else nil,
+				ml = if card then ui.raw(CARD_INSET, "a card clear of the sidebar's edges") else nil,
 				-- On the rail, an island's control: the title bar's corner.
-				rounded = if railed() or r.card then "$radius.md" else nil,
+				rounded = if railed() or card then "$radius.md" else nil,
 				-- (The rail's doesn't clip: a tile's badge hangs past its corner.)
 				overflow = if railed() then "visible" else "hidden",
 				ui.row {
 					w = function(): number
-						return if railed() then RAIL_SLOT else room() - PAD * 2 - (r.less or 0)
+						return if railed() then RAIL_SLOT else room() - PAD * 2 - (r.less or 0) - card_in * 2
 					end,
 					h_full = true,
 					shrink = 0,
@@ -1521,12 +1546,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		}
 		-- Its state (or time) at rest; under the pointer, archive (on the
 		-- shelf, unarchive); ⌘ held alone, its jump's keys.
-		local function corner_of(ink: string?): Node
+		-- (Slate: `card`, an Activity card's: as tall as its meta line, its
+		-- action flush with the card's right line.)
+		local function corner_of(ink: string?, card: boolean?): Node
 			return SessionRow.Corner {
 				cur = cur,
 				hovered = hovered,
 				jump = jump,
 				ink = ink,
+				line = if card then FEED_LINE else nil,
+				flush = card,
 				action = ui.show(
 					function(): boolean
 						return on_shelf:get()
@@ -1578,7 +1607,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return if p then p.id else ""
 					end, tile_now, { shrink = 0, y = OPTICAL })
 				end),
-				ui.show(pinned, ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
+				ui.show(pinned, ui.div { shrink = 0, y = OPTICAL, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
 				FadeText {
 					project_name,
 					shrink = 1,
@@ -1587,12 +1616,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					color = "$text.secondary",
 				},
 				ui.div { grow = 1 },
-				corner_of("$text.secondary"),
+				corner_of("$text.secondary", true),
 			}
 			local head = ui.row {
 				w_full = true,
 				h = FEED_LINE,
-				mt = ui.raw(FEED_TITLE_GAP, "T3's mt-1 over the title"),
+				mt = ui.raw(FEED_GAP, "the room between a card's lines"),
 				pr = "$space.2",
 				gap = "$zeron.space.tight",
 				items = "center",
@@ -1606,8 +1635,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					min_w = 0,
 					gap = "$zeron.space.tight",
 					items = "center",
+					-- (Its glyph centred in the tile's column, over a line's
+					-- middle as the tile's is.)
 					ui.presence(glyph, function(name: string): Node
-						return ui.div { shrink = 0, color = "$text.tertiary", Icon { name = name :: Icon.Name, size = 12 } }
+						return ui.div {
+							w = FEED_GLYPH,
+							shrink = 0,
+							items = "center",
+							y = OPTICAL,
+							color = "$text.tertiary",
+							Icon { name = name :: Icon.Name, size = 12 },
+						}
 					end, { shrink = 0 }),
 					FadeText { text, shrink = 1, min_w = 0, text_size = "$font.size.xs", color = "$text.secondary" },
 				}
@@ -1618,8 +1656,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end,
 				ui.row {
 					w_full = true,
-					h = FEED_FOOT,
-					mt = ui.raw(FEED_FOOT_GAP, "T3's mt-0.5 over its bottom line"),
+					h = FEED_LINE,
+					mt = ui.raw(FEED_GAP, "the room between a card's lines"),
 					pr = "$space.2",
 					gap = "$zeron.space.tight",
 					items = "center",
@@ -1654,7 +1692,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							return if pr then pr_badge(pr) else ui.div {}
 						end, { shrink = 0 })
 					end),
-					ui.show(details.harness, ui.div { shrink = 0, agent(s, strong, cur) }),
+					ui.show(details.harness, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
 				}
 			)
 			-- (At work and quiet, it stands back further until the pointer
@@ -1662,7 +1700,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local QUIET_NOW = { working = true, waiting = true, connecting = true }
 			return ui.column {
 				w_full = true,
-				pt = ui.raw(FEED_PAD, "T3's card inset"),
+				-- (Its ring takes a point of the inset.)
+				pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
 				opacity = function(): number
 					local st = cur().status
 					return if not strong() and st ~= nil and QUIET_NOW[st] and not hovered:get() and not editing() then 0.7 else 1
@@ -1703,9 +1742,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			indent = if in_flyout then nil else function(): number
 				local list = if place and place.list_now then place.list_now() else (place and place.list) or ""
 				if feed then
-					-- (Slate: Activity's words on the top level's line, no slot
-					-- before them.)
-					return TOP - EDGE - words_inset()
+					-- (Slate: Activity's words on the top level's line, past
+					-- its card's inset and ring, no slot before them.)
+					return TOP - (CARD_INSET + CARD_RING) - EDGE - words_inset()
 				elseif string.sub(list, 1, 8) == "project:" then
 					return chat_indent() + NUDGE
 				end
@@ -1842,7 +1881,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						ui.row {
 							w_full = true,
 							h = FEED_LINE,
-							mt = ui.raw(FEED_TITLE_GAP, "T3's mt-1 over the title"),
+							mt = ui.raw(FEED_GAP, "the room between a card's lines"),
 							pr = "$space.2",
 							items = "center",
 							label(cur().title),
@@ -4252,6 +4291,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			if fill_at then
 				local view = list_view.height or 0
 				local fill = math.max(NONE, view - (total - out[fill_at]))
+				-- Slate: only while every shelf is folded. One opening, the room
+				-- closes as it opens (on its fold's own motion), so the shelves
+				-- rise under the list and the open one is as tall as its rows,
+				-- the room left over under it, not filled by it from the foot.
+				local open = 0
+				for key, f in folds_by do
+					local shelf = string.match(key, "^shelf:(.*)$")
+					if shelf and s.at[`title:{shelf}`] then
+						open = math.max(open, math.clamp(value(f.h, t), 0, 1))
+					end
+				end
+				fill = math.max(NONE, fill * (1 - open))
 				total += fill - out[fill_at]
 				out[fill_at] = fill
 			end
@@ -4566,8 +4617,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 					h = RULE,
 					justify = "center",
 					pl = ui.raw(TOP, "the top level's line"),
-					pr = ui.raw(EDGE + 8, "the times' line"),
-					ui.div { w_full = true, h = 1, bg = "$border.subtle" },
+					pr = ui.raw(TOP, "the cards' words' right line"),
+					-- (A step brighter than the subtle border: $zeron.sidebar.rule.)
+					ui.div { w_full = true, h = 1, bg = "$zeron.sidebar.rule" },
 				}
 			elseif it.kind == "drop" then
 				node = drop_here(it.text :: string)
@@ -4637,7 +4689,14 @@ fn layer(input:LayerInput)->vec4<f32> {
 				y = function(): number
 					slid:get()
 					local a = slides[key]
-					return if a then value(a, clock:get()) else 0
+					if not a then
+						return 0
+					end
+					-- (Slate: Activity's rows glide on whole points, so a moving
+					-- card's words and glyphs stay on the pixel grid, never
+					-- caught between pixels as an update moves it.)
+					local y = value(a, clock:get())
+					return if act then math.round(y) else y
 				end,
 				-- (The empty projects' row lets its tiles fly out of it.)
 				overflow = if it.kind == "empties" then "visible" else "hidden",

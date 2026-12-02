@@ -233,6 +233,12 @@ export type CornerProps = {
 	action: Node?,
 	-- Slate: its time's colour (Activity's rows read it a step brighter).
 	ink: string?,
+	-- Slate: as tall as the line it ends (its time centred on the very box
+	-- the line's other words are), not 16 centred inside it; and `flush`,
+	-- its action's glyph on the corner's right edge (the line every card's
+	-- right end keeps), not centred on the time.
+	line: number?,
+	flush: boolean?,
 }
 
 -- The corner as a row wears it: its state (or time) at rest; under the
@@ -247,16 +253,23 @@ function M.Corner(props: CornerProps): Node
 		return nil
 	end
 	local action = props.action
+	local h = props.line or 16
+	-- (The action's button and the glyph in it: the button's inset round
+	-- its glyph is how far past the corner it reaches, `flush`.)
+	local button = (ui.theme.get("zeron.icon_button.sm") :: number?) or 22
+	local glyph = (ui.theme.get("zeron.icon_button.glyph.sm") :: number?) or 14
 	return ui.overlay {
 		shrink = 0,
 		relative = true,
 		min_w = 16,
-		h = 16,
+		h = h,
 		items = "end",
 		justify = "center",
 		ui.div {
-			opacity = function(): number
-				return if (action ~= nil and hovered:get()) or jump() ~= nil then 0 else 1
+			-- Slate: put out of sight, not faded: its text never sits under
+			-- an opacity of its own, drawn as the line's other words are.
+			invisible = function(): boolean
+				return (action ~= nil and hovered:get()) or jump() ~= nil
 			end,
 			pointer_events = "none",
 			M.standing(props.cur, props.ink),
@@ -267,7 +280,7 @@ function M.Corner(props: CornerProps): Node
 			end,
 			ui.div {
 				class = "jump-hint",
-				h = 16,
+				h = h,
 				justify = "center",
 				pointer_events = "none",
 				M.hint(function(): string
@@ -281,8 +294,18 @@ function M.Corner(props: CornerProps): Node
 					return hovered:get() and jump() == nil
 				end,
 				-- Slate: its glyph centred on the time it stands in for, both
-				-- ways, so nothing shifts as the pointer comes and goes.
-				ui.row { absolute = true, left = 0, right = 0, top = -3, h = 22, justify = "center", items = "center", action }
+				-- ways, so nothing shifts as the pointer comes and goes
+				-- (`flush`: its glyph's right edge on the corner's).
+				if props.flush
+					then ui.row {
+						absolute = true,
+						right = -(button - glyph) / 2,
+						top = (h - button) / 2,
+						h = button,
+						items = "center",
+						action,
+					}
+					else ui.row { absolute = true, left = 0, right = 0, top = (h - button) / 2, h = button, justify = "center", items = "center", action }
 			)
 			else nil,
 	}
