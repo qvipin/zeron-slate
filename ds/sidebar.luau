@@ -821,10 +821,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- so the foot stays put and the shelf grows up from it however long
 	-- the list, never only past the view's foot. Opening, never so far that
 	-- its heading leaves the view's top.
-	local docked: { key: string, opening: boolean, till: number }? = nil
-	local at_end: () -> boolean = function(): boolean
-		return false
-	end
 	-- Slate: the room over Activity's shelves as the list last laid it out
 	-- (`foot_room`, the list's to keep); the room there was as a shelf
 	-- opened, by its key (`shelf_room`); and the first page it then got
@@ -832,11 +828,26 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- `build_shape`): opening Earlier or Archived lists what fits the
 	-- empty room, so nothing above the shelves moves. Kept until it opens
 	-- again: a resize, or a card growing, never changes what shows.
-	local foot_room: () -> number? = function(): number?
-		return nil
-	end
-	local shelf_room: { [string]: number? } = {}
-	local shelf_page: { [string]: number } = {}
+	-- (All of it in one table, `hold`: the component has no locals to
+	-- spare; Zeron's Luau gives each one a register, 200 at most.)
+	type Hold = {
+		docked: { key: string, opening: boolean, till: number }?,
+		at_end: () -> boolean,
+		foot_room: () -> number?,
+		room: { [string]: number? },
+		page: { [string]: number },
+	}
+	local hold: Hold = {
+		docked = nil,
+		at_end = function(): boolean
+			return false
+		end,
+		foot_room = function(): number?
+			return nil
+		end,
+		room = {},
+		page = {},
+	}
 
 	-- A scroll's edge fades: each as deep as there is more past it that way
 	-- (up to `depth`, 12 by default), easing out as an end comes. (`over`:
@@ -2783,12 +2794,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- (Slate: an Activity shelf's, `docked`: whether the list stood at
 		-- its end, read before anything moves.)
 		local shelf = string.match(f.key, "^shelf:(.*)$")
-		local was_end = shelf ~= nil and at_end()
+		local was_end = shelf ~= nil and hold.at_end()
 		-- (Slate: and, opening, the room there is for it: its first page is
 		-- worked out afresh, nothing past it shown yet.)
 		if shelf and on then
-			shelf_room[shelf] = foot_room()
-			shelf_page[shelf] = nil
+			hold.room[shelf] = hold.foot_room()
+			hold.page[shelf] = nil
 			local past = shelf_past:peek()
 			if past[shelf] then
 				local p = table.clone(past)
@@ -2822,7 +2833,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			f.h.css = true
 		end
 		if shelf then
-			docked = if was_end then { key = shelf, opening = on, till = f.h.at + f.h.delay + f.h.dur } else nil
+			hold.docked = if was_end then { key = shelf, opening = on, till = f.h.at + f.h.delay + f.h.dur } else nil
 		end
 	end
 	-- The folds, by key: pinned, the groups, each group, each section.
@@ -3392,9 +3403,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- fewest, so the least is pushed past the foot. Open as the view
 			-- came (no room measured), SHELF_FIRST, as before.
 			local function paged(key: string, all: { Session }): number
-				local n = shelf_page[key]
+				local n = hold.page[key]
 				if n == nil then
-					local room = shelf_room[key]
+					local room = hold.room[key]
 					if room == nil then
 						n = SHELF_FIRST
 					else
@@ -3412,7 +3423,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end
 						n = math.clamp(fits, SHELF_FIT, SHELF_FIRST)
 					end
-					shelf_page[key] = n
+					hold.page[key] = n
 				end
 				return math.min(#all, (n :: number) + (shelf_past:get()[key] or 0))
 			end
@@ -4180,7 +4191,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- something moves, and only then).
 	local list_total = 0
 	-- (Slate: `docked`'s test: scrolled to the end, within a point.)
-	at_end = function(): boolean
+	hold.at_end = function(): boolean
 		local view = list_view:peek()
 		local most = math.max(0, list_total - ((view and view.height) or 0))
 		return list_offset:peek() >= most - 1
@@ -4528,10 +4539,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end
 				return math.max(NONE, view.height - rest)
 			end
-			foot_room = room
+			hold.foot_room = room
 			ui.effect(function()
 				local hs = heights:get()
-				local dk = docked
+				local dk = hold.docked
 				if not dk then
 					return
 				end
@@ -4556,17 +4567,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					list_offset:set(to)
 				end
 				if clock:peek() >= dk.till then
-					docked = nil
+					hold.docked = nil
 				end
 			end)
 			-- (Activity left mid-fold, the hold goes with it: back, the list
 			-- stands where it was left, not at its end.)
 			ui.on_cleanup(function()
-				docked = nil
+				hold.docked = nil
 				-- (Only if still this list's: a newer one, crossfading in,
 				-- keeps its own.)
-				if foot_room == room then
-					foot_room = function(): number?
+				if hold.foot_room == room then
+					hold.foot_room = function(): number?
 						return nil
 					end
 				end
