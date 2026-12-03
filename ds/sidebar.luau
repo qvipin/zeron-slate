@@ -1541,9 +1541,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					ui.after(16, take)
 				end,
 			})),
-			label(function(): string
-				return cur().title
-			end, strong, nil)
+			-- (Slate: an Activity card's, T3 Code's: 14 on a 20 line, a step
+			-- over the list's text, following the text size; receding, the
+			-- text's own ink at three quarters.)
+			if feed
+				then label(function(): string
+					return cur().title
+				end, strong, nil, nil, "$zeron.sidebar.card.recede", function(): number
+					return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
+				end, "$font.line.lg")
+				else label(function(): string
+					return cur().title
+				end, strong, nil)
 		)
 		-- Its project's tile beside its title, while its list isn't grouped by
 		-- project (made again only for another project).
@@ -1601,6 +1610,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				line = if card then FEED_LINE else nil,
 				flush = card,
 				glyph_y = if card then OPTICAL else nil,
+				-- (Slate: a card's time at 12, and, working, T3's clock.)
+				size = if card then "$font.size.sm" else nil,
+				clock = card,
 				action = ui.show(
 					function(): boolean
 						return on_shelf:get()
@@ -1657,7 +1669,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					project_name,
 					shrink = 1,
 					min_w = 0,
-					text_size = "$font.size.xs",
+					-- (T3's text-xs: 12 on a 16 line.)
+					text_size = "$font.size.sm",
+					line_height = "$font.line.sm",
 					color = "$text.secondary",
 				},
 				ui.div { grow = 1 },
@@ -1695,17 +1709,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					items = "center",
 					-- (Its glyph centred in the tile's column, over a line's
 					-- middle as the tile's is.)
+					-- (T3's: its glyph 14 in the secondary ink, a bare branch's
+					-- 12; its words 12 on a 16 line.)
 					ui.presence(glyph, function(name: string): Node
 						return ui.div {
 							w = FEED_GLYPH,
 							shrink = 0,
 							items = "center",
 							y = OPTICAL,
-							color = "$text.tertiary",
-							Icon { name = name :: Icon.Name, size = 12 },
+							color = "$text.secondary",
+							Icon { name = name :: Icon.Name, size = if name == "git-branch" then 12 else 14 },
 						}
 					end, { shrink = 0 }),
-					FadeText { text, shrink = 1, min_w = 0, text_size = "$font.size.xs", color = "$text.secondary" },
+					FadeText { text, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.secondary" },
 				}
 			end
 			local foot = ui.show(
@@ -1736,7 +1752,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					ui.div { grow = 1 },
 					subagents_pill(function(): number
 						return cur().subagents or 0
-					end),
+					end, true),
 					-- (Its pull request as it stands now: one opened after the
 					-- row was made shows, as the foot's height already counts it.)
 					ui.show(function(): boolean
@@ -1747,7 +1763,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							return if pr then `{pr.number}:{pr.state or ""}` else ""
 						end, function(_: string): Node
 							local pr = cur().pr
-							return if pr then pr_badge(pr) else ui.div {}
+							return if pr then pr_badge(pr, true) else ui.div {}
 						end, { shrink = 0 })
 					end),
 					ui.show(details.harness, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
@@ -2076,7 +2092,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- A section's title (wide).
 	-- `open`: the section folds (a click on its title; folded, how many it
 	-- holds at its end). Its title brightens under the pointer, no caret.
-	local function section(title: Message, open: State<boolean>?, count: (() -> number)?): Node
+	local function section(title: Message, open: State<boolean>?, count: (() -> number)?, card: boolean?): Node
 		local foldable = open ~= nil
 		-- Collapsed, no title: a little space between its group and the last.
 		return ui.div(folds({
@@ -2091,6 +2107,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return (open :: State<boolean>):get()
 				end else nil,
 				count = count,
+				-- (Slate: Activity's shelves', its count as T3's.)
+				card = card,
 				on_toggle = if foldable
 					then function()
 						(open :: State<boolean>):set(not (open :: State<boolean>):peek())
@@ -4853,7 +4871,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 				-- (Its title its message's key: the items are data.)
 				node = section(locale.t(it.title :: string), fold_switch(it.fold :: () -> Fold, it.open :: State<boolean>), function(): number
 					return now().n or 0
-				end)
+				end, act == true)
 			elseif it.kind == "own" then
 				node = own_title((it.sec :: Section).id, function(): (Section, number)
 					local cur = now()

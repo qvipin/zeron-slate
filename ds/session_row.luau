@@ -97,13 +97,23 @@ function M.line(text: Node, ...: Node?): Node
 end
 
 -- (`ink`: its colour at rest, where a list's titles read in another, a
--- settings page's in the primary.)
-function M.label(text: string | () -> string, strong: (() -> boolean)?, weight: string?, class: string?, ink: string?): Node
+-- settings page's in the primary. Slate: `size` and `line`, its text's size
+-- and line height where a row's aren't the list's (Activity's cards).)
+function M.label(
+	text: string | () -> string,
+	strong: (() -> boolean)?,
+	weight: string?,
+	class: string?,
+	ink: string?,
+	size: (string | () -> number)?,
+	line: string?
+): Node
 	return FadeText {
 		text,
 		class = class,
 		grow = 1,
-		text_size = "$font.size.md",
+		text_size = size or "$font.size.md",
+		line_height = line,
 		weight = function()
 			if weight then
 				return weight
@@ -116,9 +126,10 @@ function M.label(text: string | () -> string, strong: (() -> boolean)?, weight: 
 	}
 end
 
--- (`ink`: its colour, where a list reads its times otherwise; tertiary else.)
-function M.hint(text: string | () -> string, ink: string?): Node
-	return ui.text { text, shrink = 0, text_size = "$font.size.xs", color = ink or "$text.tertiary", tabular = true }
+-- (`ink`: its colour, where a list reads its times otherwise; tertiary else.
+-- Slate: `size`, where its text isn't the list's xs: Activity's cards'.)
+function M.hint(text: string | () -> string, ink: string?, size: string?): Node
+	return ui.text { text, shrink = 0, text_size = size or "$font.size.xs", color = ink or "$text.tertiary", tabular = true }
 end
 
 -- Its harness's mark, faint unless the session asks to be seen; an agent
@@ -195,21 +206,104 @@ function M.when(s: Session): string
 	return t or ""
 end
 
+-- Slate: how long a chat has worked this turn, as T3 Code's sidebar has it
+-- (its working clock: "42s", "5m", "1h 5m"). There's no turn's start in a
+-- session, so a row stamps it as it first sees the chat working: when it
+-- last moved (`time`, `os.time()` seconds), else now; the stamp kept here
+-- by the chat's id, for every row of it, and let go once a row sees it
+-- working no more, so its next turn counts afresh.
+local work_began: { [string]: number } = {}
+local function began(c: Session): number
+	local at = work_began[c.id]
+	if at == nil then
+		local now = os.time()
+		local t = c.time
+		at = if type(t) == "number" and t <= now then t else now
+		work_began[c.id] = at
+	end
+	return at
+end
+-- One tick for every clock showing (a second, on the wall's), so they all
+-- turn over in the same frame; it runs only while one shows. (Its timer is
+-- the effect's run's: the run that turns it off, or the next, stops it.)
+local clock_tick = ui.state("slate_session_row_clock", os.time())
+local clocks_shown = 0
+local clock_on = ui.state("slate_session_row_clock_on", false)
+ui.effect(function()
+	if not clock_on:get() then
+		return
+	end
+	clock_tick:set(os.time())
+	ui.every(1000, function()
+		clock_tick:set(os.time())
+	end)
+end)
+-- T3's clock's words: seconds under a minute, minutes under an hour, then
+-- hours and minutes.
+local function worked(seconds: number): string
+	local t = math.max(0, math.floor(seconds))
+	if t < 60 then
+		return locale.s("time.short.seconds", { n = t })
+	end
+	local m = t // 60
+	if m < 60 then
+		return locale.s("time.short.minutes", { n = m })
+	end
+	return locale.s("time.short.hours_minutes", { h = m // 60, m = m % 60 })
+end
+-- The clock: in working's hue, medium, its figures even.
+local WorkClock = ui.component(function(props: { cur: () -> Session }): Node
+	ui.on_mount(function()
+		clocks_shown += 1
+		if clocks_shown == 1 then
+			clock_on:set(true)
+		end
+	end)
+	ui.on_cleanup(function()
+		clocks_shown -= 1
+		if clocks_shown <= 0 then
+			clocks_shown = 0
+			clock_on:set(false)
+		end
+	end)
+	return ui.text {
+		function(): string
+			local c = props.cur()
+			return worked(math.max(clock_tick:get(), os.time()) - began(c))
+		end,
+		shrink = 0,
+		text_size = "$font.size.sm",
+		weight = "$font.weight.medium",
+		color = "$zeron.status.working",
+		tabular = true,
+	}
+end)
+
 -- Its corner at rest: its state's glyph, else how long ago it moved (in
--- `ink`, where given; the glyph `glyph_y` off the line's middle).
-function M.standing(cur: () -> Session, ink: string?, glyph_y: number?): Node
+-- `ink`, where given; the glyph `glyph_y` off the line's middle). Slate:
+-- `size`, its time's text size; `clock`, working, its glyph then how long
+-- it has worked this turn (T3's), its other states their glyph alone.
+function M.standing(cur: () -> Session, ink: string?, glyph_y: number?, size: string?, clock: boolean?): Node
 	return ui.presence(function(): string
-		return cur().status or "time"
+		local c = cur()
+		-- (Working no more: its turn's stamp let go.)
+		if c.status ~= "working" then
+			work_began[c.id] = nil
+		end
+		return c.status or "time"
 	end, function(kind: string): Node
 		if kind == "time" then
 			return M.hint(function(): string
 				return M.when(cur())
-			end, ink)
+			end, ink, size)
 		end
-		if glyph_y then
-			return ui.div { y = glyph_y, M.state(kind :: status.Kind, true) }
+		local glyph = if glyph_y
+			then ui.div { y = glyph_y, M.state(kind :: status.Kind, true) }
+			else M.state(kind :: status.Kind, true)
+		if clock and kind == "working" then
+			return ui.row { shrink = 0, gap = "$space.1", items = "center", glyph, WorkClock { cur = cur } }
 		end
-		return M.state(kind :: status.Kind, true)
+		return glyph
 	end)
 end
 
@@ -245,6 +339,10 @@ export type CornerProps = {
 	-- Slate: how far its glyphs (its state's, its action's) sit from the
 	-- line's middle, as the line's other glyphs do (Activity's cards).
 	glyph_y: number?,
+	-- Slate: its time's text size (Activity's cards': sm); and `clock`,
+	-- working, how long this turn has run after its glyph (T3's).
+	size: string?,
+	clock: boolean?,
 }
 
 -- The corner as a row wears it: its state (or time) at rest; under the
@@ -278,7 +376,7 @@ function M.Corner(props: CornerProps): Node
 				return (action ~= nil and hovered:get()) or jump() ~= nil
 			end,
 			pointer_events = "none",
-			M.standing(props.cur, props.ink, props.glyph_y),
+			M.standing(props.cur, props.ink, props.glyph_y, props.size, props.clock),
 		},
 		ui.show(
 			function(): boolean
@@ -319,12 +417,29 @@ function M.Corner(props: CornerProps): Node
 end
 
 -- A pull request's badge, as Zeron's: its glyph and number in its state's
--- colour, on a wash of it; its state and title a tooltip.
-function M.pr_badge(pr: { number: number, state: string?, title: string? }): Node
+-- colour, on a wash of it; its state and title a tooltip. (Slate: `card`,
+-- an Activity card's, as T3 Code's: no wash, no inset, a 12 glyph and its
+-- number regular at 12, at full strength.)
+function M.pr_badge(pr: { number: number, state: string?, title: string? }, card: boolean?): Node
 	local state = pr.state or "open"
 	local hue = `$zeron.pr.{state}`
 	local known = state == "open" or state == "merged" or state == "closed" or state == "draft"
 	local named = locale.s(`ds.sidebar.pr.{if known then state else "open"}`)
+	if card then
+		return ui.row {
+			shrink = 0,
+			h = 16,
+			gap = 2,
+			items = "center",
+			color = hue,
+			tooltip = if pr.title
+				then locale.s("ds.sidebar.pr.tooltip", { state = named, title = pr.title })
+				else locale.s("ds.sidebar.pr.tooltip_untitled", { state = named }),
+			label = locale.t("ds.sidebar.pr.label", { n = tostring(pr.number), state = state }),
+			Icon { name = if state == "draft" then "pull-request-draft" else "pull-request", size = 12 },
+			ui.text { tostring(pr.number), text_size = "$font.size.sm", weight = "$font.weight.regular", color = hue, tabular = true },
+		}
+	end
 	return ui.row {
 		shrink = 0,
 		relative = true,
@@ -349,7 +464,32 @@ end
 
 -- Subagents running under it (Zeron's running_pill.rs): its working dot
 -- and how many (99+ past that), on a wash of the working hue; none, nothing.
-function M.subagents(n: () -> number): Node
+-- (Slate: `card`, an Activity card's, as T3 Code's: no pill, a bot's glyph
+-- and how many, quiet, regular at 12.)
+function M.subagents(n: () -> number, card: boolean?): Node
+	local function count(): string
+		local c = n()
+		return if c > 99 then "99+" else tostring(c)
+	end
+	if card then
+		return ui.show(
+			function(): boolean
+				return n() > 0
+			end,
+			ui.row {
+				shrink = 0,
+				h = 16,
+				gap = "$space.1",
+				items = "center",
+				color = "$text.secondary",
+				label = function(): string
+					return locale.s("ds.sidebar.subagents_running", { n = n() })
+				end,
+				Icon { name = "bot", size = 14 },
+				ui.text { count, text_size = "$font.size.sm", weight = "$font.weight.regular", color = "$text.secondary", tabular = true },
+			}
+		)
+	end
 	return ui.show(
 		function(): boolean
 			return n() > 0
@@ -632,6 +772,9 @@ export type SectionProps = {
 	-- many it holds.
 	trail: Node?,
 	trail_shown: (() -> boolean)?,
+	-- Slate: Activity's shelves': folded, how many it holds a step larger
+	-- and brighter (T3 Code's: small, the secondary ink).
+	card: boolean?,
 }
 
 -- A section's title, over its groups (Pinned, a section of yours, the
@@ -701,7 +844,7 @@ function M.Section(props: SectionProps): Node
 				pr = if trail then "$space.1" else nil,
 				M.hint(function(): string
 					return tostring((props.count :: () -> number)())
-				end),
+				end, if props.card then "$text.secondary" else nil, if props.card then "$font.size.sm" else nil),
 			})
 			else nil,
 	}

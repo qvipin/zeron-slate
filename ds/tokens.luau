@@ -52,9 +52,10 @@ function M.setup()
 			tree = "alpha({text.primary}, 0.12)",
 			-- Slate: the sidebar's Activity view. Its cards' lift chosen: none,
 			-- as the list's rows are cut to their own boxes (its fill and ring
-			-- say chosen).
+			-- say chosen); and a receding card's title, the text's own ink at
+			-- three quarters (T3 Code's text-foreground/75), not the secondary.
 			sidebar = {
-				card = { lift = "0 0 0 0 #00000000" },
+				card = { lift = "0 0 0 0 #00000000", recede = "alpha({text.primary}, 0.75)" },
 			},
 			-- The open session's title in the window's top strip: the text's
 			-- own ink a little under full (Zeron's at 85%), so it reads as the
