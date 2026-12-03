@@ -3396,12 +3396,20 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- above them moves; at least SHELF_FIT cards tall (with no room, the
 			-- list past the view already, the fewest, so the least is pushed past
 			-- the foot), at most all of them, so a short shelf has no scroll.
-			-- Open as the view came (no room measured), SHELF_FIRST cards tall.
+			-- Open as the view came (no room measured), SHELF_FIRST cards tall,
+			-- of the cards as they stand (never kept: more may come). A card
+			-- dragged out closes its place in the body (its own list's); a body
+			-- holding all its cards closes with it, one that scrolls stands still.
 			local function shelf_body(key: string, all: { Session }, f: Fold, place: string)
 				add({ kind = "shelf", key = `body:{key}`, place = place, chain = { f }, ss = all, base = function(): number
+					local d = drag:peek()
 					local whole, least, first = 0, 0, 0
 					for i, s in all do
-						whole += session_h(s, "none", feed) + gap_after
+						local one = session_h(s, "none", feed) + gap_after
+						if d and d.id == s.id then
+							one *= 1 - value(leaving, clock:peek())
+						end
+						whole += one
 						if i <= SHELF_FIT then
 							least = whole
 						end
@@ -3412,14 +3420,20 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					local h = hold.page[key]
 					if h == nil then
 						local room = hold.room[key]
-						-- (Whole points: rows stand on them.)
-						h = if room == nil then first else math.floor(room)
-						hold.page[key] = h
+						if room == nil then
+							h = first
+						else
+							-- (Whole points: rows stand on them.)
+							h = math.floor(room)
+							hold.page[key] = h
+						end
 					end
 					return math.min(whole, math.max(least, h :: number))
 				end })
-				-- (A drag let go over it lands at the shelf's end.)
+				-- (A drag let go over it lands at the shelf's end: the place it
+				-- would take opens at the body's foot, as a list's gaps do.)
 				counts[key] = #all
+				gap_rows(key, #all + 1, { f }, place)
 			end
 			local shelves = {
 				{ key = "working", title = "ds.sidebar.working", sessions = ranked(shelved.working) },
