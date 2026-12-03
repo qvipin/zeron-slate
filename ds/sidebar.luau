@@ -653,6 +653,9 @@ return ui.component(function(props: Props): Node
 				table.insert(out.devices, d)
 			end
 		end
+		-- (Slate: the working clocks' stamps follow every chat, shown or
+		-- not: ds/session_row's `settle`.)
+		SessionRow.settle(out.by_id)
 		return out
 	end)
 	local function project_of(id: string): Project?
@@ -836,6 +839,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		foot_room: () -> number?,
 		room: { [string]: number? },
 		page: { [string]: number },
+		open_in: { id: string, settled: boolean }?,
 	}
 	local hold: Hold = {
 		docked = nil,
@@ -847,6 +851,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end,
 		room = {},
 		page = {},
+		open_in = nil,
 	}
 
 	-- A scroll's edge fades: each as deep as there is more past it that way
@@ -1954,14 +1959,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						pl = ui.raw(TOP - CARD_INSET - CARD_RING, "where the row's words stood"),
 						pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
 						rounded = "$radius.md",
-						ui.row { w_full = true, h = FEED_LINE, items = "center", hint(if p then p.name else "") },
+						-- (Its words as the card's: the project's name 12 on 16,
+						-- its title 14 on 20.)
+						ui.row { w_full = true, h = FEED_LINE, items = "center", hint(if p then p.name else "", "$text.secondary", "$font.size.sm") },
 						ui.row {
 							w_full = true,
 							h = FEED_LINE,
 							mt = ui.raw(FEED_GAP, "the room between a card's lines"),
 							pr = "$space.2",
 							items = "center",
-							label(cur().title),
+							label(cur().title, strong, nil, nil, "$zeron.sidebar.card.recede", function(): number
+								return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
+							end, "$font.line.lg"),
 						},
 					}
 					Glass.style(lifted, "menu")
@@ -3337,16 +3346,26 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- built, not followed: one crossing the week moves with the list's
 			-- next change.)
 			local now_t = os.time()
+			-- (The one open stays where it was as it opened, `hold.open_in`:
+			-- in the list, it never settles out from under you as you read it;
+			-- picked in Earlier, it stays there, never popping out.)
+			if hold.open_in and hold.open_in.id ~= open_id then
+				hold.open_in = nil
+			end
 			local function settled(s: Session): boolean
-				-- (Never the one open: it stays in view, as the groups keep it.)
-				if s.status ~= nil or s.id == open_id then
-					return false
-				end
 				local pr = s.pr
-				if pr and (pr.state == "merged" or pr.state == "closed") then
-					return true
+				local natural = s.status == nil
+					and ((pr ~= nil and (pr.state == "merged" or pr.state == "closed")) or (type(s.time) == "number" and now_t - s.time >= SETTLE_AFTER))
+				if s.id ~= open_id then
+					return natural
 				end
-				return type(s.time) == "number" and now_t - s.time >= SETTLE_AFTER
+				local o = hold.open_in
+				if not o then
+					o = { id = s.id, settled = natural }
+					hold.open_in = o
+				end
+				-- (Set to work, it leaves Earlier as any does.)
+				return s.status == nil and (o :: { id: string, settled: boolean }).settled
 			end
 			-- Slate: Working is yours to have (`working_shelf`), whatever Zeron's
 			-- own setting says: on, every chat under way folds into it (asleep
@@ -3417,22 +3436,32 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- Open as the view came (no room measured), SHELF_FIRST cards tall,
 			-- of the cards as they stand (never kept: more may come). A card
 			-- dragged out closes its place in the body (its own list's); a body
-			-- holding all its cards closes with it, one that scrolls stands still.
+			-- holding all its cards closes with it, one that scrolls stands still
+			-- (its floors count the cards staying). Never taller than the view
+			-- leaves under the shelves' headings (a room measured in a taller
+			-- window, or none), nor shorter than a card.
 			local function shelf_body(key: string, all: { Session }, f: Fold, place: string)
 				add({ kind = "shelf", key = `body:{key}`, place = place, chain = { f }, ss = all, base = function(): number
 					local d = drag:peek()
-					local whole, least, first = 0, 0, 0
-					for i, s in all do
+					local whole, kept, least, first, card = 0, 0, 0, 0, 0
+					local k = 0
+					for _, s in all do
 						local one = session_h(s, "none", feed) + gap_after
 						if d and d.id == s.id then
-							one *= 1 - value(leaving, clock:peek())
-						end
-						whole += one
-						if i <= SHELF_FIT then
-							least = whole
-						end
-						if i <= SHELF_FIRST then
-							first = whole
+							whole += one * (1 - value(leaving, clock:peek()))
+						else
+							whole += one
+							kept += one
+							k += 1
+							if k == 1 then
+								card = one
+							end
+							if k <= SHELF_FIT then
+								least = kept
+							end
+							if k <= SHELF_FIRST then
+								first = kept
+							end
 						end
 					end
 					local h = hold.page[key]
@@ -3446,7 +3475,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							hold.page[key] = h
 						end
 					end
-					return math.min(whole, math.max(least, h :: number))
+					local tall = math.max(least, h :: number)
+					local view = list_view.height
+					if view and view > 0 then
+						local heads = 0
+						for _, it in items do
+							if it.kind == "title" then
+								heads += it.base()
+							end
+						end
+						tall = math.min(tall, math.max(card, view - heads))
+					end
+					return math.min(whole, tall)
 				end })
 				-- (A drag let go over it lands at the shelf's end: the place it
 				-- would take opens at the body's foot, as a list's gaps do.)
