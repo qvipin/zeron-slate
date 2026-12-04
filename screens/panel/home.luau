@@ -1215,16 +1215,15 @@ function M.subagent_menu(open: () -> ()): { any }
 	return { { label = locale.s("common.open"), icon = "side-chat", on_select = open } }
 end
 
--- Slate: what can open, as Synara's right dock offers it with nothing open
--- (apps/web/src/components/chat/RightDock.tsx `RightDockLauncher`): a
--- column of filled buttons, each 44 tall, 14 round, 16 in, its icon (16)
--- and its name 12 apart, 6 between them, the column no wider than 384
--- (`max-w-sm`), in the middle of the panel. The fill is Synara's subtle
--- button's: the text's colour at 8%, a step stronger under the pointer
--- (Slate's secondary button). No heading and no key drawn: the letters
--- still open them.
-local LAUNCHER_W, LAUNCHER_H, LAUNCHER_GAP = 384, 44, 6
-local function launcher_button(id: string, icon: Icon.Name, label: any, run: () -> ()): Node
+-- Slate: what can open, as T3 Code's right panel offers it with nothing
+-- open (apps/web/src/components/RightPanelTabs.tsx, its surface launcher):
+-- in the panel's middle, lifted by the top bar's height (`pb` of it), a
+-- column no wider than 320 (`max-w-xs`) under a centred title (14, medium,
+-- the text's own ink, 12 over the rows); each row 32 tall, 10 in, 8 round,
+-- its icon (16) and its name (14) 10 apart, its key at its end, 2 between
+-- rows, a wash under the pointer only.
+local LAUNCHER_W, LAUNCHER_H, LAUNCHER_GAP, LAUNCHER_LIFT = 320, 32, 2, 38
+local function launcher_button(id: string, icon: Icon.Name, label: any, key: string, run: () -> ()): Node
 	return ui.row {
 		id = id,
 		class = "panel-home-choice",
@@ -1235,14 +1234,13 @@ local function launcher_button(id: string, icon: Icon.Name, label: any, run: () 
 		w_full = true,
 		h = LAUNCHER_H,
 		shrink = 0,
-		px = ui.raw(16, "Synara's px-4"),
-		gap = ui.raw(12, "Synara's gap-3"),
+		px = ui.raw(10, "T3's px-2.5"),
+		gap = ui.raw(10, "T3's gap-2.5"),
 		items = "center",
-		rounded = ui.raw(14, "Synara's rounded-xl"),
-		bg = "$zeron.secondary.bg",
+		rounded = "$radius.lg",
 		color = "$text.primary",
-		hover = { bg = "$zeron.secondary.hover" },
-		active = { bg = "$zeron.secondary.active" },
+		hover = { bg = "$hover" },
+		active = { bg = "$pressed" },
 		focus = control.ring,
 		on_click = run,
 		on_key = function(e: any): boolean?
@@ -1253,7 +1251,8 @@ local function launcher_button(id: string, icon: Icon.Name, label: any, run: () 
 			return nil
 		end,
 		Icon { name = icon, size = 16 },
-		ui.text { label, grow = 1, min_w = 0, truncate = true, text_size = ui.raw(13, "Synara's text-ui-lg") },
+		ui.text { label, grow = 1, min_w = 0, truncate = true, text_size = ui.raw(14, "T3's text-sm") },
+		ds.Kbd { text = key, size = "md", tone = "quiet" },
 	}
 end
 
@@ -1298,7 +1297,7 @@ M.Page = ui.component(function(props: Props): Node
 		if sid then
 			table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, on_click = c.run })
 		else
-			table.insert(rows, launcher_button(c.id, c.icon, locale.t(c.label), c.run))
+			table.insert(rows, launcher_button(c.id, c.icon, locale.t(c.label), c.key, c.run))
 		end
 	end
 	-- Its letters heard while it's here (one home at a time: the last made).
@@ -1339,9 +1338,21 @@ M.Page = ui.component(function(props: Props): Node
 			else ui.column {
 				id = "panel-home-open",
 				w_full = true,
-				hook = "panel.empty",
-				gap = ui.raw(LAUNCHER_GAP, "Synara's gap-1.5"),
-				table.unpack(rows),
+				ui.text {
+					locale.t("panel.empty.title"),
+					w_full = true,
+					align = "center",
+					mb = ui.raw(12, "T3's mb-3"),
+					text_size = ui.raw(14, "T3's text-sm"),
+					weight = "$font.weight.medium",
+					color = "$text.primary",
+				},
+				ui.column {
+					hook = "panel.empty",
+					w_full = true,
+					gap = ui.raw(LAUNCHER_GAP, "T3's gap-0.5"),
+					table.unpack(rows),
+				},
 			}
 	)
 	if sid then
@@ -1395,13 +1406,13 @@ M.Page = ui.component(function(props: Props): Node
 			end,
 			justify = "center",
 			items = "center",
-			pb = under,
+			pb = if sid then under else ui.raw(LAUNCHER_LIFT, "T3's pb-(--workspace-topbar-height)"),
 			ui.column {
 				id = "panel-home-block",
 				ref = block,
 				w_full = true,
-				max_w = if sid then ui.theme.get("zeron.form.list") :: number? else ui.raw(LAUNCHER_W, "Synara's max-w-sm"),
-				px = if sid then "$space.4" else ui.raw(24, "Synara's p-6"),
+				max_w = if sid then ui.theme.get("zeron.form.list") :: number? else ui.raw(LAUNCHER_W, "T3's max-w-xs"),
+				px = if sid then "$space.4" else ui.raw(24, "T3's px-6"),
 				py = "$space.6",
 				gap = "$space.5",
 				table.unpack(parts),
