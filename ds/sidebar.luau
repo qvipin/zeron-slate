@@ -1855,7 +1855,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		local body = row {
 			class = "session-row",
-			provide = { session = s.id },
+			-- (Slate: and Show PR, for the GitHub plugin's badge: zeronsh/zeron#1721.)
+			provide = { session = s.id, sidebar_show_pr = details.pr },
 			ref = card_ref,
 			on_press = if in_flyout
 				then nil
