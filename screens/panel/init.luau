@@ -829,6 +829,9 @@ M.Panel = ui.component(function(props: Props): Node
 	end
 	local function close_now(k: string, id: string)
 		if disposed then
+			if held_id and held_id(k) == id then
+				return
+			end
 			local cur = state.find(k, id)
 			if cur then
 				state.close(k, id)
@@ -894,7 +897,10 @@ M.Panel = ui.component(function(props: Props): Node
 		elseif tab.kind == "terminal" and Terminal and Terminal.closing then
 			-- (A program running in it: the host says, then it asks.)
 			Terminal.closing(tab, function(busy: boolean)
-				if busy and not disposed then
+				if busy then
+					if disposed then
+						return
+					end
 					asked:set({ key = k, id = id, title = title, why = "running" })
 					asking:set(true)
 				else
@@ -1749,7 +1755,7 @@ M.Panel = ui.component(function(props: Props): Node
 				label = ui.t("common.close") :: any,
 				on_click = function()
 					local a = asked:peek()
-					if a then
+					if a and not (disposed and a.why == "running") then
 						close_now(a.key, a.id)
 					end
 				end,
