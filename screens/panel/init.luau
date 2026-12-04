@@ -186,6 +186,8 @@ local focus_in: string? = nil
 -- focus reaches the window's root.)
 local claimed = false
 local closer: ((id: string) -> ())? = nil
+-- Only the newest close request for a tab can act on its reply.
+local close_gen: { [string]: number } = {}
 local finish_hold: ((k: string) -> ())? = nil
 local held_id: ((k: string) -> string?)? = nil
 local shown_key: (() -> string?)? = nil
@@ -785,7 +787,7 @@ M.Panel = ui.component(function(props: Props): Node
 	-- Closing: a file tab with unsaved changes asks first; a terminal with
 	-- something running asks too (its kind says).
 	local asking = ui.use_state(false)
-	local asked = ui.use_state(nil :: { key: string, id: string, title: string, why: string }?)
+	local asked = ui.use_state(nil :: { key: string, id: string, gen: number, title: string, why: string }?)
 	ui.effect(function()
 		if not asking:get() and asked:peek() then
 			asked:set(nil)
@@ -810,6 +812,7 @@ M.Panel = ui.component(function(props: Props): Node
 		if disposed or not current or current.key ~= l.key or current.tab.id ~= l.tab.id then
 			return
 		end
+		close_gen[`{l.key}\0{l.tab.id}`] = nil
 		if disposing then
 			disposed = true
 		else
@@ -832,6 +835,7 @@ M.Panel = ui.component(function(props: Props): Node
 			if held_id and held_id(k) == id then
 				return
 			end
+			close_gen[`{k}\0{id}`] = nil
 			local cur = state.find(k, id)
 			if cur then
 				state.close(k, id)
@@ -873,35 +877,43 @@ M.Panel = ui.component(function(props: Props): Node
 				return
 			end
 		end
+		close_gen[`{k}\0{id}`] = nil
 		state.close(k, id)
 		let_go(tab)
 	end
 	local function close(id: string)
 		local k = key:peek()
+		if not k then
+			return
+		end
+		local request_key = `{k}\0{id}`
+		local gen = (close_gen[request_key] or 0) + 1
+		close_gen[request_key] = gen
 		local l = leaving:peek()
 		if l and l.key == k and l.tab.id == id then
 			release(l)
 			return
 		end
-		if not k then
-			return
-		end
 		local tab = state.find(k, id)
 		if not tab then
+			close_gen[request_key] = nil
 			return
 		end
 		local title, dirty = title_of(tab)
 		if dirty then
-			asked:set({ key = k, id = id, title = title, why = "unsaved" })
+			asked:set({ key = k, id = id, gen = gen, title = title, why = "unsaved" })
 			asking:set(true)
 		elseif tab.kind == "terminal" and Terminal and Terminal.closing then
 			-- (A program running in it: the host says, then it asks.)
 			Terminal.closing(tab, function(busy: boolean)
+				if close_gen[request_key] ~= gen then
+					return
+				end
 				if busy then
 					if disposed then
 						return
 					end
-					asked:set({ key = k, id = id, title = title, why = "running" })
+					asked:set({ key = k, id = id, gen = gen, title = title, why = "running" })
 					asking:set(true)
 				else
 					close_now(k, id)
@@ -1755,7 +1767,7 @@ M.Panel = ui.component(function(props: Props): Node
 				label = ui.t("common.close") :: any,
 				on_click = function()
 					local a = asked:peek()
-					if a and not (disposed and a.why == "running") then
+					if a and close_gen[`{a.key}\0{a.id}`] == a.gen and not (disposed and a.why == "running") then
 						close_now(a.key, a.id)
 					end
 				end,
