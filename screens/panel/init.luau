@@ -299,6 +299,7 @@ local function toggle_kind(kind: state.Kind): boolean
 			set_panel(false)
 		else
 			set_panel(true)
+			state.activate(k, active.id)
 		end
 		return true
 	end
@@ -335,6 +336,7 @@ local function show_kind(kind: state.Kind): boolean
 	if panel_open() and active and active.kind == kind then
 		if is_shown ~= nil and not is_shown() then
 			set_panel(true)
+			state.activate(k, active.id)
 		end
 		return true
 	end
@@ -542,9 +544,8 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 	if at ~= nil and Files.show_line then
 		Files.show_line(shown, path, at)
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 end
 
@@ -574,9 +575,8 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	else
 		state.open(k, "browser", { url = url })
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 	return true
 end
@@ -617,14 +617,13 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	else
 		state.open(k, "plugin", { plugin = tab.plugin, plugin_kind = tab.kind, title = tab.title, icon = tab.icon, data = tab.data })
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 end
 
 -- A lane (a side chat, a subagent) as a tab of `session`'s panel: the one
--- already showing it, else a new one, and the panel open.
+-- already showing it, else a new one. Its panel opens if the session shows.
 function M.open_lane_tab(session: string, lane: { kind: string, id: string, title: string, data: any? })
 	local k = state.key(session, nil)
 	if not k then
@@ -644,9 +643,8 @@ function M.open_lane_tab(session: string, lane: { kind: string, id: string, titl
 	else
 		state.open(k, lane.kind :: any, { chat = lane.id, title = lane.title, data = lane.data })
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 end
 if lanes_card then
@@ -1575,6 +1573,10 @@ M.Panel = ui.component(function(props: Props): Node
 				escape_hint = ui.t("panel.escape_hint"):get(),
 				-- (A file open in another of this chat's tabs: that tab.)
 				open_elsewhere = function(path: string): boolean
+					local h = held(k)
+					if h and h.id == tab.id then
+						return true
+					end
 					local other = M.tab_with_file(k, path, tab.id)
 					if other then
 						state.activate(k, other)
@@ -1586,6 +1588,9 @@ M.Panel = ui.component(function(props: Props): Node
 				-- edits): the one already showing it, if there is one.
 				on_open_in_new_tab = function(path: string)
 					local h = held(k)
+					if h and h.id == tab.id then
+						return
+					end
 					local other = M.tab_with_file(k, path, if h then h.id else nil)
 					if other then
 						state.activate(k, other)
