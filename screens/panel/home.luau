@@ -174,6 +174,7 @@ export type Props = {
 	-- A web address in a browser tab of the session's panel (a port's).
 	open_url: ((session: string, url: string) -> ())?,
 	showing: () -> boolean,
+	keys_on: (() -> boolean)?,
 	-- How far its top stands under the panel's (its tab strip): its block
 	-- lines up with a new chat's composer beside it, which stands by the
 	-- panel's whole height.
@@ -1303,7 +1304,7 @@ M.Page = ui.component(function(props: Props): Node
 	-- Its letters heard while it's here (one home at a time: the last made).
 	local mine: Live = {
 		letters = letters,
-		showing = props.showing,
+		showing = props.keys_on or props.showing,
 		pass = function(letter: string)
 			passed:set({ key = letter, n = passed:peek().n + 1 })
 		end,

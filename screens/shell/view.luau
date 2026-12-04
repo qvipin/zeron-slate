@@ -59,6 +59,7 @@ function M.set_files(on: boolean)
 	if not id then
 		return
 	end
+	local was_open = M.panels:peek()[id] == true
 	local now = table.clone(M.panels:peek())
 	now[id] = if on then true else nil
 	M.panels:set(now)
@@ -66,6 +67,8 @@ function M.set_files(on: boolean)
 	-- reads as a broken chat, as the shipping app found.)
 	if not on and M.expanded_panels:peek()[id] then
 		M.expanded_panels:set_key(id, nil)
+	elseif on then
+		require("@app/screens/shell/fit").panel_opened(was_open)
 	end
 end
 function M.toggle_files()

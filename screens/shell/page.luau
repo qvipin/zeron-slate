@@ -570,8 +570,8 @@ return function(props: Props): Node
 	local off = ui.use_state(0)
 	local easing: any = nil
 	local steps = 0
-	-- Whose panel shows (the session's, a plugin page's; none on a new
-	-- chat): another one is the route moving, not the person opening or
+	-- Whose panel shows (a session's, a new chat's, or a plugin page's):
+	-- another one is the route moving, not the person opening or
 	-- closing this one, and the panel lands at once, as it is there.
 	local function owner(peek: boolean): string
 		local c: any = if peek then route.chat:peek() else route.chat:get()
@@ -774,7 +774,7 @@ return function(props: Props): Node
 					return panel.Panel {
 						no_project = true,
 						visible = function(): boolean
-							return shown:get()
+							return shown:get() and route.current:get().name ~= "settings"
 						end,
 						project = route.project,
 						session = route.session,
