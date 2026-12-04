@@ -233,11 +233,23 @@ local function began(c: Session): number
 	end
 	return at
 end
--- Slate: every chat as it stands (by id): the working stamped, the rest's
--- stamps let go.
+-- Slate: stamp listed working chats. Keep a hidden chat's stamp while
+-- the account still has it working.
 function M.settle(by_id: { [string]: Session })
+	local all = by_id
+	if next(work_began) ~= nil then
+		local ok, sessions = pcall(require, "@account/sessions")
+		if ok then
+			all = {}
+			for _, c in sessions.now:peek().chats do
+				if work_began[c.id] ~= nil then
+					all[c.id] = c
+				end
+			end
+		end
+	end
 	for id in work_began do
-		local c = by_id[id]
+		local c = all[id]
 		if not c or c.status ~= "working" then
 			work_began[id] = nil
 		end

@@ -88,7 +88,7 @@ export type Session = {
 	-- An archived one's project, by its id (the rest are under theirs).
 	project: string?,
 	-- Slate: its branch checked out in a worktree of its own (Activity's
-	-- rows give it the worktree's glyph), where the caller says.
+	-- rows give it the worktree's glyph). When omitted, follow the checkout.
 	worktree: boolean?,
 }
 export type PullRequest = { number: number, state: ("open" | "merged" | "closed" | "draft")?, title: string? }
@@ -297,6 +297,17 @@ local usage_on = ui.persist("slate_sidebar_usage", true)
 -- the default). Yours to choose beside Activity in the view menu, kept.
 -- (T3 Code's Working section, Settings → General, per device.)
 local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
+do
+	local ok, activity = pcall(require, "@app/screens/shell/activity")
+	if ok then
+		local moved = ui.persist("slate_sidebar_working_shelf_moved", false)
+		if not moved:peek() then
+			activity.working_shelf:set(working_shelf:peek() == true)
+			moved:set(true)
+		end
+		working_shelf = activity.working_shelf
+	end
+end
 -- Slate: under way, as Zeron's Activity has it (screens/shell/activity's
 -- UNDER_WAY): running, or waiting on work that will wake it.
 local UNDER_WAY: { [string]: boolean } = { working = true, connecting = true, waiting = true }
@@ -386,6 +397,25 @@ local function pressing(sessions: { Session }): status.Kind?
 	end
 	return best
 end
+
+-- Slate: a chat's checkout where the sidebar row leaves it unsaid.
+local worktrees = ui.computed(function(): { [string]: boolean }
+	local out: { [string]: boolean } = {}
+	local ok, sessions = pcall(require, "@account/sessions")
+	if ok then
+		local projects = {}
+		for _, project in sessions.projects:get() do
+			projects[project.id] = project
+		end
+		for _, chat in sessions.now:get().chats do
+			local project = projects[chat.project]
+			if project and chat.cwd ~= nil and chat.cwd ~= project.path then
+				out[chat.id] = true
+			end
+		end
+	end
+	return out
+end)
 
 local function list_gap(): number
 	return (ui.theme.get("zeron.list.gap") :: number?) or 2
@@ -833,7 +863,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- never changes it.
 	-- (All of it in one table, `hold`: the component has no locals to
 	-- spare; Zeron's Luau gives each one a register, 200 at most.)
+	type ShelfSizes = { heights: { number }, sums: { number }, at: { [string]: number }, total: number }
 	type Hold = {
+		offsets: { [string]: State<number> },
+		shown_rank: { [string]: number },
+		shelf_cache: { [string]: { all: { Session }, feed: boolean, gap: number, location: boolean, branch: boolean,
+			pr: boolean, dense: boolean, here: string?, projects: Index?, sizes: ShelfSizes } },
 		docked: { key: string, opening: boolean, till: number }?,
 		at_end: () -> boolean,
 		foot_room: () -> number?,
@@ -842,6 +877,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		open_in: { id: string, settled: boolean }?,
 	}
 	local hold: Hold = {
+		offsets = { archived = ui.use_state(0), settled = ui.use_state(0) },
+		shown_rank = {},
+		shelf_cache = {},
 		docked = nil,
 		at_end = function(): boolean
 			return false
@@ -1752,7 +1790,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, quiet(function(): string
 						return feed_branch(cur()) or ""
 					end, function(): string
-						return if cur().worktree then "worktree" else "git-branch"
+						local row = cur()
+						local worktree = row.worktree
+						if worktree == nil then
+							worktree = worktrees:get()[row.id]
+						end
+						return if worktree then "worktree" else "git-branch"
 					end)),
 					ui.div { grow = 1 },
 					subagents_pill(function(): number
@@ -1776,14 +1819,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			)
 			-- (At work and quiet, it stands back further until the pointer
 			-- comes: T3's opacity-70 on a receding working row.)
-			local QUIET_NOW = { working = true, waiting = true, connecting = true }
 			return ui.column {
 				w_full = true,
 				-- (Its ring takes a point of the inset.)
 				pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
 				opacity = function(): number
 					local st = cur().status
-					return if not strong() and st ~= nil and QUIET_NOW[st] and not hovered:get() and not editing() then 0.7 else 1
+					return if not strong() and st ~= nil and UNDER_WAY[st] and not hovered:get() and not editing() then 0.7 else 1
 				end,
 				meta,
 				head,
@@ -3099,6 +3141,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- Slate: an Activity shelf's body (`shelf`): its cards, all of them,
 		-- scrolling in it.
 		ss: { Session }?,
+		sizes: (() -> ShelfSizes)?,
 	}
 	type Shape = { items: { Item }, at: { [string]: number }, counts: { [string]: number } }
 	-- Slate: the rank a chat under way holds in Activity's list while it
@@ -3335,8 +3378,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- The Activity view: one list (every session not pinned, the one back
 		-- last first), then its shelves at the list's foot, each folded until
 		-- opened: Working, Asleep, Earlier, Archived. No sections, no groups.
-		local was_held = held_rank
-		held_rank = {}
+		local was_held, was_shown = held_rank, hold.shown_rank
+		held_rank, hold.shown_rank = {}, {}
 		if act then
 			local list: { Session } = {}
 			local shelved: { [string]: { Session } } = { working = {}, asleep = {}, settled = {} }
@@ -3348,7 +3391,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local now_t = os.time()
 			-- (The one open stays where it was as it opened, `hold.open_in`:
 			-- in the list, it never settles out from under you as you read it;
-			-- picked in Earlier, it stays there, never popping out.)
+			-- picked idle in Earlier, it stays until it next sets to work.)
 			if hold.open_in and hold.open_in.id ~= open_id then
 				hold.open_in = nil
 			end
@@ -3367,9 +3410,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- (Set to work, it leaves Earlier as any does.)
 				return s.status == nil and (o :: { id: string, settled: boolean }).settled
 			end
-			-- Slate: Working is yours to have (`working_shelf`), whatever Zeron's
-			-- own setting says: on, every chat under way folds into it (asleep
-			-- ones stay asleep); off, none does, each staying in the list.
+			-- Slate: Zeron's Working preference, off by default here. On, chats
+			-- under way fold into Working unless asleep.
 			local gather = working_shelf:get()
 			local function shelf_of(s: Session): string?
 				if s.shelf == "asleep" then
@@ -3385,17 +3427,24 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- move it makes; done, or asking for you, it takes its own again
 			-- (the top, as it came back). (`held`, kept between builds.)
 			local function rank_of(s: Session): number
-				-- (Asleep keeps Zeron's own order, soonest awake first.)
-				if gather or s.shelf == "asleep" or s.status == nil or not UNDER_WAY[s.status] then
+				if s.status == nil or not UNDER_WAY[s.status] then
+					hold.shown_rank[s.id] = s.rank or 0
 					return s.rank or 0
 				end
-				local r = was_held[s.id] or s.rank or 0
+				-- (Asleep keeps Zeron's own order, soonest awake first.)
+				if gather or s.shelf == "asleep" then
+					return s.rank or 0
+				end
+				local r = was_held[s.id] or was_shown[s.id] or s.rank or 0
 				held_rank[s.id] = r
 				return r
 			end
 			local ranks: { [string]: number } = {}
 			for _, s in index:get().everything do
 				ranks[s.id] = rank_of(s)
+				if s.id == open_id and s.status ~= nil then
+					hold.open_in = { id = s.id, settled = false }
+				end
 				if placed[s.id] == "pinned" then
 					continue
 				end
@@ -3426,6 +3475,32 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			if lf.present then
 				sessions_rows("activity", ranked(list), "none", { lf }, "regular")
 			end
+			-- Slate: measure the shelf's cards once for the list and its display
+			-- settings. Only the dragged card's place changes with the clock.
+			local function shelf_sizes(key: string, all: { Session }): ShelfSizes
+				local location, branch = details.location:get(), details.branch:get()
+				local pr = feed and details.pr:get()
+				local dense = not feed and compact:get()
+				local here = if feed and location then here_now:get() else nil
+				local projects = if not feed and not dense and location then index:get() else nil
+				local old = hold.shelf_cache[key]
+				if old and old.all == all and old.feed == feed and old.gap == gap_after
+					and old.location == location and old.branch == branch and old.pr == pr
+					and old.dense == dense and old.here == here and old.projects == projects then
+					return old.sizes
+				end
+				local sizes: ShelfSizes = { heights = {}, sums = { [0] = 0 }, at = {}, total = 0 }
+				for i, s in all do
+					local h = session_h(s, "none", feed) + gap_after
+					sizes.heights[i] = h
+					sizes.total += h
+					sizes.sums[i] = sizes.total
+					sizes.at[s.id] = i
+				end
+				hold.shelf_cache[key] = { all = all, feed = feed, gap = gap_after, location = location, branch = branch,
+					pr = pr, dense = dense, here = here, projects = projects, sizes = sizes }
+				return sizes
+			end
 			-- Slate: Earlier's or Archived's cards (`all`), every one, in a body
 			-- of their own that scrolls (its rows the list's own: a card and the
 			-- gap under it). The body as tall as the room over the shelves as it
@@ -3441,29 +3516,32 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- leaves under the shelves' headings (a room measured in a taller
 			-- window, or none), nor shorter than a card.
 			local function shelf_body(key: string, all: { Session }, f: Fold, place: string)
-				add({ kind = "shelf", key = `body:{key}`, place = place, chain = { f }, ss = all, base = function(): number
+				local function sizes(): ShelfSizes
+					return shelf_sizes(key, all)
+				end
+				add({ kind = "shelf", key = `body:{key}`, place = place, chain = { f }, ss = all, sizes = sizes, base = function(): number
+					local m = sizes()
 					local d = drag:peek()
-					local whole, kept, least, first, card = 0, 0, 0, 0, 0
-					local k = 0
-					for _, s in all do
-						local one = session_h(s, "none", feed) + gap_after
-						if d and d.id == s.id then
-							whole += one * (1 - value(leaving, clock:peek()))
-						else
-							whole += one
-							kept += one
-							k += 1
-							if k == 1 then
-								card = one
-							end
-							if k <= SHELF_FIT then
-								least = kept
-							end
-							if k <= SHELF_FIRST then
-								first = kept
-							end
+					local moving = if d then m.at[d.id] else nil
+					local whole = m.total
+					if moving then
+						-- (Add the moving place in row order, as the list does.)
+						whole = m.sums[moving - 1] + m.heights[moving] * (1 - value(leaving, clock:peek()))
+						for i = moving + 1, #all do
+							whole += m.heights[i]
 						end
 					end
+					local function kept(n: number): number
+						if moving and moving <= n then
+							local h = m.sums[moving - 1]
+							for i = moving + 1, math.min(n + 1, #all) do
+								h += m.heights[i]
+							end
+							return h
+						end
+						return m.sums[math.min(n, #all)]
+					end
+					local card, least, first = kept(1), kept(SHELF_FIT), kept(SHELF_FIRST)
 					local h = hold.page[key]
 					if h == nil then
 						local room = hold.room[key]
@@ -3488,10 +3566,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end
 					return math.min(whole, tall)
 				end })
-				-- (A drag let go over it lands at the shelf's end: the place it
-				-- would take opens at the body's foot, as a list's gaps do.)
+				-- (Archived takes a drop at its foot when the chat can be archived.)
 				counts[key] = #all
-				gap_rows(key, #all + 1, { f }, place)
+				if key == "archived" and props.on_archive ~= nil then
+					gap_rows(key, #all + 1, { f }, place)
+				end
 			end
 			local shelves = {
 				{ key = "working", title = "ds.sidebar.working", sessions = ranked(shelved.working) },
@@ -3840,6 +3919,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local it = hit :: Item
+		if it.place == "archived" and props.on_archive == nil then
+			set_over(nil)
+			return
+		end
 		if it.place == "regular" then
 			set_over({ list = "regular", index = 0 })
 			return
@@ -5007,12 +5090,15 @@ fn layer(input:LayerInput)->vec4<f32> {
 				-- Each card the list's own: its hover, its pick, its menu, and
 				-- (Earlier's) its drag, its place closing behind it as it goes.
 				local shelf = string.sub(key, #"body:" + 1)
-				local offset = ui.use_state(0)
+				local offset = hold.offsets[shelf] or ui.use_state(0)
 				local function feed_now(): boolean
 					return act == true and not railed()
 				end
 				local function cards(): { Session }
 					return now().ss or {}
+				end
+				local function sizes(): ShelfSizes
+					return (now().sizes :: () -> ShelfSizes)()
 				end
 				local function tall(): number
 					return now().base()
@@ -5030,9 +5116,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 						local d = drag:get()
 						local t = if d then clock:get() else 0
 						local out: { number } = {}
-						for i, s in cards() do
-							local h = session_h(s, "none", feed_now()) + list_gap()
-							if d and d.id == s.id then
+						local m = sizes()
+						local moving = if d then m.at[d.id] else nil
+						for i, one in m.heights do
+							local h = one
+							if i == moving then
 								h *= 1 - value(leaving, t)
 							end
 							out[i] = math.max(h, NONE)
@@ -5069,11 +5157,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 						})
 					end,
 					fade = edge_fades(offset, function(): number
-						local whole = 0
-						for _, s in cards() do
-							whole += session_h(s, "none", feed_now()) + list_gap()
-						end
-						return math.max(0, whole - tall())
+						return math.max(0, sizes().total - tall())
 					end),
 				}
 			else
@@ -5243,7 +5327,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 					before[`s:{payload.session}`] = e.y - top_y + list_offset:peek() - grab_dy
 				end
 				end_drag()
-				if o then
+				if o and o.list == "archived" then
+					if props.on_archive then
+						props.on_archive(payload.session)
+					end
+				elseif o then
 					place(payload.session, if o.list == "regular" then nil else o.list, o.index)
 				end
 				slide_from(before)
