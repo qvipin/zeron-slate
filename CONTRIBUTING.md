@@ -14,6 +14,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `ds/context_menu.luau` | Context menus: a glyph's column only in a menu that has glyphs. |
 | `screens/chat/composer.luau` | The new-chat composer and the Zeron mark over it. |
 | `screens/shell/page.luau` | The default wallpaper. |
+| `screens/panel/home.luau` | The panel's empty page: top-aligned, with a new chat's project at its head. |
 | `assets/slate/` | The wallpaper and its credits. |
 | `preview.png` | The screenshot: the README's, and the template's on Zeron's Templates page. |
 | `scripts/`, `.githooks/`, `.github/` | Checks. Not part of the template. |
