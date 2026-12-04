@@ -12,9 +12,15 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `ds/account_row.luau`, `ds/settings.luau` | The bottom bar in the settings pane. |
 | `ds/surface.luau`, `ds/dropdown.luau` | Highlights and the composer's chips. |
 | `ds/context_menu.luau` | Context menus: a glyph's column only in a menu that has glyphs. |
+| `ds/effects.luau` | The new-chat wallpaper's layer effects. |
+| `ds/tokens.luau` | The sidebar's Activity card and shelf tokens. |
 | `screens/chat/composer.luau` | The new-chat composer and the Zeron mark over it. |
+| `screens/chat/lane_tab.luau` | A side chat's project tile in its panel tab. |
 | `screens/shell/page.luau` | The default wallpaper. |
+| `screens/shell/init.luau` | The new-chat panel's toggle, shortcuts and title-bar placement. |
+| `screens/shell/view.luau` | The new-chat page's own panel state. |
 | `screens/panel/home.luau` | The panel's empty page with no session: T3 Code's launcher. |
+| `screens/panel/init.luau` | The panel's tab strip, side-chat tiles and transcript placement. |
 | `assets/slate/` | The wallpaper and its credits. |
 | `preview.png` | The screenshot: the README's, and the template's on Zeron's Templates page. |
 | `scripts/`, `.githooks/`, `.github/` | Checks. Not part of the template. |
@@ -51,7 +57,7 @@ CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
 
 The report also shows changes in Zeron's main interface for files Slate follows v2 for. These diffs are informational and may contain features worth porting by hand.
 
-When nothing Slate replaces changed and every check passes, it moves `zeron_version` to the new release straight on `main`, with no pull request. When Zeron changed files Slate replaces and everything merges and passes, it opens a pull request with the merged files that moves `zeron_version` and rewrites `.base.json`, the fingerprints of Zeron's originals that Zeron's own "out of date" check compares against. Otherwise it opens an issue with the report. No change to Slate's files reaches `main` until you merge it.
+When every check passes and the only changes are to `zeron_version` or `.base.json`, the fingerprints Zeron's own "out of date" check uses, it commits them straight to `main`. If `.base.json` moves, the commit body lists up to 50 paths from the report's main-only section, one per line. When Zeron's changes are merged into Slate's files and every check passes, it opens a pull request with the merged files and updated release metadata. Otherwise it opens an issue with the report. Changes to Slate's interface files reach `main` when you merge the pull request.
 
 ## Attribution
 
