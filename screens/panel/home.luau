@@ -1292,7 +1292,7 @@ M.Page = ui.component(function(props: Props): Node
 	local rows: { Node } = {}
 	for _, c in choices do
 		letters[c.key] = c.run
-		-- (Slate: with no session, Synara's launcher; a session's home keeps
+		-- (Slate: with no session, T3 Code's launcher; a session's home keeps
 		-- Zeron's rows among its parts.)
 		if sid then
 			table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, on_click = c.run })
