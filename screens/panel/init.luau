@@ -274,6 +274,11 @@ local function toggle_kind(kind: state.Kind): boolean
 	if not k then
 		return false
 	end
+	-- (A new chat with no project has no folder for Files to show: its home
+	-- leaves it out, and so does its key.)
+	if kind == "files" and k == state.NO_PROJECT then
+		return false
+	end
 	local s = state.of(k)
 	local active = if s.active then state.find(k, s.active) else nil
 	if panel_open() and active and active.kind == kind then

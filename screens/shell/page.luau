@@ -907,9 +907,10 @@ return function(props: Props): Node
 			absolute = true,
 			right = function(): number
 				-- (In the corner itself where the bar has no Panel toggle: it
-				-- shows over a chat or a plugin's page, as the title bar has it.)
+				-- shows over a chat, a new chat or a plugin's page, as the title
+				-- bar has it.)
 				local name = route.current:get().name
-				local toggle = if name == "session" or name == "plugin" then 24 + 8 else 0
+				local toggle = if name == "session" or name == "plugin" or name == "home" then 24 + 8 else 0
 				return ui.raw(toggle + ds.TitleBar.actions_right(), "the corner, or off the panel toggle")
 			end,
 			top = function(): number

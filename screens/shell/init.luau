@@ -157,7 +157,8 @@ return function(): Node
 	end
 	runs["shell.toggle_files"] = function()
 		local name = route.current:peek().name
-		if name == "session" or name == "plugin" then
+		-- (A new chat's page has a panel of its own too.)
+		if name == "session" or name == "plugin" or name == "home" then
 			fit.toggle_panel()
 		end
 	end
