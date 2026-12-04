@@ -233,12 +233,17 @@ end
 -- Whether the page has a panel for a new chat with no project (`no_project`).
 local no_project_panel = false
 
--- The session showing's tabs' key (the shell's route), if there is one.
-local function route_key(): string?
+local function shell_route(): any
 	local ok, route = pcall(function(): any
 		return (require :: any)("@app/screens/shell/route")
 	end)
-	if not ok or not route then
+	return if ok then route else nil
+end
+
+-- The session showing's tabs' key (the shell's route), if there is one.
+local function route_key(): string?
+	local route = shell_route()
+	if not route then
 		return nil
 	end
 	local session = if route.session then route.session:peek() else nil
@@ -673,8 +678,8 @@ M.Panel = ui.component(function(props: Props): Node
 	local project, session, page = props.project, props.session, props.page
 	local left_of = props.left
 	local hold = props.hold
-	if project == nil and session == nil then
-		local route = require("@app/screens/shell/route") :: any
+	local route = if props.no_project or (project == nil and session == nil) then shell_route() else nil
+	if route and project == nil and session == nil then
 		project, session, page = route.project, route.session, route.page
 	end
 	-- Whose tabs: the session's (its project's with none open), or a
@@ -683,7 +688,11 @@ M.Panel = ui.component(function(props: Props): Node
 		no_project_panel = true
 	end
 	local key = ui.computed(function(): string?
-		return state.key(read(session), read(project), read(page)) or (if props.no_project then state.NO_PROJECT else nil)
+		local k = state.key(read(session), read(project), read(page))
+		if k or not props.no_project then
+			return k
+		end
+		return if not route or (route.chat and route.chat:get().name == "home") then state.NO_PROJECT else nil
 	end)
 	-- The last tab closed, closing the panel with it: still shown, its
 	-- chip and its view, until the panel has eased shut (or opens again,
@@ -732,20 +741,40 @@ M.Panel = ui.component(function(props: Props): Node
 			Files.close_tab(tab.id)
 		end
 	end
+	local disposed = false
+	local function release(l: { key: string, tab: Tab }, disposing: boolean?)
+		local current = leaving:peek()
+		if disposed or not current or current.key ~= l.key or current.tab.id ~= l.tab.id then
+			return
+		end
+		if disposing then
+			disposed = true
+		else
+			leaving:set(nil)
+		end
+		if state.find(l.key, l.tab.id) then
+			state.close(l.key, l.tab.id)
+		end
+		let_go(l.tab)
+	end
 	local function close_now(k: string, id: string)
+		local l = leaving:peek()
+		if l and l.key == k and l.tab.id == id then
+			release(l)
+			return
+		end
 		local tab = state.find(k, id)
-		state.close(k, id)
+		if not tab then
+			return
+		end
 		-- Its last tab gone, the panel closes for this session (as the
 		-- shipping app's `collapse_surfaces_if_empty`), leaving expanded with
 		-- it, easing shut as the title bar's toggle closes it; opened again,
 		-- it shows its empty page. Settings → General can keep it open on its
-		-- home instead (on by default). Only a person's close comes here:
-		-- switching sessions or tearing the panel down closes no tab.
+		-- home instead (on by default). Only a person's close comes here.
 		local close_with_last = require("@app/screens/settings/prefs").close_panel_with_last_tab:peek() == true
-		if not tab then
-			return
-		end
-		if close_with_last and #state.of(k).tabs == 0 then
+		local last = close_with_last and #state.of(k).tabs == 1 and state.of(k).tabs[1].id == id
+		if last and key:peek() == k then
 			local shell_files = if shell_view then shell_view.files else nil
 			local was_open = shell_files ~= nil and shell_files:peek() == true
 			local on_last = props.on_last_closed
@@ -763,10 +792,16 @@ M.Panel = ui.component(function(props: Props): Node
 				return
 			end
 		end
+		state.close(k, id)
 		let_go(tab)
 	end
 	local function close(id: string)
 		local k = key:peek()
+		local l = leaving:peek()
+		if l and l.key == k and l.tab.id == id then
+			release(l)
+			return
+		end
 		if not k then
 			return
 		end
@@ -982,7 +1017,10 @@ M.Panel = ui.component(function(props: Props): Node
 				end,
 				on_click = function()
 					local k = key:peek()
-					if k then
+					if held(k) then
+						return
+					end
+					if k and state.find(k, id) then
 						state.activate(k, id)
 					end
 				end,
@@ -996,8 +1034,11 @@ M.Panel = ui.component(function(props: Props): Node
 					return strip.order:peek()
 				end, function(other: string)
 					local k = key:peek()
-					if k then
-						state.activate(k, other)
+					if held(k) then
+						return
+					end
+					if k and state.find(k, other) then
+						state.activate(k, other, false)
 					end
 				end, function(other: string): any
 					return chip_refs[other]
@@ -1238,13 +1279,9 @@ M.Panel = ui.component(function(props: Props): Node
 		}
 	end
 	-- Whether the tabs run past the strip, so "+" stands pinned at its end
-	-- (left of Expand) rather than scrolled away after them. From the
-	-- tabs' own widths, not the content's ("+" in it or not would flip it
-	-- back and forth); pinned, the scroll narrows by "+", which keeps it
-	-- pinned until the tabs fit that narrower room too.
-	-- (From the tabs' row as laid out, not each tab's width: a tab just opened
-	-- has no width to read yet, and "+" went past the end with it. Pinned,
-	-- the row no longer holds "+", and the scroll has given up its room.)
+	-- (left of Expand) rather than scrolled away after them. Measured from the
+	-- laid-out row: a tab just opened has no width to read yet. Pinned,
+	-- the row no longer holds "+", and the scroll has given up its room.
 	local pinned_now = false
 	local new_pinned = ui.computed(function(): boolean
 		if #tabs() == 0 then
@@ -1292,11 +1329,15 @@ M.Panel = ui.component(function(props: Props): Node
 				return ui.raw(math.max(STRIP_START_PT, ds.TitleBar.controls_end() - left), "clear of the title bar's controls, as its edge moves")
 			end
 			else STRIP_START,
-		-- (And the window's own buttons, where they stand at the right.)
+		-- (Slate: leave room for Updates and its gaps beside the title bar's controls.)
 		pr = function(): number
 			-- (TOGGLE_ROOM counts the bar's row padding, 10, which
 			-- `actions_right` gives as it is now: the window's buttons too.)
-			return ui.raw(TOGGLE_ROOM - 10 + ds.TitleBar.actions_right(), "the title bar's panel toggle, and the window's buttons, stand over the strip's end")
+			local ok, updates = pcall(function(): any
+				return (require :: any)("@app/screens/shell/updates")
+			end)
+			local button = if ok and updates then updates.width() else 0
+			return ui.raw(TOGGLE_ROOM - 10 + ds.TitleBar.actions_right() + (if button > 0 then button + 8 + 4 else 0), "clear of Expand's gap, Updates, the panel toggle, and the window's buttons")
 		end,
 		items = "center",
 		window_drag = true,
@@ -1393,6 +1434,9 @@ M.Panel = ui.component(function(props: Props): Node
 			key = k,
 			session = sid,
 			showing = visible,
+			keys_on = function(): boolean
+				return visible() and (props.visible == nil or props.visible())
+			end,
 			open_kind = function(kind: string)
 				open_kind(kind :: state.Kind)
 			end,
@@ -1540,9 +1584,15 @@ M.Panel = ui.component(function(props: Props): Node
 		if not l then
 			return
 		end
-		if key:get() ~= l.key or #state.of(l.key).tabs > 0 or (files and files:get() == true) or closed() then
-			leaving:set(nil)
-			let_go(l.tab)
+		local others = false
+		for _, t in state.of(l.key).tabs do
+			if t.id ~= l.tab.id then
+				others = true
+				break
+			end
+		end
+		if key:get() ~= l.key or others or (files and files:get() == true) or closed() then
+			release(l)
 		end
 	end)
 
@@ -1670,6 +1720,10 @@ M.Panel = ui.component(function(props: Props): Node
 		pressed_in = true
 	end
 	ui.on_cleanup(function()
+		local l = leaving:peek()
+		if l then
+			release(l, true)
+		end
 		if closer == close then
 			closer, shown_key, focus_in, is_shown = nil, nil, nil, nil
 		end
