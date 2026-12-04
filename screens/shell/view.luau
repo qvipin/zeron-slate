@@ -38,6 +38,10 @@ M.expanded_panels = ui.state("shell_panel_expanded", {} :: { [string]: boolean }
 -- over it keeps it), or a plugin's page's (`page:<plugin>/<id>`: a page has
 -- a panel of its own).
 local function owner(c: any): string?
+	-- (A new chat's page has a panel of its own too.)
+	if c.name == "home" then
+		return "home"
+	end
 	if c.name == "plugin" and c.plugin and c.page then
 		return `page:{c.plugin}/{c.page}`
 	end

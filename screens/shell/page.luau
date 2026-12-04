@@ -422,7 +422,7 @@ return function(props: Props): Node
 	-- room, it stays open, and comes back as the window widens.)
 	-- (A plugin's page has a panel of its own too: its plugin's tabs.)
 	local shown = ui.computed(function(): boolean
-		return props.files:get() and (in_session() or on_plugin()) and fit.current:get().right
+		return props.files:get() and (in_session() or on_plugin() or home()) and fit.current:get().right
 	end)
 	-- Where the sidebar settles in the window's fit (its width, or none).
 	local function sidebar_settled(): number
@@ -772,6 +772,7 @@ return function(props: Props): Node
 			if boundary.load("@app/screens/panel")
 				then boundary.screen(boundary.named("shell.boundary.screen.panel"), "@app/screens/panel", function(panel): Node
 					return panel.Panel {
+						no_project = true,
 						visible = function(): boolean
 							return shown:get()
 						end,
