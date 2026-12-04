@@ -5811,12 +5811,10 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- (The scroll's room round its icons is part of the gap above it.)
 			gap = RAIL_GROUP - ROOM,
 			items = "center",
+			-- (It appears where it stands: a fade, no growing into place.)
 			opacity = ui.tween(ui.computed(function(): number
 				return if collapsed:get() then 1 else 0
 			end), { duration = 220, ease = "out(3)" }),
-			scale = motion.tween(ui.computed(function(): number
-				return if collapsed:get() then 1 else 0.96
-			end), { duration = 260, ease = "out(3)" }),
 			pointer_events = function()
 				return if collapsed:get() then "auto" else "none"
 			end,
@@ -6263,9 +6261,33 @@ fn layer(input:LayerInput)->vec4<f32> {
 	-- Its column: the top, a notice if it has one, the list, you at the foot
 	-- (collapsed, folded away: the rail keeps to what you work in, and what
 	-- you start).
+	-- (Its content stands at its width, at its left, as its edge folds over
+	-- it and uncovers it again: nothing in it moves, it only fades a little
+	-- (ds/motion `content`), as the panel's does.)
+	local body_el: any = nil
+	if not is_island then
+		local folded_was = collapsed:peek()
+		ui.effect(function()
+			local folded = collapsed:get()
+			if folded == folded_was then
+				return
+			end
+			folded_was = folded
+			if body_el then
+				anime.animate(body_el, motion.content(not folded))
+			end
+		end)
+	end
 	local body: { [any]: any } = {
+		id = if is_island then nil else "sidebar-content",
 		w = function(): number
 			return room()
+		end,
+		on_mount = function(el: any)
+			body_el = el
+			if not is_island then
+				anime.animate(el, motion.content(not collapsed:peek(), true))
+			end
 		end,
 		h_full = true,
 		shrink = 0,
@@ -6343,6 +6365,10 @@ fn layer(input:LayerInput)->vec4<f32> {
 	if #feet > 0 then
 		table.insert(body, ui.column { w_full = true, shrink = 0, gap = "$zeron.list.gap", table.unpack(feet) })
 	end
+	-- Its edge lit: under the pointer and as it's dragged, not held past an end.
+	local edge_lit = seam.lit(function(): boolean
+		return (edge_over:get() or dragging:get()) and not collapsed:get()
+	end, edge_drag)
 	return ui.column {
 		id = if is_island then "rail" else nil,
 		w = function(): number
@@ -6407,10 +6433,18 @@ fn layer(input:LayerInput)->vec4<f32> {
 			bottom = 0,
 			w = 1,
 			pointer_events = "none",
-			bg = function()
-				return if edge_over:get() or dragging:get() then "$border.strong" else "$border.subtle"
-			end,
+			bg = "$border.subtle",
 			opacity = shown_wide,
+		},
+		ui.div {
+			absolute = true,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			w = 1,
+			pointer_events = "none",
+			bg = "$border.strong",
+			opacity = edge_lit,
 		},
 		-- Its edge: dragged, it resizes (242 to 400), following the pointer at
 		-- once. (Pressed itself, so it keeps the pointer as it's dragged.)

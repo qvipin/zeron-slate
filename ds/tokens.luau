@@ -103,7 +103,8 @@ function M.setup()
 				-- row the time's column and the ↵ key's width (a key cap's: the
 				-- lit row's text fades out under it).
 				launcher = { width = 440, min_width = 320, tab = 24, time = 40, key = 18 },
-				blur = 30,
+				-- (Zeron's frost::MENU_BLUR, as its popovers, palette and dialogs blur.)
+				blur = 16,
 			},
 			-- An island: controls gathered on glass over the page (the title
 			-- bar's at the window's top left as the sidebar goes, the sidebar's
