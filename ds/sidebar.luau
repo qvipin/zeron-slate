@@ -5411,24 +5411,71 @@ fn layer(input:LayerInput)->vec4<f32> {
 	-- Luau's 200 registers a function, and the file fails to load.)
 	if props.user then (function()
 		-- Slate: each signed-in harness's plan, as Paseo shows them: its mark,
-		-- a pill of what's left of its week, that percent, exact ("wk"). The account in use (or
-		-- the first). Its session and week both in the tooltip.
-		type Use = { id: string, name: string, mark: string?, session: number, week: number }
+		-- a pill of what's left of its week (or, with no week, of its one
+		-- window), that percent, exact ("wk" when it's the week's). The account
+		-- in use (or the first), as this Mac's accounts say it (the provider's
+		-- own windows, by their names); one with no windows at all (an API
+		-- key) isn't shown. Every window in the tooltip.
+		type Window = { label: string, used: number }
+		type Use = { id: string, name: string, mark: string?, windows: { Window }, used: number, wk: boolean, stale: boolean }
+		-- (The week's window: its name says so, else the first.)
+		local function week_of(windows: { Window }): (Window, boolean)
+			for _, w in windows do
+				local l = string.lower(w.label or "")
+				if string.find(l, "week", 1, true) or string.find(l, "7d", 1, true) then
+					return w, true
+				end
+			end
+			return windows[1], false
+		end
 		-- Slate: three at most, those you've used most lately (by your chats'
 		-- last moves, each chat's agent its mark); never used, after, in the
 		-- engine's order.
 		local MOST_USES = 3
 		local top_uses = ui.computed(function(): { Use }
 			local out: { Use } = {}
+			local here = (agents.on_device:get() :: any)[""] or {}
 			for _, a in (agents.now:get() :: any).list or {} do
-				if a.enabled ~= false and a.accounts and #a.accounts > 0 then
-					local acc = a.accounts[1]
+				-- (This Mac's accounts for it, else, till they come, the
+				-- agent's own, its two windows as they are, an API key's left
+				-- out. Once they've come, an agent they don't have reports no
+				-- usage.)
+				local list = here[a.id]
+				if list == nil and next(here) == nil and a.accounts then
+					list = {}
 					for _, x in a.accounts do
-						if x.active then
+						if x.key ~= true then
+							table.insert(list, x)
+						end
+					end
+				end
+				if a.enabled ~= false and list and #list > 0 then
+					-- (The account in use that has windows, else the first that
+					-- has: an agent signed in per provider has one in use for
+					-- each, an API key's among them.)
+					local function windows_of(x: any): { Window }
+						return x.windows
+							or { { label = "Session", used = x.session or 0 }, { label = "Week", used = x.week or 0 } }
+					end
+					local acc = nil
+					for _, x in list do
+						if #windows_of(x) > 0 and (acc == nil or (x.active and not acc.active)) then
 							acc = x
 						end
 					end
-					table.insert(out, { id = a.id, name = a.name, mark = a.mark, session = acc.session or 0, week = acc.week or 0 })
+					local windows: { Window } = if acc then windows_of(acc) else {}
+					if acc and #windows > 0 then
+						local w, wk = week_of(windows)
+						table.insert(out, {
+							id = a.id,
+							name = a.name,
+							mark = a.mark,
+							windows = windows,
+							used = w.used or 0,
+							wk = wk,
+							stale = acc.error ~= nil,
+						})
+					end
 				end
 			end
 			-- When each agent last moved in any of your chats.
@@ -5461,12 +5508,111 @@ fn layer(input:LayerInput)->vec4<f32> {
 		local function uses(): { Use }
 			return top_uses:get()
 		end
-		-- (Loaded once; the engine probes usage itself after, and says.)
-		ui.effect(function()
-			if usage_on:get() and (agents.now:peek() :: any).state == "looking" then
-				agents.load()
+		-- Slate: kept live, all through one `refresh` (this Mac's usage again,
+		-- and the agents again if they couldn't be had), only while the strip
+		-- shows. (The host forces usage at most every 30 s and backs off when
+		-- the provider says too many, so asking is always safe.)
+		-- (In a function of its own, for the registers.)
+		local refresh = (function(): () -> ()
+			local loaded_at = -math.huge
+			local function refresh()
+				if not usage_on:peek() then
+					return
+				end
+				agents.refresh_device("")
+				-- (The agents again at most every 10 s: the host doesn't hold
+				-- that back itself.)
+				if (agents.now:peek() :: any).state == "unavailable" and ui.now() - loaded_at >= 10000 then
+					loaded_at = ui.now()
+					agents.load()
+				end
 			end
-		end)
+			-- First sight: this Mac's accounts (the host probes them), and the
+			-- agents once, while they're still being looked for.
+			ui.effect(function()
+				if usage_on:get() then
+					agents.watch_device("")
+					if (agents.now:peek() :: any).state == "looking" then
+						agents.load()
+					end
+				end
+			end)
+			-- The window coming to the front, at once; and every five minutes
+			-- while it's there.
+			local front = false
+			ui.effect(function()
+				local active = ui.window == nil or ui.window.active:get() ~= false
+				local on = usage_on:get()
+				if active and on and not front then
+					refresh()
+				end
+				front = active and on
+				if active and on then
+					ui.every(300000, function()
+						refresh()
+						return true
+					end)
+				end
+			end)
+			-- A chat that stops working, or hits its limit: five seconds after
+			-- (a burst of them, one ask). Each chat's status as last seen.
+			local was: { [string]: string } = {}
+			local soon = ui.use_state(false)
+			ui.effect(function()
+				local now: { [string]: string } = {}
+				local moved = false
+				for _, s in index:get().everything do
+					local k, before = s.status or "", was[s.id]
+					now[s.id] = k
+					if (before == "working" and k ~= "working") or (k == "limited" and before ~= nil and before ~= "limited") then
+						moved = true
+					end
+				end
+				was = now
+				if moved and usage_on:peek() and not soon:peek() then
+					soon:set(true)
+				end
+			end)
+			ui.effect(function()
+				if soon:get() then
+					ui.after(5000, function()
+						soon:set(false)
+						refresh()
+					end)
+				end
+			end)
+			-- The agents unavailable: asked again after 10 s, 30 s, a minute,
+			-- then every five, till they're there.
+			local state = ui.computed(function(): string
+				return (agents.now:get() :: any).state
+			end)
+			local tries = ui.use_state(0)
+			ui.effect(function()
+				if not usage_on:get() then
+					return
+				end
+				local st = state:get()
+				if st == "ready" then
+					if tries:peek() ~= 0 then
+						tries:set(0)
+					end
+					return
+				end
+				-- (Only while they couldn't be had: a first look that's slow
+				-- spends none of the tries.)
+				if st ~= "unavailable" then
+					return
+				end
+				local n = tries:get()
+				ui.after(({ 10000, 30000, 60000 })[n + 1] or 300000, function()
+					tries:set(n + 1)
+					if (agents.now:peek() :: any).state == "unavailable" then
+						agents.load()
+					end
+				end)
+			end)
+			return refresh
+		end)()
 		-- Slate: what's left of a window (used is `f`), exact: a whole
 		-- percent as one, else to the hundredth ("42.37%"), never rounded to
 		-- a whole one.
@@ -5491,14 +5637,15 @@ fn layer(input:LayerInput)->vec4<f32> {
 		-- insets and the gaps between), one line's worth: past what fits at
 		-- the narrowest that keeps its pill (a mark, the shortest pill and
 		-- "100%"), the rest go to the next line.
-		-- (Widths as drawn: the mark and its gap, "57%", " wk", the shortest
-		-- pill worth drawing and its gap, the gap between plans.)
+		-- (Widths as drawn: the mark and its gap, "57%", " wk" (a week's
+		-- only), the shortest pill worth drawing and its gap, the gap between
+		-- plans.)
 		local MARK_W, WK_W, PILL_MIN, GAP_W = 14 + 6, 3 + 16, 10 + 6, 10
 		-- The percent's room: "100%" whole, "42.37%" with decimals (as any
 		-- plan shown needs, so their shares stay alike).
 		local function pct_w(): number
 			for _, u in uses() do
-				if string.find(pct(u.week), ".", 1, true) then
+				if string.find(pct(u.used), ".", 1, true) then
 					return 40
 				end
 			end
@@ -5519,7 +5666,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 		end
 		-- The pill: what's left of a share after the mark and the words, up to
 		-- 96; none at all under 10 (the percent alone then).
-		-- Narrowing, "wk" goes first, then the pill: the mark and percent stay.
+		-- Narrowing, "wk" goes first (a week's: no other window has one), then
+		-- the pill: the mark and percent stay.
 		local function bar_w(): number
 			local left = share() - MARK_W - pct_w() - 6
 			return if left >= 10 then math.min(left, 96) else 0
@@ -5540,8 +5688,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 				end
 				return 1, #list
 			end
+			-- (The window its pill shows: the week's, else its one.)
 			local function week(): number
-				return now:get().week
+				return now:get().used
 			end
 			-- Slate: each plan its whole share, its words ending on the share's
 			-- end, so the last ends on the gear's edge.
@@ -5550,6 +5699,10 @@ fn layer(input:LayerInput)->vec4<f32> {
 				shrink = 0,
 				gap = 6,
 				items = "center",
+				-- (Its usage couldn't be had just now: the last it had, faded.)
+				opacity = function(): number
+					return if now:get().stale then 0.5 else 1
+				end,
 				-- (Its pill gone, too narrow: spread as the pills spread them, the
 				-- first on the left, the last on the right, the rest between.)
 				justify = function(): any
@@ -5561,8 +5714,16 @@ fn layer(input:LayerInput)->vec4<f32> {
 				end,
 				tooltip = Tooltip {
 					function(): string
+						-- Slate: every window by its own name ("Session 98% left ·
+						-- Week 78% left"); its usage not had just now, said so.
 						local u = now:get()
-						return `{u.name}: session {pct(u.session)} left · week {pct(u.week)} left`
+						local said: { string } = {}
+						for _, w in u.windows do
+							local label = if w.label and w.label ~= "" then w.label else "Usage"
+							table.insert(said, `{label} {pct(w.used or 0)} left`)
+						end
+						local tail = if u.stale then " · couldn't refresh" else ""
+						return `{u.name}: {table.concat(said, " · ")}{tail}`
 					end,
 				},
 				ui.presence(function(): string
@@ -5603,7 +5764,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 					ui.text { function(): string
 						return pct(week())
 					end, text_size = "$font.size.xs", color = "$text.secondary" },
-					ui.show(with_wk, ui.text { "wk", text_size = "$font.size.xs", color = "$text.tertiary" }),
+					ui.show(function(): boolean
+						return now:get().wk and with_wk()
+					end, ui.text { "wk", text_size = "$font.size.xs", color = "$text.tertiary" }),
 				},
 			}
 		end, {
@@ -5624,6 +5787,12 @@ fn layer(input:LayerInput)->vec4<f32> {
 			direction = "row",
 			pl = ui.raw(TOP, "your avatar's edge"),
 			pr = ui.raw(EDGE + 4, "the gear's glyph's edge"),
+			-- Slate: the pointer coming to it, its usage asked for again.
+			on_hover = function(inside: boolean)
+				if inside then
+					refresh()
+				end
+			end,
 		}))
 		local function who(): User
 			return follow(props.user, { name = "" } :: User)
