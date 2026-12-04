@@ -889,8 +889,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	type Hold = {
 		offsets: { [string]: State<number> },
 		shown_rank: { [string]: number },
-		shelf_cache: { [string]: { all: { Session }, feed: boolean, gap: number, location: boolean, branch: boolean,
-			pr: boolean, dense: boolean, here: string?, projects: Index?, sizes: ShelfSizes } },
+		shelf_cache: { [string]: { all: { Session }, measured: { feed: boolean, gap: number, location: boolean, branch: boolean,
+			pr: boolean, dense: boolean, here: string?, projects: Index?, sizes: ShelfSizes }? } },
 		docked: { key: string, opening: boolean, till: number }?,
 		at_end: () -> boolean,
 		foot_room: () -> number?,
@@ -3419,9 +3419,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			if hold.open_in and hold.open_in.id ~= open_id then
 				hold.open_in = nil
 			end
-			local under_way = if open_id then open_under_way(open_id) else nil
-			if open_id and under_way then
-				hold.open_in = { id = open_id, settled = false }
+			if open_id then
+				local row = index:get().by_id[open_id]
+				if (row and row.status ~= nil) or open_under_way(open_id) then
+					hold.open_in = { id = open_id, settled = false }
+				end
 			end
 			local function settled(s: Session): boolean
 				local pr = s.pr
@@ -3469,15 +3471,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local ranks: { [string]: number } = {}
 			for _, s in index:get().everything do
 				ranks[s.id] = rank_of(s)
-				if under_way == nil and s.id == open_id and s.status ~= nil then
-					hold.open_in = { id = s.id, settled = false }
-				end
 				if placed[s.id] == "pinned" then
 					continue
 				end
 				local sh = shelf_of(s)
 				local on = if sh then shelved[sh] elseif settled(s) then shelved.settled else nil
-				if on == nil and s.status == nil then
+				if on == nil and (s.status == nil or not UNDER_WAY[s.status]) then
 					hold.shown_rank[s.id] = ranks[s.id]
 				end
 				table.insert(on or list, s)
@@ -3513,8 +3512,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local dense = not feed and compact:get()
 				local here = if feed and location then here_now:get() else nil
 				local projects = if not feed and not dense and location then index:get() else nil
-				local old = shelf_cache[key]
-				if old and old.all == all and old.feed == feed and old.gap == gap_after
+				local entry = hold.shelf_cache[key]
+				local old = if entry and entry.all == all then entry.measured else nil
+				if old and old.feed == feed and old.gap == gap_after
 					and old.location == location and old.branch == branch and old.pr == pr
 					and old.dense == dense and old.here == here and old.projects == projects then
 					return old.sizes
@@ -3527,8 +3527,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					sizes.sums[i] = sizes.total
 					sizes.at[s.id] = i
 				end
-				shelf_cache[key] = { all = all, feed = feed, gap = gap_after, location = location, branch = branch,
-					pr = pr, dense = dense, here = here, projects = projects, sizes = sizes }
+				if entry and entry.all == all then
+					entry.measured = { feed = feed, gap = gap_after, location = location, branch = branch,
+						pr = pr, dense = dense, here = here, projects = projects, sizes = sizes }
+				end
 				return sizes
 			end
 			-- Slate: Earlier's or Archived's cards (`all`), every one, in a body
@@ -3547,7 +3549,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- window, or none), nor shorter than a card.
 			local function shelf_body(key: string, all: { Session }, f: Fold, place: string)
 				-- (Only a body built again keeps its measurements.)
-				shelf_cache[key] = hold.shelf_cache[key]
+				local entry = hold.shelf_cache[key]
+				shelf_cache[key] = if entry and entry.all == all then entry else { all = all }
 				local function sizes(): ShelfSizes
 					return shelf_sizes(key, all)
 				end
