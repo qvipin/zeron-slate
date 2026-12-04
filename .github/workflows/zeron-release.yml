@@ -176,7 +176,7 @@ jobs:
           else
             git fetch origin "zeron-$v"
             git add -A -- . ':!*.zeron-template'
-            if ! git diff --cached --quiet FETCH_HEAD -- . ':!*.zeron-template'; then
+            if ! git diff --cached --quiet FETCH_HEAD; then
               echo "The existing branch zeron-$v differs from the checked files. Review it before opening a pull request."
               exit 1
             fi
