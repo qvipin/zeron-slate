@@ -1,8 +1,8 @@
 # On each new Zeron release, bring its changes into Slate and check the
 # result (scripts/check_zeron_release.py): each file Slate replaces is merged
-# three ways (Zeron then, Slate's copy, Zeron now). Nothing Slate replaces
-# changed and every check passes: the new version goes straight onto main,
-# no pull request. Files merged and every check passes: a pull request with
+# three ways (Zeron then, Slate's copy, Zeron now). Only the release metadata
+# changed and every check passes: it goes straight onto main, no pull request.
+# Files merged and every check passes: a pull request with
 # them. A merge conflicts or a check fails: an issue says what to look at,
 # with Zeron's diffs. No change to Slate's files reaches main unmerged.
 #
@@ -68,8 +68,15 @@ jobs:
           branch="zeron-${{ steps.v.outputs.latest }}"
           title="Zeron ${{ steps.v.outputs.latest }}: Slate needs a look"
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-            echo "A pull request branch for this version exists already."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+            prs="$(gh pr list --head "$branch" --state all --json number --jq length)"
+            if [ "$prs" -gt 0 ]; then
+              echo "A pull request for this branch exists already."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "The branch exists and still needs a pull request."
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+              echo "pr_only=true" >> "$GITHUB_OUTPUT"
+            fi
           elif [ -n "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')" ] \
                && [ "${{ inputs.force }}" != "true" ]; then
             echo "An open issue covers this version already."
@@ -131,23 +138,46 @@ jobs:
         run: |
           set -euo pipefail
           v="${{ steps.v.outputs.latest }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Nothing Slate replaces changed: only the version it names moves,
-          # straight onto main, no pull request.
-          changed="$(git status --porcelain -- . ':!*.zeron-template' | awk '{print $2}')"
-          if [ "$changed" = "zeron-template.json" ]; then
-            git add zeron-template.json
-            git commit -m "Zeron $v: nothing Slate replaces changed" -m "Every release check passes; only the version Slate names moves."
-            git push origin HEAD:main
-            exit 0
+          if [ "${{ steps.seen.outputs.pr_only }}" != "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            # When only the release metadata moves, put it straight onto main.
+            changed="$(git status --porcelain -- . ':!*.zeron-template' ':!zeron-template.json' ':!.base.json')"
+            if [ -z "$changed" ]; then
+              base_changed="$(git status --porcelain -- .base.json)"
+              git add zeron-template.json .base.json
+              if [ -n "$base_changed" ]; then
+                main_only="$(python3 - <<'PY'
+          from pathlib import Path
+
+          heading = "\n### Zeron's main interface changed (Slate follows v2's copy)\n"
+          report = Path("/tmp/report.md").read_text(encoding="utf-8")
+          _, found, section = report.partition(heading)
+          if found:
+              print((found.lstrip("\n") + section)[:20000], end="")
+          PY
+                )"
+                git commit -m "Zeron $v: nothing Slate merges changed" -m "$main_only"
+              else
+                git commit -m "Zeron $v: nothing Slate replaces changed" -m "Every release check passes; only the version Slate names moves."
+              fi
+              git push origin HEAD:main
+              exit 0
+            fi
+            git switch -c "zeron-$v"
+            git add -A -- . ':!*.zeron-template'
+            git commit -m "Bring in Zeron $v" -m "Zeron's changes to the files Slate replaces, merged; every release check passes."
+            git push origin "zeron-$v"
           fi
-          git switch -c "zeron-$v"
-          git add -A -- . ':!*.zeron-template'
-          git commit -m "Bring in Zeron $v" -m "Zeron's changes to the files Slate replaces, merged; every release check passes."
-          git push origin "zeron-$v"
+          body=/tmp/report.md
+          # (A pull request body holds 65,536 characters.)
+          if [ "$(wc -c < "$body")" -gt 60000 ]; then
+            head -c 60000 "$body" > /tmp/short.md
+            printf '\n\n… cut short; the run'"'"'s summary has the whole report.\n' >> /tmp/short.md
+            body=/tmp/short.md
+          fi
           gh pr create --base main --head "zeron-$v" \
-            --title "Zeron $v, merged into Slate" --body-file /tmp/report.md
+            --title "Zeron $v, merged into Slate" --body-file "$body"
 
       - name: Not clean, an issue
         if: steps.check.outcome == 'success' && steps.check.outputs.status == '1'
