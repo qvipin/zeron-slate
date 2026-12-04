@@ -157,7 +157,8 @@ return function(): Node
 	end
 	runs["shell.toggle_files"] = function()
 		local name = route.current:peek().name
-		if name == "session" or name == "plugin" then
+		-- (A new chat's page has a panel of its own too.)
+		if name == "session" or name == "plugin" or name == "home" then
 			fit.toggle_panel()
 		end
 	end
@@ -523,7 +524,7 @@ return function(): Node
 				}
 				else nil,
 			boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
-				return TitleBar { collapsed = collapsed :: any, files = files, art = art, caption_over_art = true }
+				return TitleBar { collapsed = collapsed :: any, files = files, panel_on_home = true, art = art, caption_over_art = true }
 			end, { pass = true }),
 		},
 		-- A session's card, its row rested on (Zeron's hover card): over the

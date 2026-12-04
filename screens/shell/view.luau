@@ -38,6 +38,10 @@ M.expanded_panels = ui.state("shell_panel_expanded", {} :: { [string]: boolean }
 -- over it keeps it), or a plugin's page's (`page:<plugin>/<id>`: a page has
 -- a panel of its own).
 local function owner(c: any): string?
+	-- (A new chat's page has a panel of its own too.)
+	if c.name == "home" then
+		return "home"
+	end
 	if c.name == "plugin" and c.plugin and c.page then
 		return `page:{c.plugin}/{c.page}`
 	end
@@ -55,6 +59,7 @@ function M.set_files(on: boolean)
 	if not id then
 		return
 	end
+	local was_open = M.panels:peek()[id] == true
 	local now = table.clone(M.panels:peek())
 	now[id] = if on then true else nil
 	M.panels:set(now)
@@ -62,6 +67,8 @@ function M.set_files(on: boolean)
 	-- reads as a broken chat, as the shipping app found.)
 	if not on and M.expanded_panels:peek()[id] then
 		M.expanded_panels:set_key(id, nil)
+	elseif on then
+		require("@app/screens/shell/fit").panel_opened(was_open)
 	end
 end
 function M.toggle_files()

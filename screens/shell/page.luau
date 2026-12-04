@@ -422,7 +422,7 @@ return function(props: Props): Node
 	-- room, it stays open, and comes back as the window widens.)
 	-- (A plugin's page has a panel of its own too: its plugin's tabs.)
 	local shown = ui.computed(function(): boolean
-		return props.files:get() and (in_session() or on_plugin()) and fit.current:get().right
+		return props.files:get() and (in_session() or on_plugin() or home()) and fit.current:get().right
 	end)
 	-- Where the sidebar settles in the window's fit (its width, or none).
 	local function sidebar_settled(): number
@@ -570,8 +570,8 @@ return function(props: Props): Node
 	local off = ui.use_state(0)
 	local easing: any = nil
 	local steps = 0
-	-- Whose panel shows (the session's, a plugin page's; none on a new
-	-- chat): another one is the route moving, not the person opening or
+	-- Whose panel shows (a session's, a new chat's, or a plugin page's):
+	-- another one is the route moving, not the person opening or
 	-- closing this one, and the panel lands at once, as it is there.
 	local function owner(peek: boolean): string
 		local c: any = if peek then route.chat:peek() else route.chat:get()
@@ -772,8 +772,9 @@ return function(props: Props): Node
 			if boundary.load("@app/screens/panel")
 				then boundary.screen(boundary.named("shell.boundary.screen.panel"), "@app/screens/panel", function(panel): Node
 					return panel.Panel {
+						no_project = true,
 						visible = function(): boolean
-							return shown:get()
+							return shown:get() and route.current:get().name ~= "settings"
 						end,
 						project = route.project,
 						session = route.session,
@@ -906,9 +907,10 @@ return function(props: Props): Node
 			absolute = true,
 			right = function(): number
 				-- (In the corner itself where the bar has no Panel toggle: it
-				-- shows over a chat or a plugin's page, as the title bar has it.)
+				-- shows over a chat, a new chat or a plugin's page, as the title
+				-- bar has it.)
 				local name = route.current:get().name
-				local toggle = if name == "session" or name == "plugin" then 24 + 8 else 0
+				local toggle = if name == "session" or name == "plugin" or name == "home" then 24 + 8 else 0
 				return ui.raw(toggle + ds.TitleBar.actions_right(), "the corner, or off the panel toggle")
 			end,
 			top = function(): number

@@ -58,6 +58,7 @@ local SessionRow = require("@ds/session_row")
 local control = require("@ds/control")
 local token = require("@ds/token")
 local motion = require("@ds/motion")
+local TabStrip = require("@ds/tab_strip")
 local Icon = require("@ds/icon")
 local FileIcon = require("@ds/file_icons")
 local FadeText = require("@ds/fade_text")
@@ -185,14 +186,39 @@ local focus_in: string? = nil
 -- focus reaches the window's root.)
 local claimed = false
 local closer: ((id: string) -> ())? = nil
+-- Only the newest close request for a tab can act on its reply.
+local close_gen: { [string]: number } = {}
+local finish_hold: ((k: string) -> ())? = nil
+local held_id: ((k: string) -> string?)? = nil
 local shown_key: (() -> string?)? = nil
 local is_shown: (() -> boolean)? = nil
+
+local function active_tab(k: string): Tab?
+	local id = state.of(k).active
+	if not id or (held_id and held_id(k) == id) then
+		return nil
+	end
+	return state.find(k, id)
+end
+
+local function live_tabs(k: string, held: string?): { Tab }
+	local tabs = state.of(k).tabs
+	if not held then
+		return tabs
+	end
+	local live: { Tab } = {}
+	for _, t in tabs do
+		if t.id ~= held then
+			table.insert(live, t)
+		end
+	end
+	return live
+end
 
 -- Whether the active tab's terminal has the keyboard (a terminal's focus
 -- is its own: its node may not say).
 local function terminal_focused(k: string): boolean
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or tab.kind ~= "terminal" then
 		return false
 	end
@@ -229,18 +255,30 @@ function M.press_moved()
 	pressed_in = false
 end
 
--- The session showing's tabs' key (the shell's route), if there is one.
-local function route_key(): string?
+-- Whether the page has a panel for a new chat with no project (`no_project`).
+local no_project_panel = false
+
+local function shell_route(): any
 	local ok, route = pcall(function(): any
 		return (require :: any)("@app/screens/shell/route")
 	end)
-	if not ok or not route then
+	return if ok then route else nil
+end
+
+-- The session showing's tabs' key (the shell's route), if there is one.
+local function route_key(): string?
+	local route = shell_route()
+	if not route then
 		return nil
 	end
 	local session = if route.session then route.session:peek() else nil
 	local project = if route.project then route.project:peek() else nil
 	local page = if route.page then route.page:peek() else nil
-	return state.key(session, project, page)
+	local k = state.key(session, project, page)
+	if k or not no_project_panel then
+		return k
+	end
+	return if route.chat and route.chat:peek().name == "home" then state.NO_PROJECT else nil
 end
 
 -- Whether the session showing has its panel open (the shell's).
@@ -256,24 +294,52 @@ local function set_panel(on: boolean)
 	end
 end
 
+-- Fit settles after the panel opens. Give its tab the keyboard once it shows.
+local function promote_tab(k: string, id: string)
+	set_panel(true)
+	ui.after(0, function()
+		if k == (route_key() or (if shown_key then shown_key() else nil)) and (is_shown == nil or is_shown()) then
+			local tab = active_tab(k)
+			if tab and tab.id == id then
+				state.activate(k, id)
+			end
+		end
+	end)
+end
+
 -- ⌘E / ⌘J (the shipping app's: Files, the terminal): the panel showing a tab
 -- of `kind` in front closes; else it opens on one (the first of that kind,
 -- or a new one). Whether it acted.
 local function toggle_kind(kind: state.Kind): boolean
+	local route = shell_route()
+	if route and route.current and route.current:peek().name == "settings" then
+		return false
+	end
 	-- (The route's session; the panel showing, where there's no route: a
 	-- fixture's.)
 	local k = route_key() or (if shown_key then shown_key() else nil)
 	if not k then
 		return false
 	end
-	local s = state.of(k)
-	local active = if s.active then state.find(k, s.active) else nil
+	-- (A new chat with no project has no folder for Files to show: its home
+	-- leaves it out, and so does its key.)
+	if kind == "files" and k == state.NO_PROJECT then
+		return false
+	end
+	if finish_hold then
+		finish_hold(k)
+	end
+	local active = active_tab(k)
 	if panel_open() and active and active.kind == kind then
-		set_panel(false)
+		if is_shown == nil or is_shown() then
+			set_panel(false)
+		else
+			promote_tab(k, active.id)
+		end
 		return true
 	end
 	local first: string? = nil
-	for _, t in s.tabs do
+	for _, t in state.of(k).tabs do
 		if t.kind == kind then
 			first = t.id
 			break
@@ -292,13 +358,19 @@ end
 -- `/files` and `/terminal` (the shipping app's add_files_surface,
 -- add_terminal_surface). Whether it acted.
 local function show_kind(kind: state.Kind): boolean
+	local route = shell_route()
+	if route and route.current and route.current:peek().name == "settings" then
+		return false
+	end
 	local k = route_key() or (if shown_key then shown_key() else nil)
 	if not k then
 		return false
 	end
-	local s = state.of(k)
-	local active = if s.active then state.find(k, s.active) else nil
+	local active = active_tab(k)
 	if panel_open() and active and active.kind == kind then
+		if is_shown ~= nil and not is_shown() then
+			promote_tab(k, active.id)
+		end
 		return true
 	end
 	return toggle_kind(kind)
@@ -315,6 +387,9 @@ function M.show_terminal(): boolean
 	local k = route_key() or (if shown_key then shown_key() else nil)
 	if not k then
 		return false
+	end
+	if finish_hold then
+		finish_hold(k)
 	end
 	state.open(k, "terminal")
 	set_panel(true)
@@ -336,19 +411,23 @@ function M.step_tab(by: number): boolean
 	if not k or (focus_in ~= k and not terminal_focused(k)) then
 		return false
 	end
-	local s = state.of(k)
-	local n = #s.tabs
+	local tabs = live_tabs(k, if held_id then held_id(k) else nil)
+	local n = #tabs
 	if n == 0 then
 		return false
 	end
+	if finish_hold then
+		finish_hold(k)
+	end
+	local active = state.of(k).active
 	local at = 0
-	for i, t in s.tabs do
-		if t.id == s.active then
+	for i, t in tabs do
+		if t.id == active then
 			at = i
 		end
 	end
 	local to = ((at - 1 + by) % n) + 1
-	state.activate(k, s.tabs[to].id)
+	state.activate(k, tabs[to].id)
 	return true
 end
 
@@ -360,8 +439,7 @@ function M.find_in_browser(): boolean
 	if not k or not Browser then
 		return false
 	end
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or tab.kind ~= "browser" then
 		return false
 	end
@@ -379,8 +457,7 @@ function M.find_in_lane(): boolean
 	if not k or not Lanes or focus_in ~= k then
 		return false
 	end
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or (tab.kind ~= "side_chat" and tab.kind ~= "subagent") then
 		return false
 	end
@@ -394,8 +471,7 @@ function M.model_in_lane(): boolean
 	if not k or not Lanes or focus_in ~= k then
 		return false
 	end
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or tab.kind ~= "side_chat" then
 		return false
 	end
@@ -410,11 +486,11 @@ function M.close_active_tab(): boolean
 	if not k or not close_tab or (is_shown and not is_shown()) then
 		return false
 	end
-	local active = state.of(k).active
-	if not active then
+	local tab = active_tab(k)
+	if not tab then
 		return false
 	end
-	close_tab(active)
+	close_tab(tab.id)
 	return true
 end
 
@@ -434,15 +510,16 @@ end
 -- over it. What isn't a tab moves the window. The tabs look as the design
 -- system's (ds/tabs, its `pill` look at `sm`): each as wide as its label,
 -- the chosen one on the flat selected wash; a long title fades at
--- LABEL_MAX. (Their end keeps a slot for × and the unsaved dot.)
-local CHIP_H = 26
-local LABEL_MAX = 140
-local SLOT = 18
+-- LABEL_MAX. (Their end keeps a slot for ×, the unsaved dot and a side chat's
+-- state.)
+local CHIP_H = 28
+local LABEL_MAX = 160
+local SLOT = 20
+local CHIP_INSET = (CHIP_H - SLOT) / 2
 local BAND_H = 38
 local STRIP_START = "$space.2"
 local TOGGLE_ROOM = 34
 local STRIP_FADE = 36
-local SLIDE: Motion = { duration = 150, ease = "out(3)" }
 -- The title bar's controls' size (the Expand button stands with them).
 local CONTROL = ds.island.metrics().control
 
@@ -477,9 +554,11 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 	if not k then
 		return
 	end
+	if finish_hold then
+		finish_hold(k)
+	end
 	local other = M.tab_with_file(k, path)
-	local s = state.of(k)
-	local active = if s.active then state.find(k, s.active) else nil
+	local active = active_tab(k)
 	local shown: string
 	if other then
 		state.activate(k, other)
@@ -495,9 +574,8 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 	if at ~= nil and Files.show_line then
 		Files.show_line(shown, path, at)
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 end
 
@@ -510,6 +588,9 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	local k = state.key(session, project, page)
 	if not k then
 		return false
+	end
+	if finish_hold then
+		finish_hold(k)
 	end
 	local found: string? = nil
 	if url then
@@ -524,9 +605,8 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	else
 		state.open(k, "browser", { url = url })
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 	return true
 end
@@ -543,6 +623,9 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	local k = state.key(session, nil, page)
 	if not k then
 		return
+	end
+	if finish_hold then
+		finish_hold(k)
 	end
 	-- The one already there: by `data.key` when the plugin gives one (a
 	-- commit, whose subject two may share), else by its title.
@@ -564,18 +647,20 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	else
 		state.open(k, "plugin", { plugin = tab.plugin, plugin_kind = tab.kind, title = tab.title, icon = tab.icon, data = tab.data })
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 end
 
 -- A lane (a side chat, a subagent) as a tab of `session`'s panel: the one
--- already showing it, else a new one, and the panel open.
+-- already showing it, else a new one. Its panel opens if the session shows.
 function M.open_lane_tab(session: string, lane: { kind: string, id: string, title: string, data: any? })
 	local k = state.key(session, nil)
 	if not k then
 		return
+	end
+	if finish_hold then
+		finish_hold(k)
 	end
 	local found: string? = nil
 	for _, t in state.of(k).tabs do
@@ -588,9 +673,8 @@ function M.open_lane_tab(session: string, lane: { kind: string, id: string, titl
 	else
 		state.open(k, lane.kind :: any, { chat = lane.id, title = lane.title, data = lane.data })
 	end
-	local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-	if set_files then
-		set_files(true)
+	if k == (route_key() or (if shown_key then shown_key() else nil)) then
+		set_panel(true)
 	end
 end
 if lanes_card then
@@ -659,17 +743,35 @@ M.Panel = ui.component(function(props: Props): Node
 	local project, session, page = props.project, props.session, props.page
 	local left_of = props.left
 	local hold = props.hold
-	if project == nil and session == nil then
-		local route = require("@app/screens/shell/route") :: any
+	local route = if props.no_project or (project == nil and session == nil) then shell_route() else nil
+	if route and project == nil and session == nil then
 		project, session, page = route.project, route.session, route.page
 	end
 	-- Whose tabs: the session's (its project's with none open), or a
 	-- plugin's page's.
+	if props.no_project then
+		no_project_panel = true
+	end
 	local key = ui.computed(function(): string?
-		return state.key(read(session), read(project), read(page))
+		local k = state.key(read(session), read(project), read(page))
+		if k or not props.no_project then
+			return k
+		end
+		return if not route or (route.chat and route.chat:get().name == "home") then state.NO_PROJECT else nil
 	end)
+	-- The last tab closed, closing the panel with it: still shown, its
+	-- chip and its view, until the panel has eased shut (or opens again,
+	-- or another session's shows), so the panel shuts on what it showed,
+	-- never on its home. Its view is let go only then.
+	local leaving = ui.use_state(nil :: { key: string, tab: Tab }?)
+	local function held(k: string?): Tab?
+		local l = leaving:get()
+		return if l and l.key == k then l.tab else nil
+	end
 	local function tabs(): { Tab }
-		return state.of(key:get()).tabs
+		local k = key:get()
+		local h = held(k)
+		return if h then { h } else state.of(k).tabs
 	end
 	-- (The strip's rows, keyed by tab: each keeps its node as others come,
 	-- go and move.)
@@ -677,37 +779,89 @@ M.Panel = ui.component(function(props: Props): Node
 		return tabs()
 	end)
 	local function active(): string?
-		return state.of(key:get()).active
+		local k = key:get()
+		local h = held(k)
+		return if h then h.id else state.of(k).active
 	end
 
 	-- Closing: a file tab with unsaved changes asks first; a terminal with
 	-- something running asks too (its kind says).
 	local asking = ui.use_state(false)
-	local asked = ui.use_state(nil :: { key: string, id: string, title: string, why: string }?)
+	local asked = ui.use_state(nil :: { key: string, id: string, gen: number, title: string, why: string }?)
 	ui.effect(function()
 		if not asking:get() and asked:peek() then
 			asked:set(nil)
 		end
 	end)
-	local function close_now(k: string, id: string)
-		local tab = state.find(k, id)
-		state.close(k, id)
-		if tab and tab.kind == "terminal" and Terminal and Terminal.close then
+	-- A closed tab's view let go: its terminal, its page, its chat, its file.
+	local function let_go(tab: Tab)
+		if tab.kind == "terminal" and Terminal and Terminal.close then
 			Terminal.close(tab)
-		elseif tab and tab.kind == "browser" and Browser then
+		elseif tab.kind == "browser" and Browser then
 			Browser.close(tab)
-		elseif tab and (tab.kind == "side_chat" or tab.kind == "subagent") and lanes_card then
-			-- Its chat let go (a reload never does this).
+		elseif (tab.kind == "side_chat" or tab.kind == "subagent") and lanes_card then
+			-- Its chat let go, including when a reload finishes its close.
 			lanes_card.watch(tab.id, nil)
-		elseif tab and tab.kind == "files" then
-			Files.close_tab(id)
+		elseif tab.kind == "files" then
+			Files.close_tab(tab.id)
+		end
+	end
+	local disposed = false
+	local function release(l: { key: string, tab: Tab }, disposing: boolean?)
+		local current = leaving:peek()
+		if disposed or not current or current.key ~= l.key or current.tab.id ~= l.tab.id then
+			return
+		end
+		close_gen[`{l.key}\0{l.tab.id}`] = nil
+		if disposing then
+			disposed = true
+		else
+			leaving:set(nil)
+		end
+		local cur = state.find(l.key, l.tab.id)
+		if cur then
+			state.close(l.key, l.tab.id)
+		end
+		let_go(cur or l.tab)
+	end
+	local function finish_current(k: string)
+		local l = leaving:peek()
+		if l and l.key == k then
+			release(l)
+		end
+	end
+	local function close_now(k: string, id: string)
+		if disposed then
+			if held_id and held_id(k) == id then
+				return
+			end
+			close_gen[`{k}\0{id}`] = nil
+			local cur = state.find(k, id)
+			if cur then
+				state.close(k, id)
+				let_go(cur)
+			end
+			return
+		end
+		local l = leaving:peek()
+		if l and l.key == k and l.tab.id == id then
+			release(l)
+			return
+		end
+		local tab = state.find(k, id)
+		if not tab then
+			return
 		end
 		-- Its last tab gone, the panel closes for this session (as the
 		-- shipping app's `collapse_surfaces_if_empty`), leaving expanded with
-		-- it; opened again, it shows its empty page. Settings → General can
-		-- keep it open on its home instead (on by default).
+		-- it, easing shut as the title bar's toggle closes it; opened again,
+		-- it shows its empty page. Settings → General can keep it open on its
+		-- home instead (on by default). Only a person's close comes here.
 		local close_with_last = require("@app/screens/settings/prefs").close_panel_with_last_tab:peek() == true
-		if tab and close_with_last and #state.of(k).tabs == 0 then
+		local last = close_with_last and #state.of(k).tabs == 1 and state.of(k).tabs[1].id == id
+		if last and key:peek() == k then
+			local shell_files = if shell_view then shell_view.files else nil
+			local was_open = shell_files ~= nil and shell_files:peek() == true
 			local on_last = props.on_last_closed
 			if on_last then
 				on_last()
@@ -717,26 +871,49 @@ M.Panel = ui.component(function(props: Props): Node
 					set_files(false)
 				end
 			end
+			-- (Shut by the shell: held until it has eased shut.)
+			if was_open and shell_files and shell_files:peek() == false then
+				leaving:set({ key = k, tab = tab })
+				return
+			end
 		end
+		close_gen[`{k}\0{id}`] = nil
+		state.close(k, id)
+		let_go(tab)
 	end
 	local function close(id: string)
 		local k = key:peek()
 		if not k then
 			return
 		end
+		local request_key = `{k}\0{id}`
+		local gen = (close_gen[request_key] or 0) + 1
+		close_gen[request_key] = gen
+		local l = leaving:peek()
+		if l and l.key == k and l.tab.id == id then
+			release(l)
+			return
+		end
 		local tab = state.find(k, id)
 		if not tab then
+			close_gen[request_key] = nil
 			return
 		end
 		local title, dirty = title_of(tab)
 		if dirty then
-			asked:set({ key = k, id = id, title = title, why = "unsaved" })
+			asked:set({ key = k, id = id, gen = gen, title = title, why = "unsaved" })
 			asking:set(true)
 		elseif tab.kind == "terminal" and Terminal and Terminal.closing then
 			-- (A program running in it: the host says, then it asks.)
 			Terminal.closing(tab, function(busy: boolean)
+				if close_gen[request_key] ~= gen then
+					return
+				end
 				if busy then
-					asked:set({ key = k, id = id, title = title, why = "running" })
+					if disposed then
+						return
+					end
+					asked:set({ key = k, id = id, gen = gen, title = title, why = "running" })
 					asking:set(true)
 				else
 					close_now(k, id)
@@ -752,8 +929,19 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 	end
 
-	-- Each tab's box, by id (for bringing the active one into view).
+	-- Each tab's box, by id (for bringing the active one into view), and what
+	-- it shows, still (for the tab lifted by a drag, and the drag's preview).
 	local chip_refs: { [string]: any } = {}
+	local chip_faces: { [string]: () -> Node } = {}
+	-- One more each time a tab's node mounts: what looked a tab up before its
+	-- node was there looks again (`chip_refs` is a plain table).
+	local chips_mounted = ui.use_state(0)
+	local function chip_ref(id: string): any
+		chips_mounted:get()
+		return chip_refs[id]
+	end
+	-- The strip's dragging (below, once its scroll is made).
+	local strip: any
 
 	-- A tab in the strip.
 	local function chip(tab: Tab, _i: number): Node
@@ -761,6 +949,12 @@ M.Panel = ui.component(function(props: Props): Node
 		local hovered = ui.use_state(false)
 		local ref = ui.ref()
 		chip_refs[id] = ref
+		-- (Gone with its tab: neither kept for one closed.)
+		ui.on_cleanup(function()
+			if chip_refs[id] == ref then
+				chip_refs[id], chip_faces[id] = nil, nil
+			end
+		end)
 		local function is_active(): boolean
 			return active() == id
 		end
@@ -806,16 +1000,32 @@ M.Panel = ui.component(function(props: Props): Node
 			end)
 		end
 		-- Slate: a side chat's tab shows its project's tile (Zeron's v3 tab's).
-		local function make_lead(): Node
+		local function make_tile(): Node
 			if tab.kind == "side_chat" and Lanes then
-				return Lanes.tile(tab, 16)
+				return Lanes.tile(tab, SLOT)
 			end
-			return make_icon()
+			return ui.div { w = SLOT, h = SLOT, shrink = 0, items = "center", justify = "center", make_icon() }
 		end
-		local icon = make_lead()
-		-- Being dragged: the tab left behind dims, its preview under the
-		-- pointer (the tab itself, chosen, on the menus' glass).
-		local dragging = ui.use_state(false)
+		chip_faces[id] = function(): Node
+			return ui.row {
+				grow = 1,
+				min_w = 0,
+				h_full = true,
+				pl = ui.raw(CHIP_INSET, "as far in as the tile is from its top"),
+				pr = ui.raw(CHIP_INSET, "the tab's inset"),
+				gap = "$zeron.space.tight",
+				items = "center",
+				make_tile(),
+				FadeText {
+					title,
+					max_w = LABEL_MAX,
+					min_w = 0,
+					grow = 1,
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+				},
+			}
+		end
 		local function others(side: string?): { string }
 			local out: { string } = {}
 			local list = tabs()
@@ -834,12 +1044,12 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		return ContextMenu {
 			label = ui.t("panel.tab.actions"),
-			ring = "$radius.md",
+			ring = "$radius.lg",
 			shrink = 0,
 			items = function(): { any }
 				local entries: { any } = {
 					-- (Strings: the menu types ahead through them.)
-					{ label = ui.t("panel.tab.close"):get(), icon = "close", shortcut = "cmd+w", on_select = function()
+					{ label = ui.t("panel.tab.close"):get(), icon = "close-thin", shortcut = "cmd+w", on_select = function()
 						close(id)
 					end },
 					{ label = ui.t("panel.tab.close_others"):get(), on_select = function()
@@ -864,6 +1074,9 @@ M.Panel = ui.component(function(props: Props): Node
 			ui.row {
 				id = `panel-tab-{id}`,
 				ref = ref,
+				on_mount = function()
+					chips_mounted:set(chips_mounted:peek() + 1)
+				end,
 				-- (What plugins place by, and what's under them: the tab, and a
 				-- file tab's file, as a token.)
 				class = if tab.kind == "files" then "panel-tab file-tab" else "panel-tab",
@@ -880,22 +1093,18 @@ M.Panel = ui.component(function(props: Props): Node
 				selected = is_active,
 				h = CHIP_H,
 				shrink = 0,
-				pl = "$space.3",
-				-- (The end slot sits as far in as it is from top and bottom.)
-				pr = "$space.1",
+				pl = ui.raw(CHIP_INSET, "as far in as the tile is from its top"),
+				pr = ui.raw(CHIP_INSET, "the tab's inset"),
 				gap = "$zeron.space.tight",
 				items = "center",
 				rounded = "$radius.lg",
 				cursor = "pointer",
-				-- (As ds/tabs' pill: the chosen one on the flat wash; the
-				-- others take the hover wash under the pointer, their ink
-				-- brightening with it.)
-				bg = function(): string
-					if is_active() then
-						return "$zeron.selected.flat.bg"
-					end
-					return if hovered:get() then "$hover" else "#00000000"
-				end,
+				relative = true,
+				-- (As ds/tabs' pill: the chosen one on the flat wash, which
+				-- glides to it, `strip.Highlight`; the others take the hover
+				-- wash under the pointer, `TabStrip.Wash`, their ink
+				-- brightening with it. Pressed, any darkens.)
+				active = { bg = "$pressed" },
 				color = function(): string
 					return if is_active() or hovered:get() then "$text.primary" else "$text.secondary"
 				end,
@@ -904,7 +1113,10 @@ M.Panel = ui.component(function(props: Props): Node
 				end,
 				on_click = function()
 					local k = key:peek()
-					if k then
+					if held(k) then
+						return
+					end
+					if k and state.find(k, id) then
 						state.activate(k, id)
 					end
 				end,
@@ -913,11 +1125,28 @@ M.Panel = ui.component(function(props: Props): Node
 						close(id)
 					end
 				end,
-				-- Reordered by dragging onto another tab: the tab itself under
-				-- the pointer, as it looks chosen, floating on the menus' glass;
-				-- the one left behind faint until it lands.
+				focus = control.ring,
+				on_key = TabStrip.keys(id, function(): { string }
+					return strip.order:peek()
+				end, function(other: string)
+					local k = key:peek()
+					if held(k) then
+						return
+					end
+					if k and state.find(k, other) then
+						state.activate(k, other, false)
+					end
+				end, function(other: string): any
+					return chip_refs[other]
+				end),
+				-- Dragged, it lifts and follows the pointer along the strip, the
+				-- others making room (`ds/tab_strip`); let go, it stays where it
+				-- lands.
+				on_press = function(e: any)
+					strip.press(e)
+				end,
 				on_drag = function(): any
-					dragging:set(true)
+					strip.begin(id)
 					-- Keep the strip's identity while carrying context to a composer.
 					local payload: any = { panel_tab = id }
 					if tab.kind == "files" then
@@ -933,114 +1162,69 @@ M.Panel = ui.component(function(props: Props): Node
 					end
 					return payload
 				end,
-				drag_preview = function()
-					local card: { [any]: any } = {
-						h = CHIP_H,
-						pl = "$space.3",
-						pr = "$space.3",
-						gap = "$zeron.space.tight",
-						items = "center",
-						rounded = "$radius.lg",
-						color = "$text.primary",
-						ui.div { y = 0.5, shrink = 0, make_lead() },
-						FadeText {
-							title,
-							max_w = LABEL_MAX,
-							text_size = "$font.size.sm",
-							weight = "$font.weight.medium",
-						},
-					}
-					require("@ds/glass").style(card, "menu")
-					return ui.row(card)
+				drag_preview = function(): Node
+					return strip.preview(id)
 				end,
-				on_drag_end = function()
-					dragging:set(false)
+				on_drag_end = function(payload: any, accepted: boolean)
+					strip.ended(payload, accepted)
 				end,
 				opacity = function(): number
-					return if dragging:get() then 0.4 else 1
+					return strip.opacity(id)
 				end,
-				drop_when = function(payload: any): boolean
-					return type(payload) == "table" and payload.panel_tab ~= nil and payload.panel_tab ~= id
-				end,
-				-- The dragged tab takes this one's place as the pointer crosses
-				-- its middle (from either side), the strip sliding to make room
-				-- (its layout animation): where it shows is where it lands.
-				on_drag_over = function(payload: any, e)
-					local k = key:peek()
-					if not k then
-						return
-					end
-					local from, here = nil, nil
-					for i, t in tabs() do
-						if t.id == payload.panel_tab then
-							from = i
-						elseif t.id == id then
-							here = i
-						end
-					end
-					if not from or not here then
-						return
-					end
-					local past_middle = e.local_x > e.w / 2
-					if (from < here and past_middle) or (from > here and not past_middle) then
-						state.move(k, payload.panel_tab, here)
-					end
-				end,
-				-- (Dropped: it's where it was dragged to already.)
-				on_drop = function(_payload: any) end,
-				-- (Half a point down: on the label's lowercase middle, not
-				-- its line box's.)
-				ui.div { y = 0.5, shrink = 0, icon },
+				TabStrip.Wash(function(): boolean
+					return hovered:get() and not is_active()
+				end),
+				make_tile(),
 				FadeText {
 					title,
 					max_w = LABEL_MAX,
+					min_w = 0,
 					text_size = "$font.size.sm",
 					weight = "$font.weight.medium",
 				},
-				-- Its end: × under the pointer, a dot while unsaved.
+				-- Its end: × under the pointer; else a dot while unsaved, or
+				-- whether a side chat awaits a person or is at work.
 				ui.row {
 					w = SLOT,
 					h = SLOT,
 					shrink = 0,
 					items = "center",
 					justify = "center",
-					ui.show(function(): boolean
-						return hovered:get()
-					end, IconButton {
-						label = ui.t("panel.tab.close"),
-						-- zgx-lint: allow(untracked-get)
-						tooltip = ui.t("panel.tab.close_tooltip", { key = ui.shortcut_text("cmd+w") }):get(),
-						tooltip_side = "bottom",
-						size = "sm",
-						tone = "quiet",
-						w = SLOT,
-						h = SLOT,
-						rounded = "$radius.sm",
-						on_click = function()
-							close(id)
-						end,
-						Icon { name = "close", size = 12 },
-					}),
-					ui.show(function(): boolean
-						return dirty() and not hovered:get()
-					end, ui.div {
-						role = "img",
-						label = ui.t("panel.tab.unsaved"),
-						w = 6,
-						h = 6,
-						rounded = "$radius.full",
-						bg = "$accent",
-					}),
-					-- Slate: a side chat's state (awaits a person, or at work), as
-					-- Zeron's v3 tab ends: not under the pointer, nor while unsaved.
 					ui.presence(function(): string
-						if hovered:get() or dirty() then
-							return ""
+						if hovered:get() then
+							return "close"
+						elseif dirty() then
+							return "dirty"
 						end
 						return (if tab.kind == "side_chat" and Lanes then Lanes.state(tab) else nil) or ""
 					end, function(which: string): Node
 						if which == "" then
 							return ui.div {}
+						elseif which == "close" then
+							return IconButton {
+								label = ui.t("panel.tab.close"),
+								-- zgx-lint: allow(untracked-get)
+								tooltip = ui.t("panel.tab.close_tooltip", { key = ui.shortcut_text("cmd+w") }):get(),
+								tooltip_side = "bottom",
+								size = "sm",
+								tone = "quiet",
+								w = SLOT,
+								h = SLOT,
+								rounded = "$radius.sm",
+								on_click = function()
+									close(id)
+								end,
+								Icon { name = "close", size = 12 },
+							}
+						elseif which == "dirty" then
+							return ui.div {
+								role = "img",
+								label = ui.t("panel.tab.unsaved"),
+								w = 6,
+								h = 6,
+								rounded = "$radius.full",
+								bg = "$accent",
+							}
 						end
 						return ui.div { id = `panel-tab-{id}-state`, SessionRow.state(which :: any) }
 					end, { shrink = 0 }),
@@ -1078,6 +1262,50 @@ M.Panel = ui.component(function(props: Props): Node
 	-- (What's in the strip, followed as it grows: a new tab slides in, and
 	-- the end it scrolls to moves with it.)
 	local strip_content = ui.ref()
+	strip = TabStrip.new {
+		key = "panel_tab",
+		items = function(): { string }
+			local out: { string } = {}
+			for _, t in tabs() do
+				table.insert(out, t.id)
+			end
+			return out
+		end,
+		width = function(id: string): number
+			local r = chip_ref(id)
+			return if r then r.width or 0 else 0
+		end,
+		content = strip_content,
+		offset = strip_offset,
+		selected = active,
+		face = function(id: string): Node
+			local f = chip_faces[id]
+			return if f then f() else ui.div {}
+		end,
+		commit = function(id: string, index: number)
+			local k = key:peek()
+			if k then
+				state.move(k, id, index)
+			end
+		end,
+		h = CHIP_H,
+		rounded = "$radius.lg",
+	}
+	-- The tabs in the order the strip shows them: a dragged one where it's held.
+	local shown_tabs = ui.computed(function(): { Tab }
+		local by: { [string]: Tab } = {}
+		for _, t in tab_list:get() do
+			by[t.id] = t
+		end
+		local out: { Tab } = {}
+		for _, id in strip.order:get() do
+			local t = by[id]
+			if t then
+				table.insert(out, t)
+			end
+		end
+		return out
+	end)
 	ui.effect(function()
 		local a = active()
 		local list = tabs()
@@ -1087,10 +1315,15 @@ M.Panel = ui.component(function(props: Props): Node
 			return
 		end
 		for _, t in list do
-			local r = chip_refs[t.id]
+			local r = chip_ref(t.id)
 			if not r or (r.width or 0) <= 0 then
 				return
 			end
+		end
+		-- (Not while a tab's carried: the strip scrolls under it as it nears an
+		-- end.)
+		if strip.busy() then
+			return
 		end
 		if strip_wanted then
 			local w = strip_wanted
@@ -1102,7 +1335,7 @@ M.Panel = ui.component(function(props: Props): Node
 		-- (The tabs' own gap, the strip's hair.)
 		local gap = (ui.theme.get("zeron.space.hair") :: number?) or 2
 		for i, t in list do
-			local r = chip_refs[t.id]
+			local r = chip_ref(t.id)
 			local w = if r then r.width or 0 else 0
 			if t.id ~= a then
 				left += w + gap
@@ -1135,6 +1368,7 @@ M.Panel = ui.component(function(props: Props): Node
 			on_click = function()
 				local k = key:peek()
 				if k then
+					finish_current(k)
 					state.activate(k, nil)
 				end
 			end,
@@ -1142,28 +1376,28 @@ M.Panel = ui.component(function(props: Props): Node
 		}
 	end
 	-- Whether the tabs run past the strip, so "+" stands pinned at its end
-	-- (left of Expand) rather than scrolled away after them. From the
-	-- tabs' own widths, not the content's ("+" in it or not would flip it
-	-- back and forth); pinned, the scroll narrows by "+", which keeps it
-	-- pinned until the tabs fit that narrower room too.
+	-- (left of Expand) rather than scrolled away after them. Measured from the
+	-- laid-out row: a tab just opened has no width to read yet. Pinned,
+	-- the row no longer holds "+", and the scroll has given up its room.
+	local pinned_now = false
 	local new_pinned = ui.computed(function(): boolean
-		local list = tabs()
-		if #list == 0 then
+		if #tabs() == 0 then
+			pinned_now = false
 			return false
 		end
 		local view = strip_ref.width or 0
 		if view <= 0 then
-			return false
+			return pinned_now
 		end
-		local gap = (ui.theme.get("zeron.space.hair") :: number?) or 2
-		local w = 0
-		for _, t in list do
-			local r = chip_refs[t.id]
-			w += (if r then r.width or 0 else 0) + gap
-		end
-		return w + CHIP_H > view + 0.5
+		local content = strip_content.width or 0
+		local hair = (ui.theme.get("zeron.space.hair") :: number?) or 2
+		local one = (ui.theme.get("space.1") :: number?) or 4
+		local needs = content + (if pinned_now then CHIP_H + hair else 0)
+		local room = view + (if pinned_now then CHIP_H + one else 0)
+		pinned_now = needs > room + 0.5
+		return pinned_now
 	end)
-	local strip = ui.row {
+	local strip_row = ui.row(strip.zone {
 		id = "panel-strip",
 		role = "tablist",
 		label = ui.t("panel.strip.label"),
@@ -1192,11 +1426,15 @@ M.Panel = ui.component(function(props: Props): Node
 				return ui.raw(math.max(STRIP_START_PT, ds.TitleBar.controls_end() - left), "clear of the title bar's controls, as its edge moves")
 			end
 			else STRIP_START,
-		-- (And the window's own buttons, where they stand at the right.)
+		-- (Slate: leave room for Updates and its gaps beside the title bar's controls.)
 		pr = function(): number
 			-- (TOGGLE_ROOM counts the bar's row padding, 10, which
 			-- `actions_right` gives as it is now: the window's buttons too.)
-			return ui.raw(TOGGLE_ROOM - 10 + ds.TitleBar.actions_right(), "the title bar's panel toggle, and the window's buttons, stand over the strip's end")
+			local ok, updates = pcall(function(): any
+				return (require :: any)("@app/screens/shell/updates")
+			end)
+			local button = if ok and updates then updates.width() else 0
+			return ui.raw(TOGGLE_ROOM - 10 + ds.TitleBar.actions_right() + (if button > 0 then button + 8 + 4 else 0), "clear of Expand's gap, Updates, the panel toggle, and the window's buttons")
 		end,
 		items = "center",
 		window_drag = true,
@@ -1205,7 +1443,7 @@ M.Panel = ui.component(function(props: Props): Node
 		-- (The band's room: a scroll sized by nothing else is 320 wide.
 		-- Its empty part still moves the window, as nothing there takes a
 		-- press.)
-		ui.scroll_x {
+		strip.Frame(ui.scroll_x {
 			ref = strip_ref,
 			offset = strip_offset,
 			grow = 1,
@@ -1217,15 +1455,17 @@ M.Panel = ui.component(function(props: Props): Node
 			fade_overflow = true,
 			ui.row {
 				ref = strip_content,
+				relative = true,
 				gap = "$zeron.space.hair",
 				items = "center",
-				ui.each(tab_list, chip, {
+				strip.Highlight(),
+				ui.each(shown_tabs, chip, {
 					key = function(t: Tab): string
 						return t.id
 					end,
 					direction = "row",
 					gap = "$zeron.space.hair",
-					animate = motion.layout(SLIDE),
+					animate = motion.tab_slide(),
 				}),
 				-- (Only with a tab open, as Zeron's: the empty page is what it
 				-- opens. Here, after the last tab, while they all fit; pinned at
@@ -1235,7 +1475,7 @@ M.Panel = ui.component(function(props: Props): Node
 				end, new_tab_button()),
 				ui.row { hook = "panel.strip", items = "center", gap = "$space.1" },
 			},
-		},
+		}),
 		-- "+", pinned at the strip's end while the tabs run past it.
 		ui.show(new_pinned, ui.div { shrink = 0, ml = "$space.1", new_tab_button() }),
 		-- Expand: the panel over the session's chat, and back (the shipping
@@ -1264,7 +1504,7 @@ M.Panel = ui.component(function(props: Props): Node
 				end),
 			}
 			else nil,
-	}
+	})
 
 	-- The empty page: the session's home (screens/panel/home): where it
 	-- runs, its project's actions, what can open here (each with its key,
@@ -1273,6 +1513,7 @@ M.Panel = ui.component(function(props: Props): Node
 	local function open_kind(kind: state.Kind)
 		local k = key:peek()
 		if k then
+			finish_current(k)
 			state.open(k, kind)
 		end
 	end
@@ -1291,6 +1532,9 @@ M.Panel = ui.component(function(props: Props): Node
 			key = k,
 			session = sid,
 			showing = visible,
+			keys_on = function(): boolean
+				return visible() and (props.visible == nil or props.visible())
+			end,
 			open_kind = function(kind: string)
 				open_kind(kind :: state.Kind)
 			end,
@@ -1300,6 +1544,7 @@ M.Panel = ui.component(function(props: Props): Node
 			-- A run action: a terminal tab of its own, titled by it, opening
 			-- its terminal as it shows (screens/panel/terminal).
 			open_action = function(title: string, run: { [string]: any })
+				finish_current(k)
 				state.open(k, "terminal", { title = title, run = run })
 			end,
 			new_side_chat = if lanes_card then lanes_card.new_side_chat else nil,
@@ -1358,6 +1603,7 @@ M.Panel = ui.component(function(props: Props): Node
 					-- A page the tab's page opens in a new window: a tab of
 					-- its own, beside it.
 					open_url = function(url: string)
+						finish_current(k)
 						state.open(k, "browser", { url = url })
 					end,
 				}
@@ -1381,6 +1627,10 @@ M.Panel = ui.component(function(props: Props): Node
 				escape_hint = ui.t("panel.escape_hint"):get(),
 				-- (A file open in another of this chat's tabs: that tab.)
 				open_elsewhere = function(path: string): boolean
+					local h = held(k)
+					if h and h.id == tab.id then
+						return true
+					end
 					local other = M.tab_with_file(k, path, tab.id)
 					if other then
 						state.activate(k, other)
@@ -1391,7 +1641,11 @@ M.Panel = ui.component(function(props: Props): Node
 				-- A tab of its own (Open in New Tab, or picked past unsaved
 				-- edits): the one already showing it, if there is one.
 				on_open_in_new_tab = function(path: string)
-					local other = M.tab_with_file(k, path)
+					local h = held(k)
+					if h and h.id == tab.id then
+						return
+					end
+					local other = M.tab_with_file(k, path, if h then h.id else nil)
 					if other then
 						state.activate(k, other)
 					else
@@ -1431,6 +1685,24 @@ M.Panel = ui.component(function(props: Props): Node
 	local function closed(): boolean
 		return not showing()
 	end
+	-- The tab held as the panel shuts, let go once it has (or once it opens
+	-- again, a tab opens, or another session's panel shows).
+	ui.effect(function()
+		local l = leaving:get()
+		if not l then
+			return
+		end
+		local others = false
+		for _, t in state.of(l.key).tabs do
+			if t.id ~= l.tab.id then
+				others = true
+				break
+			end
+		end
+		if key:get() ~= l.key or others or (files and files:get() == true) or closed() then
+			release(l)
+		end
+	end)
 
 	local content = ui.presence(function(): string
 		local k = key:get()
@@ -1465,7 +1737,8 @@ M.Panel = ui.component(function(props: Props): Node
 			}
 		end
 		local a = state.of(k).active
-		local tab = if a then state.find(k, a) else nil
+		local h = leaving:peek()
+		local tab = if h and h.key == k then h.tab elseif a then state.find(k, a) else nil
 		if not tab then
 			return empty_page(k, showing)
 		end
@@ -1494,7 +1767,7 @@ M.Panel = ui.component(function(props: Props): Node
 				label = ui.t("common.close") :: any,
 				on_click = function()
 					local a = asked:peek()
-					if a then
+					if a and close_gen[`{a.key}\0{a.id}`] == a.gen and not (disposed and a.why == "running") then
 						close_now(a.key, a.id)
 					end
 				end,
@@ -1520,7 +1793,7 @@ M.Panel = ui.component(function(props: Props): Node
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "project" and k ~= "session" and k ~= "page" and k ~= "visible" and k ~= "left" and k ~= "hold" and k ~= "on_last_closed" and k ~= "docked" and k ~= "children" then
+		if k ~= "project" and k ~= "session" and k ~= "page" and k ~= "no_project" and k ~= "visible" and k ~= "left" and k ~= "hold" and k ~= "on_last_closed" and k ~= "docked" and k ~= "children" then
 			box[k] = v
 		end
 	end
@@ -1537,6 +1810,11 @@ M.Panel = ui.component(function(props: Props): Node
 	-- Where the keyboard is (focus and blur reach the panel from what's in
 	-- it), and how a tab closes, for the app's ⌘W.
 	closer = close
+	finish_hold = finish_current
+	held_id = function(k: string): string?
+		local l = leaving:peek()
+		return if l and l.key == k then l.tab.id else nil
+	end
 	is_shown = props.visible
 	shown_key = function(): string?
 		return key:peek()
@@ -1552,7 +1830,13 @@ M.Panel = ui.component(function(props: Props): Node
 		pressed_in = true
 	end
 	ui.on_cleanup(function()
+		local l = leaving:peek()
+		if l then
+			release(l, true)
+		end
+		disposed = true
 		if closer == close then
+			finish_hold, held_id = nil, nil
 			closer, shown_key, focus_in, is_shown = nil, nil, nil, nil
 		end
 	end)
@@ -1567,6 +1851,10 @@ M.Panel = ui.component(function(props: Props): Node
 		-- out of what holds on to Tab (a code editor), from where Tab and
 		-- the arrows go on. (A terminal or a web page takes its Escape.)
 		if e.key == "Escape" and not (e.cmd or e.ctrl or e.alt or e.shift) and s.active then
+			local h = held(k)
+			if h and h.id == s.active then
+				return nil
+			end
 			local r = chip_refs[s.active]
 			local el = if r then r:peek() else nil
 			if el and el:focus() then
@@ -1581,16 +1869,23 @@ M.Panel = ui.component(function(props: Props): Node
 			end
 			return nil
 		end
-		if e.ctrl and string.lower(e.key) == "tab" and #s.tabs > 0 then
+		if e.ctrl and string.lower(e.key) == "tab" then
+			local h = held(k)
+			local tabs = live_tabs(k, if h then h.id else nil)
+			local n = #tabs
+			if n == 0 then
+				return nil
+			end
+			finish_current(k)
+			local active = state.of(k).active
 			local at = 0
-			for i, t in s.tabs do
-				if t.id == s.active then
+			for i, t in tabs do
+				if t.id == active then
 					at = i
 				end
 			end
-			local n = #s.tabs
 			local to = if e.shift then (if at <= 1 then n else at - 1) else (at % n) + 1
-			state.activate(k, s.tabs[to].id)
+			state.activate(k, tabs[to].id)
 			return true
 		end
 		return nil
@@ -1600,7 +1895,7 @@ M.Panel = ui.component(function(props: Props): Node
 	-- for a moment.)
 	box.ref = box.ref or own
 	measured = box.ref
-	box[#box + 1] = ui.column { w_full = true, shrink = 0, hidden = closed, strip }
+	box[#box + 1] = ui.column { w_full = true, shrink = 0, hidden = closed, strip_row }
 	-- Slate: (its own box, positioned: what a tab places at its top (a transcript's
 	-- list, laid over its whole height) stands under the strip, never over
 	-- it, where it would take the tabs' and "+"'s clicks.)

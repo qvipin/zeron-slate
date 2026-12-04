@@ -87,6 +87,9 @@ export type Session = {
 	rank: number?,
 	-- An archived one's project, by its id (the rest are under theirs).
 	project: string?,
+	-- Slate: its branch checked out in a worktree of its own (Activity's
+	-- rows give it the worktree's glyph). When omitted, follow the checkout.
+	worktree: boolean?,
 }
 export type PullRequest = { number: number, state: ("open" | "merged" | "closed" | "draft")?, title: string? }
 -- (`src`: its own artwork, a picture chosen for it or its favicon, in place
@@ -289,11 +292,57 @@ local FOOT = 46
 -- toggle from the bar, kept).
 local USAGE_H = 36
 local usage_on = ui.persist("slate_sidebar_usage", true)
+-- Slate: whether Activity's chats under way fold into Working (on), or stay
+-- where they stand in the list, their corner saying they're at work (off).
+-- Zeron's own preference (Settings → Activity, and the view menu here),
+-- which Slate turns off once, as T3 Code keeps working chats in place.
+local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
+do
+	-- (Required as the module loads, never inside a build: a module first
+	-- required in a build has its states made there, and lost with it.)
+	local ok, activity = pcall(require, "@app/screens/shell/activity")
+	if ok then
+		local moved = ui.persist("slate_sidebar_working_shelf_moved", false)
+		if not moved:peek() then
+			activity.working_shelf:set(working_shelf:peek() == true)
+			moved:set(true)
+		end
+		working_shelf = activity.working_shelf
+	end
+end
+local function working_pref(): State<boolean>
+	return working_shelf
+end
+-- Slate: under way, as Zeron's Activity has it (screens/shell/activity's
+-- UNDER_WAY): running, or waiting on work that will wake it.
+local UNDER_WAY: { [string]: boolean } = { working = true, connecting = true, waiting = true }
 -- How far it resizes (Zeron's: 242 to 400, 256 by default).
 local MIN_W, MAX_W = 242, 400
 -- A regular session row: two lines (the title's 17, a gap, the detail's 14)
 -- inside a compact row's top and bottom inset.
 local TALL = 46
+-- Slate: Activity's rows, as T3 Code's sidebar cards (SidebarThreadRow,
+-- sidebarCardHeightRem): 8 points in from the card's edge all round, a 20
+-- point meta line, the title's line, and, with something to say, a third.
+-- Every line 20 tall and 2 apart (T3's are 20, 20 and 16, 4 and 2 apart:
+-- with each line's words centred in its 20, the room between one line's
+-- words and the next's is the same down the card, and the same above the
+-- first as under the last). 58 tall, or 80.
+local FEED_PAD, FEED_LINE, FEED_GAP = 8, 20, 2
+local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_GAP
+local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_LINE
+-- Slate: an Activity card stands this far in from the sidebar's edges (its
+-- ring and corners clear of them, nothing of it cut), its ring a point
+-- inside that; its words still on the top level's line (TOP), 8 in from
+-- the ring as they are from its top and bottom.
+local CARD_INSET, CARD_RING = 3, 1
+-- Slate: a glyph's column on a card's lines, as wide as the project's tile,
+-- so the words after a glyph start where the project's name does.
+local FEED_GLYPH = 16
+-- Slate: Activity's quiet sessions (no state, the last move this long ago,
+-- or their pull request merged or closed) fold under Earlier at its foot,
+-- as T3 Code settles a thread after 7 days (docs/user/thread-sidebar.md).
+local SETTLE_AFTER = 7 * 86400
 -- A section's title (Pinned, yours, the groups'): a short row over its
 -- sessions.
 -- Slate: titles as tall as a row (30), so their highlight has a row's padding.
@@ -352,6 +401,41 @@ local function pressing(sessions: { Session }): status.Kind?
 		end
 	end
 	return best
+end
+
+-- Slate: a chat's checkout where the sidebar row leaves it unsaid.
+local worktrees = ui.computed(function(): { [string]: boolean }
+	local out: { [string]: boolean } = {}
+	local ok, sessions = pcall(require, "@account/sessions")
+	if ok then
+		local projects = {}
+		for _, project in sessions.projects:get() do
+			projects[project.id] = project
+		end
+		local now = sessions.now:get()
+		for _, chats in { now.chats, now.archived or {} } do
+			for _, chat in chats do
+				local project = projects[chat.project]
+				if project and chat.cwd ~= nil and chat.cwd ~= project.path then
+					out[chat.id] = true
+				end
+			end
+		end
+	end
+	return out
+end)
+
+-- Slate: follow the open chat's turn even when a filter hides its row.
+local function open_under_way(id: string): boolean?
+	local ok, sessions = pcall(require, "@account/sessions")
+	if ok then
+		for _, chat in sessions.now:get().chats do
+			if chat.id == id then
+				return chat.status ~= nil and UNDER_WAY[chat.status] == true
+			end
+		end
+	end
+	return nil
 end
 
 local function list_gap(): number
@@ -620,6 +704,9 @@ return ui.component(function(props: Props): Node
 				table.insert(out.devices, d)
 			end
 		end
+		-- (Slate: the working clocks' stamps follow every chat, shown or
+		-- not: ds/session_row's `settle`.)
+		SessionRow.settle(out.by_id)
 		return out
 	end)
 	local function project_of(id: string): Project?
@@ -729,8 +816,43 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local p = project_of(s.id)
 		return SessionRow.detail(if p then p.name else nil, s.device, s.branch, by, details.location:get(), details.branch:get())
 	end
+	-- Slate: an Activity row's third line, what it says: the device it runs
+	-- on (where that's another), its branch, its subagents, its pull request
+	-- and its harness, each as the view shows them. (T3 Code's bottom line,
+	-- which folds with nothing on it.)
+	-- (This device's name through a computed of its own: a row's height
+	-- wakes when it changes, not with every session's.)
+	local here_now = ui.computed(function(): string?
+		return index:get().here
+	end)
+	local function feed_device(s: Session): string?
+		if not details.location:get() or s.device == nil or s.device == here_now:get() then
+			return nil
+		end
+		return s.device
+	end
+	local function feed_branch(s: Session): string?
+		return if details.branch:get() and s.branch ~= nil and s.branch ~= "" then s.branch else nil
+	end
+	-- Slate: whether an Activity card has its third line: only with something
+	-- of its own to say (where it runs, its branch, its pull request, its
+	-- subagents). The harness's mark alone doesn't earn a line, it sits at the
+	-- title's end instead (T3's resolveSidebarRowLines folds its agents onto
+	-- the title line), so a card without a branch isn't a line too tall. Its
+	-- height and its lines both read this, so they can't disagree.
+	local function feed_foot(s: Session): boolean
+		return feed_device(s) ~= nil
+			or feed_branch(s) ~= nil
+			or (details.pr:get() and s.pr ~= nil)
+			or (s.subagents or 0) > 0
+	end
 	-- A session's height: regular, two lines while it has a second to show.
-	local function session_h(s: Session, by: Organize): number
+	-- (Slate: `feed`, an Activity row's, whatever the density: two lines, or
+	-- three with its third.)
+	local function session_h(s: Session, by: Organize, feed: boolean?): number
+		if feed then
+			return if feed_foot(s) then FEED_TALL else FEED_SHORT
+		end
 		if compact:get() or detail(s, by) == "" then
 			return SLOT
 		end
@@ -747,6 +869,49 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- The list's scroll position, and its element.
 	local list_offset = props.offset or ui.use_state(0)
 	local list_view = ui.ref()
+	-- Slate: Activity's shelf opening or closing while the list stands at
+	-- its end (`at_end`, the list's, below; all of it in view counts): the
+	-- end held as its rows grow or go (`docked`, until its fold settles),
+	-- so the foot stays put and the shelf grows up from it however long
+	-- the list, never only past the view's foot. Opening, never so far that
+	-- its heading leaves the view's top.
+	-- Slate: the room over Activity's shelves as the list last laid it out
+	-- (`foot_room`, the list's to keep); the room there was as a shelf
+	-- opened, by its key (`hold.room`); and how tall its body then stood
+	-- (`hold.page`, worked out once, in `build_shape`): opening Earlier or
+	-- Archived, its cards scroll in a body as tall as the empty room, so
+	-- nothing above the shelves moves. Kept until it opens again: a resize
+	-- never changes it.
+	-- (All of it in one table, `hold`: the component has no locals to
+	-- spare; Zeron's Luau gives each one a register, 200 at most.)
+	type ShelfSizes = { heights: { number }, sums: { number }, at: { [string]: number }, total: number }
+	type Hold = {
+		offsets: { [string]: State<number> },
+		shown_rank: { [string]: number },
+		shelf_cache: { [string]: { all: { Session }, measured: { feed: boolean, gap: number, location: boolean, branch: boolean,
+			pr: boolean, dense: boolean, here: string?, projects: Index?, sizes: ShelfSizes }? } },
+		docked: { key: string, opening: boolean, till: number }?,
+		at_end: () -> boolean,
+		foot_room: () -> number?,
+		room: { [string]: number? },
+		page: { [string]: number },
+		open_in: { id: string, settled: boolean }?,
+	}
+	local hold: Hold = {
+		offsets = { archived = ui.use_state(0), settled = ui.use_state(0) },
+		shown_rank = {},
+		shelf_cache = {},
+		docked = nil,
+		at_end = function(): boolean
+			return false
+		end,
+		foot_room = function(): number?
+			return nil
+		end,
+		room = {},
+		page = {},
+		open_in = nil,
+	}
 
 	-- A scroll's edge fades: each as deep as there is more past it that way
 	-- (up to `depth`, 12 by default), easing out as an end comes. (`over`:
@@ -903,6 +1068,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- Slate: its lead centred on the whole row (a chat's mark on its one
 		-- line or between its two), not on the first line's slot.
 		center_lead: boolean?,
+		-- Slate: chosen, a raised card (the selected surface, lifted, its
+		-- corners rounded), not the flat wash: Activity's rows.
+		card: boolean?,
 		lead: Node?,
 		words: Node,
 		-- (A function for a name that changes: a section's, renamed.)
@@ -944,13 +1112,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local inner = if r.wide or railed() then 0 else (r.edge or EDGE)
 			return inner + (if r.indent then r.indent() else 0)
 		end
+		-- Slate: a card (Activity's) stands CARD_INSET in from either edge,
+		-- its ring inside that: what's inside it is that much narrower.
+		local card = r.card == true and not r.wide
+		local card_in = if card then CARD_INSET + CARD_RING else 0
 		local function width(): number
 			if r.wide then
 				return FLY_ROW
 			elseif railed() then
 				return RAIL_SLOT
 			end
-			return room() - PAD * 2 - (r.less or 0)
+			return room() - PAD * 2 - (r.less or 0) - (if card then CARD_INSET * 2 else 0)
 		end
 		local height = if railed() and not r.wide then RAIL_SLOT elseif r.h then eased(r.h, SLIDE) else SLOT
 		-- Its slot: the rail's own size there; closed, the words' inset.
@@ -972,7 +1144,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- Its words at the open width (on the rail, clipped as it
 				-- narrows, not re-laid out).
 				w = function(): number
-					-- (Slate: EDGE kept clear at its right end too.)
+					-- (Slate: EDGE kept clear at its right end too; a card's
+					-- words run to its ring, its lines' own inset the same as
+					-- its left's.)
+					if card then
+						return room() - PAD * 2 - (r.less or 0) - card_in * 2 - indent() - slot_w()
+					end
 					return (if r.wide then FLY_ROW else room() - PAD * 2 - indent() - EDGE - (r.less or 0)) - slot_w()
 				end,
 				h_full = true,
@@ -1050,7 +1227,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- A sidebar's row: the design system's flat surface (its wash under
 			-- the pointer, its selected fill winning over hover and press).
 			body = Surface {
-				depth = "flat",
+				depth = if r.card then "raised" else "flat",
 				selected = function(): boolean
 					return is_selected ~= nil and is_selected()
 				end,
@@ -1064,14 +1241,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				w = width,
 				h = height,
 				shrink = 0,
-				border = 0,
+				-- (Slate: a card's ring, clear at rest, the selected ring when
+				-- chosen; drawn inside it, so its row's box never cuts it. Its
+				-- lift, which the row's box would cut, is its own token's.)
+				border = if card then CARD_RING else 0,
+				shadow = if card then "$zeron.sidebar.card.lift" else nil,
+				ml = if card then ui.raw(CARD_INSET, "a card clear of the sidebar's edges") else nil,
 				-- On the rail, an island's control: the title bar's corner.
-				rounded = if railed() then "$radius.md" else nil,
+				rounded = if railed() or card then "$radius.md" else nil,
 				-- (The rail's doesn't clip: a tile's badge hangs past its corner.)
 				overflow = if railed() then "visible" else "hidden",
 				ui.row {
 					w = function(): number
-						return if railed() then RAIL_SLOT else room() - PAD * 2 - (r.less or 0)
+						return if railed() then RAIL_SLOT else room() - PAD * 2 - (r.less or 0) - card_in * 2
 					end,
 					h_full = true,
 					shrink = 0,
@@ -1203,7 +1385,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- trunk ending at it.)
 	-- (In the sidebar's list, `list_now` and `tree_of` follow the row as it
 	-- moves between lists, the row staying itself.)
-	type Place = { wide: boolean?, on_pick: (() -> ())?, list: string?, list_now: (() -> string)?, by_now: (() -> Organize)?, at: (() -> number)?, tree: Tree?, tree_of: (() -> Tree?)? }
+	-- (Slate: `feed`, a row of the Activity view's list, as T3 Code's.)
+	type Place = { feed: boolean?, wide: boolean?, on_pick: (() -> ())?, list: string?, list_now: (() -> string)?, by_now: (() -> Organize)?, at: (() -> number)?, tree: Tree?, tree_of: (() -> Tree?)? }
 	-- A row under its group's header (`tree_of`: its tree as it stands;
 	-- nil, out of any): a branch off the group's trunk (ds/session_row).
 	local function on_tree(body: Node, now_tree: () -> Tree?): Node
@@ -1278,6 +1461,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 
 	local function session_row(s: Session, by: Organize, place: Place?): Node
 		local in_flyout = place ~= nil and place.wide == true
+		-- Slate: in the Activity view, a card of three lines (T3 Code's).
+		local feed = place ~= nil and place.feed == true and not in_flyout
 		-- Where it stands now: whether on the Archived shelf (Unarchive under
 		-- the pointer, no drag), and how its list is grouped. A row moved to
 		-- another list (archived, brought back, dragged) keeps its node.
@@ -1324,11 +1509,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		-- Regular's second line: where it runs, and on what (its branch's
 		-- glyph leading while the branch shows).
-		local second = SessionRow.second_line(function(): string
-			return detail(cur(), by_here:get())
-		end, function(): boolean
-			return details.branch:get() and cur().branch ~= nil
-		end, second_line, fades)
+		local second = if feed
+			then nil
+			else SessionRow.second_line(function(): string
+				return detail(cur(), by_here:get())
+			end, function(): boolean
+				return details.branch:get() and cur().branch ~= nil
+			end, second_line, fades)
 		-- Slate: bright when chosen, or when it has news for you (it asks,
 		-- failed, finished); not while it's only at work (working, waiting,
 		-- connecting), whose dot already says so.
@@ -1418,14 +1605,36 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					ui.after(16, take)
 				end,
 			})),
-			label(function(): string
-				return cur().title
-			end, strong, nil)
+			-- (Slate: an Activity card's, T3 Code's: 14 on a 20 line, a step
+			-- over the list's text, following the text size; receding, the
+			-- text's own ink at three quarters.)
+			if feed
+				then label(function(): string
+					return cur().title
+				end, strong, nil, nil, "$zeron.sidebar.card.recede", function(): number
+					return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
+				end, "$font.line.lg")
+				else label(function(): string
+					return cur().title
+				end, strong, nil)
 		)
 		-- Its project's tile beside its title, while its list isn't grouped by
 		-- project (made again only for another project).
+		-- Its project's tile as it is now (keyed by the project's id).
+		local function tile_now(_: string): Node
+			local p = project_of(s.id)
+			if not p then
+				return ui.div {}
+			end
+			if p.icon then
+				return Tile { inside = Icon { name = p.icon, size = 10 }, size = 16 }
+			end
+			local hue, src, emoji = look(p)
+			return Tile { label = p.name, hue = hue, src = src, emoji = emoji, size = 16, project = p.id }
+		end
+		-- (Slate: an Activity row's tile is on its meta line instead.)
 		local function tiled(): string?
-			if not details.project_icon:get() or SessionRow.groups_by(by_here:get(), "project") then
+			if feed or not details.project_icon:get() or SessionRow.groups_by(by_here:get(), "project") then
 				return nil
 			end
 			local p = project_of(s.id)
@@ -1439,17 +1648,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			ui.show(function(): boolean
 				return tiled() ~= nil
 			end, function(): Node
-				return ui.presence(tiled, function(_: string): Node
-					local p = project_of(s.id)
-					if not p then
-						return ui.div {}
-					end
-					if p.icon then
-						return Tile { inside = Icon { name = p.icon, size = 10 }, size = 16 }
-					end
-					local hue, src, emoji = look(p)
-					return Tile { label = p.name, hue = hue, src = src, emoji = emoji, size = 16, project = p.id }
-				end, { shrink = 0, y = OPTICAL })
+				return ui.presence(tiled, tile_now, { shrink = 0, y = OPTICAL })
 			end),
 			title,
 		}
@@ -1462,9 +1661,202 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			items = "center",
 			title,
 		}
+		-- Its state (or time) at rest; under the pointer, archive (on the
+		-- shelf, unarchive); ⌘ held alone, its jump's keys.
+		-- (Slate: `card`, an Activity card's: as tall as its meta line, its
+		-- action flush with the card's right line.)
+		local function corner_of(ink: string?, card: boolean?): Node
+			return SessionRow.Corner {
+				cur = cur,
+				hovered = hovered,
+				jump = jump,
+				ink = ink,
+				line = if card then FEED_LINE else nil,
+				flush = card,
+				glyph_y = if card then OPTICAL else nil,
+				-- (Slate: a card's time at 12, and, working, T3's clock.)
+				size = if card then "$font.size.sm" else nil,
+				clock = card,
+				action = ui.show(
+					function(): boolean
+						return on_shelf:get()
+					end,
+					function(): Node
+						return corner("ds.sidebar.unarchive", "inbox", function()
+							if props.on_unarchive then
+								props.on_unarchive(s.id)
+							end
+						end)
+					end,
+					function(): Node
+						return corner("ds.sidebar.archive", "archive-minimalistic", function()
+							if props.on_archive then
+								props.on_archive(s.id)
+							end
+						end)
+					end
+				),
+			}
+		end
+		-- Slate: an Activity row, as T3 Code's sidebar card (SidebarThreadRow's
+		-- default layout): a meta line, its project's tile and its project's
+		-- name, pinned's glyph then its state else its time at its end
+		-- (the status in the time's place); its title under it, medium and
+		-- bright unless it recedes (`strong`, T3's shouldRecedeSidebarThread);
+		-- and a third line, where it runs and its branch, then its subagents,
+		-- its pull request and its harness's mark at its end, folding away with
+		-- nothing else to say, the mark then at the title's end (`feed_foot`,
+		-- which its height reads too).
+		local function feed_words(): Node
+			local function pinned(): boolean
+				return (if list_now then list_now() else (place :: Place).list) == "pinned"
+			end
+			local function project_name(): string
+				local p = project_of(s.id)
+				return if p then p.name else ""
+			end
+			local meta = ui.row {
+				w_full = true,
+				h = FEED_LINE,
+				pr = "$space.2",
+				gap = "$zeron.space.tight",
+				items = "center",
+				ui.show(function(): boolean
+					return details.project_icon:get() and project_of(s.id) ~= nil
+				end, function(): Node
+					return ui.presence(function(): string
+						local p = project_of(s.id)
+						return if p then p.id else ""
+					end, tile_now, { shrink = 0, y = OPTICAL })
+				end),
+				FadeText {
+					project_name,
+					shrink = 1,
+					min_w = 0,
+					-- (T3's text-xs: 12 on a 16 line.)
+					text_size = "$font.size.sm",
+					line_height = "$font.line.sm",
+					color = "$text.secondary",
+				},
+				ui.div { grow = 1 },
+				-- Slate: pinned's glyph at the line's right end, just before its
+				-- corner (as T3's one-line rows hold it, after the title and
+				-- before the status slot), never between the tile and the name:
+				-- a pinned card's project name starts on the very line every
+				-- other card's does. (The corner keeps its width under the
+				-- pointer, its action laid over it, so the glyph never slides.)
+				ui.show(pinned, ui.div { shrink = 0, y = OPTICAL, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
+				corner_of("$text.secondary", true),
+			}
+			local head = ui.row {
+				w_full = true,
+				h = FEED_LINE,
+				mt = ui.raw(FEED_GAP, "the room between a card's lines"),
+				pr = "$space.2",
+				gap = "$zeron.space.tight",
+				items = "center",
+				title,
+				-- Slate: the harness's mark, at the title's end while the card has
+				-- no third line to hold it (the title gives way before it), where
+				-- the third line's would stand.
+				ui.show(function(): boolean
+					return details.harness:get() and not feed_foot(cur())
+				end, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
+			}
+			-- (Each text gives way as the line crowds, and keeps no more than it
+			-- needs: T3's sidebarRowItemFlexClassName.)
+			local function quiet(text: () -> string, glyph: () -> string): Node
+				return ui.row {
+					shrink = 1,
+					min_w = 0,
+					gap = "$zeron.space.tight",
+					items = "center",
+					-- (Its glyph centred in the tile's column, over a line's
+					-- middle as the tile's is.)
+					-- (T3's: its glyph 14 in the secondary ink, a bare branch's
+					-- 12; its words 12 on a 16 line.)
+					ui.presence(glyph, function(name: string): Node
+						return ui.div {
+							w = FEED_GLYPH,
+							shrink = 0,
+							items = "center",
+							y = OPTICAL,
+							color = "$text.secondary",
+							Icon { name = name :: Icon.Name, size = if name == "git-branch" then 12 else 14 },
+						}
+					end, { shrink = 0 }),
+					FadeText { text, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.secondary" },
+				}
+			end
+			local foot = ui.show(
+				function(): boolean
+					return feed_foot(cur())
+				end,
+				ui.row {
+					w_full = true,
+					h = FEED_LINE,
+					mt = ui.raw(FEED_GAP, "the room between a card's lines"),
+					pr = "$space.2",
+					gap = "$zeron.space.tight",
+					items = "center",
+					ui.show(function(): boolean
+						return feed_device(cur()) ~= nil
+					end, quiet(function(): string
+						return feed_device(cur()) or ""
+					end, function(): string
+						return "remote-server"
+					end)),
+					ui.show(function(): boolean
+						return feed_branch(cur()) ~= nil
+					end, quiet(function(): string
+						return feed_branch(cur()) or ""
+					end, function(): string
+						local row = cur()
+						local worktree = row.worktree
+						if worktree == nil then
+							worktree = worktrees:get()[row.id]
+						end
+						return if worktree then "worktree" else "git-branch"
+					end)),
+					ui.div { grow = 1 },
+					subagents_pill(function(): number
+						return cur().subagents or 0
+					end, true),
+					-- (Its pull request as it stands now: one opened after the
+					-- row was made shows, as the foot's height already counts it.)
+					ui.show(function(): boolean
+						return details.pr:get() and cur().pr ~= nil
+					end, function(): Node
+						return ui.presence(function(): string
+							local pr = cur().pr
+							return if pr then `{pr.number}:{pr.state or ""}` else ""
+						end, function(_: string): Node
+							local pr = cur().pr
+							return if pr then pr_badge(pr, true) else ui.div {}
+						end, { shrink = 0 })
+					end),
+					ui.show(details.harness, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
+				}
+			)
+			-- (At work and quiet, it stands back further until the pointer
+			-- comes: T3's opacity-70 on a receding working row.)
+			return ui.column {
+				w_full = true,
+				-- (Its ring takes a point of the inset.)
+				pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
+				opacity = function(): number
+					local st = cur().status
+					return if not strong() and st ~= nil and UNDER_WAY[st] and not hovered:get() and not editing() then 0.7 else 1
+				end,
+				meta,
+				head,
+				foot,
+			}
+		end
 		local body = row {
 			class = "session-row",
-			provide = { session = s.id },
+			-- (Slate: and Show PR, for the GitHub plugin's badge: zeronsh/zeron#1721.)
+			provide = { session = s.id, sidebar_show_pr = details.pr },
 			ref = card_ref,
 			on_press = if in_flyout
 				then nil
@@ -1484,27 +1876,33 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				return cur().title
 			end,
 			h = function(): number
-				return session_h(cur(), by_here:get())
+				return session_h(cur(), by_here:get(), feed)
 			end,
+			card = feed,
 			-- Slate: a project's chats stand a step in under it; every other
 			-- list's (Pinned, a section of yours, the one list, Activity)
 			-- start flush with its heading. A flyout's rows are its own list.
 			indent = if in_flyout then nil else function(): number
 				local list = if place and place.list_now then place.list_now() else (place and place.list) or ""
-				if string.sub(list, 1, 8) == "project:" then
+				if feed then
+					-- (Slate: Activity's words on the top level's line, past
+					-- its card's inset and ring, no slot before them.)
+					return TOP - (CARD_INSET + CARD_RING) - EDGE - words_inset()
+				elseif string.sub(list, 1, 8) == "project:" then
 					return chat_indent() + NUDGE
 				end
 				return TOP - EDGE - (SLOT - 14) / 2
 			end,
 			center_lead = true,
 			-- (Its slot holds its harness; hidden, the slot closes.)
+			-- (Activity's: none; its mark ends its third line.)
 			leads = function(): boolean
-				return details.harness:get()
+				return not feed and details.harness:get()
 			end,
 			wide = in_flyout,
 			hovered = hovered,
-			lead = if in_flyout then agent(s, strong, cur) else session_glyph(s, strong, cur),
-			words = ui.column {
+			lead = if feed then nil elseif in_flyout then agent(s, strong, cur) else session_glyph(s, strong, cur),
+			words = if feed then feed_words() else ui.column {
 				w_full = true,
 				gap = "$zeron.space.hair",
 				line(
@@ -1513,32 +1911,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					subagents_pill(function(): number
 						return cur().subagents or 0
 					end),
-					-- Its state (or time) at rest; under the pointer, archive (on
-					-- the shelf, unarchive); ⌘ held alone, its jump's keys.
-					SessionRow.Corner {
-						cur = cur,
-						hovered = hovered,
-						jump = jump,
-						action = ui.show(
-							function(): boolean
-								return on_shelf:get()
-							end,
-							function(): Node
-								return corner("ds.sidebar.unarchive", "inbox", function()
-									if props.on_unarchive then
-										props.on_unarchive(s.id)
-									end
-								end)
-							end,
-							function(): Node
-								return corner("ds.sidebar.archive", "archive-minimalistic", function()
-									if props.on_archive then
-										props.on_archive(s.id)
-									end
-								end)
-							end
-						),
-					}
+					corner_of(nil)
 				),
 				-- Pulled up under the title: the line's own inset is the row's.
 				ui.div { mt = ui.raw(-8, "up a row's inset, under the title"), second },
@@ -1633,10 +2006,46 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return nil
 				end
 				local from = if list_now then list_now() else list :: string
-				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek()) + list_gap() })
+				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek(), feed) + list_gap() })
 				return { session = s.id }
 			end,
 			drag_preview = function()
+				-- (Slate: an Activity row's, its meta line and its title, as tall
+				-- as its row.)
+				-- (Its card as the row's: inset as far, as wide, as round, its
+				-- ring the glass's own point, its words where they stood.)
+				if feed then
+					local p = project_of(s.id)
+					local lifted: ContainerProps = {
+						w = room_now() - PAD * 2 - CARD_INSET * 2,
+						h = session_h(cur(), by_here:peek(), true),
+						ml = ui.raw(CARD_INSET, "a card clear of the sidebar's edges"),
+						pl = ui.raw(TOP - CARD_INSET - CARD_RING, "where the row's words stood"),
+						pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
+						rounded = "$radius.md",
+						-- (Its words as the card's: the project's name 12 on 16,
+						-- its title 14 on 20.)
+						ui.row { w_full = true, h = FEED_LINE, items = "center", hint(if p then p.name else "", "$text.secondary", "$font.size.sm") },
+						ui.row {
+							w_full = true,
+							h = FEED_LINE,
+							mt = ui.raw(FEED_GAP, "the room between a card's lines"),
+							pr = "$space.2",
+							items = "center",
+							label(cur().title, strong, nil, nil, "$zeron.sidebar.card.recede", function(): number
+								return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
+							end, "$font.line.lg"),
+						},
+					}
+					Glass.style(lifted, "menu")
+					-- (The glass's ring, a point, as the card's.)
+					lifted.border = CARD_RING
+					return ui.row {
+						w = room_now() - PAD * 2,
+						h = session_h(cur(), by_here:peek(), true),
+						ui.column(lifted),
+					}
+				end
 				local card: ContainerProps = {
 					w = room_now() - PAD * 2,
 					h = session_h(cur(), by_here:peek()),
@@ -1756,7 +2165,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- A section's title (wide).
 	-- `open`: the section folds (a click on its title; folded, how many it
 	-- holds at its end). Its title brightens under the pointer, no caret.
-	local function section(title: Message, open: State<boolean>?, count: (() -> number)?): Node
+	local function section(title: Message, open: State<boolean>?, count: (() -> number)?, card: boolean?): Node
 		local foldable = open ~= nil
 		-- Collapsed, no title: a little space between its group and the last.
 		return ui.div(folds({
@@ -1771,6 +2180,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return (open :: State<boolean>):get()
 				end else nil,
 				count = count,
+				-- (Slate: Activity's shelves', its count as T3's.)
+				card = card,
 				on_toggle = if foldable
 					then function()
 						(open :: State<boolean>):set(not (open :: State<boolean>):peek())
@@ -2320,6 +2731,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- How many of the Archived shelf show (Zeron's: 10, then 25 more a time).
 	local SHELF_FIRST, SHELF_MORE = 10, 25
 	local shelf_shown = ui.use_state(SHELF_FIRST)
+	-- Slate: Activity's Earlier and Archived show all their cards, none
+	-- paged, scrolling in a body of their own as tall as the room as each
+	-- opens (`hold.page`): at least SHELF_FIT cards tall, at most all of
+	-- them; opened with no room measured, SHELF_FIRST.
+	local SHELF_FIT = 3
 	local groups_open = opened["::groups"]
 	-- The empty projects' fold: closed until it's opened (kept with the
 	-- folds, `folded`, as open: the one fold that starts closed).
@@ -2464,6 +2880,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		return f
 	end
 	local function fold_set(f: Fold, on: boolean)
+		-- (Slate: an Activity shelf's, `docked`: whether the list stood at
+		-- its end, read before anything moves.)
+		local shelf = string.match(f.key, "^shelf:(.*)$")
+		local was_end = shelf ~= nil and hold.at_end()
+		-- (Slate: and, opening, the room there is for it: its body's height
+		-- is worked out afresh.)
+		if shelf and on then
+			hold.room[shelf] = hold.foot_room()
+			hold.page[shelf] = nil
+		end
 		f.write(on)
 		-- (Its rows take their places again as it starts and as it settles:
 		-- while it moves, those past what shows stand in as one; see
@@ -2488,6 +2914,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				shape:set(shape:peek() + 1)
 			end)
 			f.h.css = true
+		end
+		if shelf then
+			hold.docked = if was_end then { key = shelf, opening = on, till = f.h.at + f.h.delay + f.h.dur } else nil
 		end
 	end
 	-- The folds, by key: pinned, the groups, each group, each section.
@@ -2731,8 +3160,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		pkey: string?,
 		-- The empty projects' row: the projects (their tiles stack on it).
 		gs: { Group }?,
+		-- Slate: an Activity shelf's body (`shelf`): its cards, all of them,
+		-- scrolling in it.
+		ss: { Session }?,
+		sizes: (() -> ShelfSizes)?,
 	}
 	type Shape = { items: { Item }, at: { [string]: number }, counts: { [string]: number } }
+	-- Slate: the rank a chat under way holds in Activity's list while it
+	-- stays in place (`working_shelf` off), by its id. Made afresh each
+	-- build from the last one's, so only chats still under way in Activity's
+	-- list keep theirs (another view, or gone, and it's let go).
+	local held_rank: { [string]: number } = {}
 	local function build_shape(by: Organize, act: boolean?): Shape
 		shape:get()
 		gaps_shape:get()
@@ -2740,8 +3178,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local d = drag:get()
 		local placed = placed_in(p)
 		local items: { Item } = {}
+		local shelf_cache: typeof(hold.shelf_cache) = {}
 		local counts: { [string]: number } = {}
 		local gap_after = list_gap()
+		-- (Slate: the Activity view's rows are its cards, their own height.)
+		local feed = act == true and not railed()
 		local function add(it: Item)
 			table.insert(items, it)
 		end
@@ -2822,7 +3263,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					last = i == #sessions and not tail,
 					trunk = trunk,
 					base = function(): number
-						return session_h(s, row_by) + gap_after
+						return session_h(s, row_by, feed) + gap_after
 					end,
 				})
 			end
@@ -2845,6 +3286,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 
 		-- The list's rows as they're laid out (every place's added).
 		local function finish(): Shape
+			hold.shelf_cache = shelf_cache
 			-- A place folding or unfolding moves only the rows that can show:
 			-- those past a list's height into it stand in as one row, so the
 			-- list (whose rows all shrink together) never finds a thousand tiny
@@ -2936,7 +3378,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			return chain
 		end
-		if #pins > 0 or d ~= nil then
+		-- Slate: Activity's pinned (its cards, `feed`) as T3 Code's: no
+		-- heading, no fold, no rule or room after them, only their cards at
+		-- the list's top, the next card a card's gap under the last, each
+		-- marked by its pin (Sidebar.tsx's pinned-header and pinned-divider
+		-- are SidebarListMarkers' SidebarDragBoundary: 0 tall, a label shown
+		-- only while a thread is dragged). Dragged with none pinned yet, the
+		-- place to pin it opens as in every view.
+		if feed and #pins > 0 then
+			sessions_rows("pinned", pins, "none", {}, "pinned")
+		elseif #pins > 0 or d ~= nil then
 			local f = pinned_fold()
 			local for_drag = #pins == 0
 			add({ kind = "title", key = "title:pinned", place = "pinned", chain = zoned({}, for_drag), title = "ds.sidebar.pinned", n = #pins, fold = pinned_fold, open = pins_open, base = title_h })
@@ -2950,20 +3401,89 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		-- The Activity view: one list (every session not pinned, the one back
 		-- last first), then its shelves at the list's foot, each folded until
-		-- opened: Working, Asleep, Archived. No sections, no groups.
+		-- opened: Working, Asleep, Earlier, Archived. No sections, no groups.
+		local was_held, was_shown = held_rank, hold.shown_rank
+		held_rank, hold.shown_rank = {}, {}
 		if act then
 			local list: { Session } = {}
-			local shelved: { [string]: { Session } } = { working = {}, asleep = {} }
+			local shelved: { [string]: { Session } } = { working = {}, asleep = {}, settled = {} }
+			-- Slate: settled, as T3 Code settles a thread on its own: nothing
+			-- under way or waiting on you (no state), and its pull request merged
+			-- or closed, or nothing new for a week. (The time as the list is
+			-- built, not followed: one crossing the week moves with the list's
+			-- next change.)
+			local now_t = os.time()
+			-- (The one open stays where it was as it opened, `hold.open_in`:
+			-- in the list, it never settles out from under you as you read it;
+			-- picked idle in Earlier, it stays until it next sets to work.)
+			if hold.open_in and hold.open_in.id ~= open_id then
+				hold.open_in = nil
+			end
+			if open_id then
+				local row = index:get().by_id[open_id]
+				if (row and row.status ~= nil) or open_under_way(open_id) then
+					hold.open_in = { id = open_id, settled = false }
+				end
+			end
+			local function settled(s: Session): boolean
+				local pr = s.pr
+				local natural = s.status == nil
+					and ((pr ~= nil and (pr.state == "merged" or pr.state == "closed")) or (type(s.time) == "number" and now_t - s.time >= SETTLE_AFTER))
+				if s.id ~= open_id then
+					return natural
+				end
+				local o = hold.open_in
+				if not o then
+					o = { id = s.id, settled = natural }
+					hold.open_in = o
+				end
+				-- (Set to work, it leaves Earlier as any does.)
+				return s.status == nil and (o :: { id: string, settled: boolean }).settled
+			end
+			-- Slate: Zeron's Working preference, off by default here. On, chats
+			-- under way fold into Working unless asleep.
+			local gather = working_pref():get()
+			local function shelf_of(s: Session): string?
+				if s.shelf == "asleep" then
+					return "asleep"
+				end
+				if gather and s.status ~= nil and UNDER_WAY[s.status] then
+					return "working"
+				end
+				return if s.shelf == "working" then nil else s.shelf
+			end
+			-- Slate: staying in place, a chat under way keeps the place it had as
+			-- it set to work (its rank then), not climbing to the top with each
+			-- move it makes; done, or asking for you, it takes its own again
+			-- (the top, as it came back). (`held`, kept between builds.)
+			local function rank_of(s: Session): number
+				if s.status == nil or not UNDER_WAY[s.status] then
+					return s.rank or 0
+				end
+				-- (Asleep keeps Zeron's own order, soonest awake first.)
+				if gather or s.shelf == "asleep" then
+					return s.rank or 0
+				end
+				local r = was_held[s.id] or was_shown[s.id] or s.rank or 0
+				held_rank[s.id] = r
+				return r
+			end
+			local ranks: { [string]: number } = {}
 			for _, s in index:get().everything do
+				ranks[s.id] = rank_of(s)
 				if placed[s.id] == "pinned" then
 					continue
 				end
-				local on = if s.shelf then shelved[s.shelf] else nil
+				local sh = shelf_of(s)
+				local on = if sh then shelved[sh] elseif settled(s) then shelved.settled else nil
+				if on == nil and (s.status == nil or not UNDER_WAY[s.status]) then
+					hold.shown_rank[s.id] = ranks[s.id]
+				end
 				table.insert(on or list, s)
 			end
 			local function ranked(all: { Session }): { Session }
 				table.sort(all, function(a: Session, b: Session): boolean
-					local x, y = a.rank or 0, b.rank or 0
+					local x, y = ranks[a.id] or 0, ranks[b.id] or 0
 					if x ~= y then
 						return x > y
 					end
@@ -2984,14 +3504,126 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			if lf.present then
 				sessions_rows("activity", ranked(list), "none", { lf }, "regular")
 			end
+			-- Slate: measure the shelf's cards once for the list and its display
+			-- settings. Only the dragged card's place changes with the clock.
+			local function shelf_sizes(key: string, all: { Session }): ShelfSizes
+				local location, branch = details.location:get(), details.branch:get()
+				local pr = feed and details.pr:get()
+				local dense = not feed and compact:get()
+				local here = if feed and location then here_now:get() else nil
+				local projects = if not feed and not dense and location then index:get() else nil
+				local entry = hold.shelf_cache[key]
+				local old = if entry and entry.all == all then entry.measured else nil
+				if old and old.feed == feed and old.gap == gap_after
+					and old.location == location and old.branch == branch and old.pr == pr
+					and old.dense == dense and old.here == here and old.projects == projects then
+					return old.sizes
+				end
+				local sizes: ShelfSizes = { heights = {}, sums = { [0] = 0 }, at = {}, total = 0 }
+				for i, s in all do
+					local h = session_h(s, "none", feed) + gap_after
+					sizes.heights[i] = h
+					sizes.total += h
+					sizes.sums[i] = sizes.total
+					sizes.at[s.id] = i
+				end
+				if entry and entry.all == all then
+					entry.measured = { feed = feed, gap = gap_after, location = location, branch = branch,
+						pr = pr, dense = dense, here = here, projects = projects, sizes = sizes }
+				end
+				return sizes
+			end
+			-- Slate: Earlier's or Archived's cards (`all`), every one, in a body
+			-- of their own that scrolls (its rows the list's own: a card and the
+			-- gap under it). The body as tall as the room over the shelves as it
+			-- opened (`hold.room`, worked out once into `hold.page`), so nothing
+			-- above them moves; at least SHELF_FIT cards tall (with no room, the
+			-- list past the view already, the fewest, so the least is pushed past
+			-- the foot), at most all of them, so a short shelf has no scroll.
+			-- Open as the view came (no room measured), SHELF_FIRST cards tall,
+			-- of the cards as they stand (never kept: more may come). A card
+			-- dragged out closes its place in the body (its own list's); a body
+			-- holding all its cards closes with it, one that scrolls stands still
+			-- (its floors count the cards staying). Never taller than the view
+			-- leaves under the shelves' headings (a room measured in a taller
+			-- window, or none), nor shorter than a card.
+			local function shelf_body(key: string, all: { Session }, f: Fold, place: string)
+				-- (Only a body built again keeps its measurements.)
+				local entry = hold.shelf_cache[key]
+				shelf_cache[key] = if entry and entry.all == all then entry else { all = all }
+				local function sizes(): ShelfSizes
+					return shelf_sizes(key, all)
+				end
+				add({ kind = "shelf", key = `body:{key}`, place = place, chain = { f }, ss = all, sizes = sizes, base = function(): number
+					local m = sizes()
+					local d = drag:peek()
+					local moving = if d then m.at[d.id] else nil
+					local whole = m.total
+					if moving then
+						-- (Add the moving place in row order, as the list does.)
+						whole = m.sums[moving - 1] + m.heights[moving] * (1 - value(leaving, clock:peek()))
+						for i = moving + 1, #all do
+							whole += m.heights[i]
+						end
+					end
+					local function kept(n: number): number
+						if moving and moving <= n then
+							local h = m.sums[moving - 1]
+							for i = moving + 1, math.min(n + 1, #all) do
+								h += m.heights[i]
+							end
+							return h
+						end
+						return m.sums[math.min(n, #all)]
+					end
+					local card, least, first = kept(1), kept(SHELF_FIT), kept(SHELF_FIRST)
+					local h = hold.page[key]
+					if h == nil then
+						local room = hold.room[key]
+						if room == nil then
+							h = first
+						else
+							-- (Whole points: rows stand on them.)
+							h = math.floor(room)
+							hold.page[key] = h
+						end
+					end
+					local tall = math.max(least, h :: number)
+					local view = list_view.height
+					if view and view > 0 then
+						local heads = 0
+						for _, it in items do
+							if it.kind == "title" then
+								heads += it.base()
+							end
+						end
+						tall = math.min(tall, math.max(card, view - heads))
+					end
+					return math.min(whole, tall)
+				end })
+				-- (Archived takes a drop at its foot when the chat can be archived.)
+				counts[key] = #all
+				if key == "archived" and props.on_archive ~= nil then
+					gap_rows(key, #all + 1, { f }, place)
+				end
+			end
 			local shelves = {
 				{ key = "working", title = "ds.sidebar.working", sessions = ranked(shelved.working) },
 				{ key = "asleep", title = "ds.sidebar.asleep", sessions = ranked(shelved.asleep) },
+				-- (Slate: T3's Settled, under the archive's own word for older.)
+				{ key = "settled", title = "settings.archived.group.earlier", sessions = ranked(shelved.settled) },
 			}
 			local stored: { Session } = if props.archived then follow(props.archived, {} :: { Session }) else {}
-			-- (The room the rest leave, so the shelves stand at the foot: its
-			-- height is the list's to work out, `heights`.)
-			if #shelved.working + #shelved.asleep + #stored > 0 then
+			-- Slate: the shelves docked at the view's foot, as T3 Code's are
+			-- (Sidebar.tsx: one list, `flex-1`, its first shelf heading
+			-- `mt-auto`): the room the rest leave fills in before them, its
+			-- height the list's to work out (`heights`), and nothing else. An
+			-- open shelf's rows sit under its heading, in the same list; the
+			-- room gives them its height as they open, so the headings over
+			-- them rise together with it, those under them stay at the foot, and
+			-- with no room left the list scrolls on past them, as T3's does.
+			-- (Earlier and Archived scroll in a body of their own, `shelf_body`.)
+			if feed and #shelved.working + #shelved.asleep + #shelved.settled + #stored > 0 then
 				add({ kind = "spacer", key = "spacer", place = "regular", chain = {}, base = function(): number
 					return 0
 				end })
@@ -3004,24 +3636,24 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return shelf_fold(key)
 					end, open = shelf_open(key), base = title_h })
 					if f.present then
-						sessions_rows(key, one.sessions, "none", { f }, "regular")
+						-- (Slate: Earlier, its cards in a body that scrolls; the
+						-- rest, their rows in the list.)
+						if key == "settled" then
+							shelf_body(key, one.sessions, f, "regular")
+						else
+							sessions_rows(key, one.sessions, "none", { f }, "regular")
+						end
 					end
 				end
 			end
-			-- Archived: its first few, and a row for more, as the shelf has them.
+			-- Archived: every card, in a body that scrolls, as Earlier's.
 			if #stored > 0 then
 				local af = shelf_fold("archived")
 				add({ kind = "title", key = "title:archived", place = "archived", chain = {}, title = "ds.sidebar.archived", n = #stored, fold = function(): Fold
 					return shelf_fold("archived")
 				end, open = shelf_open("archived"), base = title_h })
 				if af.present then
-					local n = math.min(#stored, shelf_shown:get())
-					sessions_rows("archived", { table.unpack(stored, 1, n) }, "none", { af }, "archived")
-					if #stored > n then
-						add({ kind = "more", key = "more:archived", place = "archived", chain = { af }, n = #stored - n, base = function(): number
-							return SLOT + gap_after
-						end })
-					end
+					shelf_body("archived", stored, af, "archived")
 				end
 			end
 			return finish()
@@ -3322,6 +3954,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local it = hit :: Item
+		if it.place == "archived" and (props.on_archive == nil or cy < top or cy >= top + hh) then
+			set_over(nil)
+			return
+		end
 		if it.place == "regular" then
 			set_over({ list = "regular", index = 0 })
 			return
@@ -3728,6 +4364,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- a drag make it; its rows' heights as they stand now (read every frame
 	-- something moves, and only then).
 	local list_total = 0
+	-- (Slate: `docked`'s test: scrolled to the end, within a point.)
+	hold.at_end = function(): boolean
+		local view = list_view:peek()
+		local most = math.max(0, list_total - ((view and view.height) or 0))
+		return list_offset:peek() >= most - 1
+	end
 	-- A row's height as the list lays it out (zgx's `ui.list`: a height
 	-- above 0 as it is, however small; 0 or none, a point). Where rows stood,
 	-- for their slides and glides, must be where the list put them: rows
@@ -3928,8 +4570,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local picks: { string } = {}
 			for _, it in s.items do
 				-- (One leaving is gone already, for the keys.)
-				if it.kind == "session" and not it.leaving then
-					local id = (it.s :: Session).id
+				-- (Slate: an Activity shelf's body, its cards in order.)
+				local each: { Session } = if it.kind == "session" and not it.leaving
+					then { it.s :: Session }
+					elseif it.kind == "shelf" then it.ss or {}
+					else {}
+				local list = if it.kind == "shelf" then string.sub(it.key, #"body:" + 1) else it.list
+				for _, one in each do
+					local id = one.id
 					table.insert(ids, id)
 					local open = true
 					for _, f in it.chain or {} do
@@ -3938,7 +4586,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					if open then
 						table.insert(shown, id)
 						-- (The Archived shelf's aren't picked.)
-						if it.list ~= "archived" then
+						if list ~= "archived" then
 							table.insert(picks, id)
 						end
 					end
@@ -4004,8 +4652,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				out[i] = h
 				total += h
 			end
-			-- (Activity's shelves stand at the view's foot: the room the rest
-			-- leave fills before them, following the view's height.)
+			-- Slate: Activity's shelves stand at the view's foot: the room the
+			-- rest leave fills in before them, following the view's height,
+			-- whatever is open (T3 Code's `mt-auto`, an auto margin: all the
+			-- room there is, and none once the list fills the view). A shelf
+			-- opening takes from it what its rows grow by, frame by frame on
+			-- its fold's motion, so the foot never moves and the headings over
+			-- the shelf rise as one, each its own height above the next.
 			local fill_at = s.at["spacer"]
 			if fill_at then
 				local view = list_view.height or 0
@@ -4013,11 +4666,103 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				total += fill - out[fill_at]
 				out[fill_at] = fill
 			end
+			-- Slate: Activity's rows stand on whole points, however their
+			-- places ease (a fold, the room, a slide): each row's height is
+			-- what its rounded place leaves, so the list's length stays what
+			-- it was.
+			if act then
+				local at, was = 0, 0
+				for i, h in out do
+					local to = math.round(at + h)
+					at += h
+					if h > NONE then
+						out[i] = math.max(NONE, to - was)
+						was = to
+					end
+				end
+			end
 			list_total = total
 			live.shape, live.heights = s, out
 			laid.shape, laid.heights = s, out
 			return out
 		end)
+		-- Slate: a shelf docked as it opens or closes (`docked`): each frame
+		-- of its fold, the list held at its end, as the room above the
+		-- shelves holds it while there is any; opening, no further than its
+		-- heading at the view's top. Its fold settled, the list is the
+		-- reader's to scroll again.
+		if act then
+			-- Slate: the room at the foot as it will stand once every fold
+			-- has settled (one closing counts as closed, one opening as
+			-- open), for a shelf opening now (`hold.room`): clicked mid-way
+			-- through another's fold, it fits what will be there, not that
+			-- frame's. No room (the rail), none: its body SHELF_FIRST cards tall.
+			local room = function(): number?
+				local s = sh:peek()
+				local at = s.at["spacer"]
+				local view = list_view:peek()
+				if not at or not view or not view.height then
+					return nil
+				end
+				local rest = 0
+				for i, it in s.items do
+					if i ~= at then
+						local h = if it.kind == "gap" then (it.gap :: Gap).h * (it.gap :: Gap).a.to else it.base()
+						for _, f in it.chain do
+							h *= f.h.to
+						end
+						if it.grow then
+							h *= it.grow.to
+						end
+						rest += math.max(h, NONE)
+					end
+				end
+				return math.max(NONE, view.height - rest)
+			end
+			hold.foot_room = room
+			ui.effect(function()
+				local hs = heights:get()
+				local dk = hold.docked
+				if not dk then
+					return
+				end
+				local view = list_view:peek()
+				local view_h = if view then view.height else nil
+				if not view_h then
+					return
+				end
+				local s = sh:peek()
+				local total, head = 0, nil :: number?
+				for i, h in hs do
+					if s.items[i] and s.items[i].key == `title:{dk.key}` then
+						head = total
+					end
+					total += laid_h(h)
+				end
+				local to = math.max(0, total - view_h)
+				if dk.opening and head then
+					to = math.min(to, head)
+				end
+				if math.abs(list_offset:peek() - to) > 0.01 then
+					list_offset:set(to)
+				end
+				if clock:peek() >= dk.till then
+					hold.docked = nil
+				end
+			end)
+			-- (Activity left mid-fold, the hold goes with it: back, the list
+			-- stands where it was left, not at its end.)
+			ui.on_cleanup(function()
+				hold.docked = nil
+				-- (Only if still this list's: a newer one, crossfading in,
+				-- keeps its own.)
+				if hold.foot_room == room then
+					hold.foot_room = function(): number?
+						return nil
+					end
+				end
+			end)
+		end
 		local function item_of(key: string): Item?
 			local s = sh:get()
 			local i = s.at[key]
@@ -4284,7 +5029,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 				-- (Its title its message's key: the items are data.)
 				node = section(locale.t(it.title :: string), fold_switch(it.fold :: () -> Fold, it.open :: State<boolean>), function(): number
 					return now().n or 0
-				end)
+				end, act == true)
 			elseif it.kind == "own" then
 				node = own_title((it.sec :: Section).id, function(): (Section, number)
 					local cur = now()
@@ -4302,6 +5047,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 					return if now and now.index then now.index else 1
 				end
 				node = session_row(s, it.by :: Organize, {
+					-- (Slate: the Activity view's rows, T3 Code's cards.)
+					feed = act == true and not railed(),
 					list = it.list,
 					list_now = function(): string
 						local now = item_of(key)
@@ -4368,6 +5115,86 @@ fn layer(input:LayerInput)->vec4<f32> {
 						shelf_shown:set(shelf_shown:peek() + SHELF_MORE)
 					end,
 				}
+			elseif it.kind == "shelf" then
+				-- Slate: an Activity shelf's body (Earlier's, Archived's): its
+				-- cards, every one, a list of their own in it, scrolling on its
+				-- own (a wheel past its end goes on to the sidebar's list, as
+				-- zgx's scrolls hand on what they can't take). As tall as the
+				-- body stands open (its fold clips it as it opens, so its cards
+				-- stand still under it), its edges fading as the list's do.
+				-- Each card the list's own: its hover, its pick, its menu, and
+				-- (Earlier's) its drag, its place closing behind it as it goes.
+				local shelf = string.sub(key, #"body:" + 1)
+				local offset = hold.offsets[shelf] or ui.use_state(0)
+				local function feed_now(): boolean
+					return act == true and not railed()
+				end
+				local function cards(): { Session }
+					return now().ss or {}
+				end
+				local function sizes(): ShelfSizes
+					return (now().sizes :: () -> ShelfSizes)()
+				end
+				local function tall(): number
+					return now().base()
+				end
+				-- (Scrolled, its card under the pointer away, as the list's.)
+				ui.effect(function()
+					offset:get()
+					card_hide(true)
+				end)
+				node = ui.list {
+					w_full = true,
+					h = tall,
+					offset = offset,
+					heights = function(): { number }
+						local d = drag:get()
+						local t = if d then clock:get() else 0
+						local out: { number } = {}
+						local m = sizes()
+						local moving = if d then m.at[d.id] else nil
+						for i, one in m.heights do
+							local h = one
+							if i == moving then
+								h *= 1 - value(leaving, t)
+							end
+							out[i] = math.max(h, NONE)
+						end
+						return out
+					end,
+					key = function(i: number): string
+						local s = cards()[i]
+						return if s then s.id else `gone:{i}`
+					end,
+					row = function(id: string): Node
+						local function place_of(): number
+							for i, s in cards() do
+								if s.id == id then
+									return i
+								end
+							end
+							return 1
+						end
+						local s = cards()[place_of()]
+						if not s or s.id ~= id then
+							return ui.div {}
+						end
+						return session_row(s, "none", {
+							feed = feed_now(),
+							list = shelf,
+							list_now = function(): string
+								return shelf
+							end,
+							by_now = function(): Organize
+								return "none"
+							end,
+							at = place_of,
+						})
+					end,
+					fade = edge_fades(offset, function(): number
+						return math.max(0, sizes().total - tall())
+					end),
+				}
 			else
 				node = ui.div {}
 			end
@@ -4383,7 +5210,14 @@ fn layer(input:LayerInput)->vec4<f32> {
 				y = function(): number
 					slid:get()
 					local a = slides[key]
-					return if a then value(a, clock:get()) else 0
+					if not a then
+						return 0
+					end
+					-- (Slate: Activity's rows glide on whole points, so a moving
+					-- card's words and glyphs stay on the pixel grid, never
+					-- caught between pixels as an update moves it.)
+					local y = value(a, clock:get())
+					return if act then math.round(y) else y
 				end,
 				-- (The empty projects' row lets its tiles fly out of it.)
 				overflow = if it.kind == "empties" then "visible" else "hidden",
@@ -4528,7 +5362,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 					before[`s:{payload.session}`] = e.y - top_y + list_offset:peek() - grab_dy
 				end
 				end_drag()
-				if o then
+				if o and o.list == "archived" then
+					if props.on_archive then
+						props.on_archive(payload.session)
+					end
+				elseif o then
 					place(payload.session, if o.list == "regular" then nil else o.list, o.index)
 				end
 				slide_from(before)
@@ -4569,7 +5407,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 	local usage: Node? = nil
 	-- (The usage strip's measured width.)
 	local strip_w = ui.use_state(0)
-	if props.user then
+	-- (Built in a function of its own: its locals on top of this one's pass
+	-- Luau's 200 registers a function, and the file fails to load.)
+	if props.user then (function()
 		-- Slate: each signed-in harness's plan, as Paseo shows them: its mark,
 		-- a pill of what's left of its week, that percent, exact ("wk"). The account in use (or
 		-- the first). Its session and week both in the tooltip.
@@ -4909,7 +5749,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 		else
 			foot = you
 		end
-	end
+	end)() end
 
 	-- The rail: an island of the menus' glass at the window's bottom left
 	-- (as the title bar's island at its top), its icons in a column: new
@@ -5094,12 +5934,10 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- (The scroll's room round its icons is part of the gap above it.)
 			gap = RAIL_GROUP - ROOM,
 			items = "center",
+			-- (It appears where it stands: a fade, no growing into place.)
 			opacity = ui.tween(ui.computed(function(): number
 				return if collapsed:get() then 1 else 0
 			end), { duration = 220, ease = "out(3)" }),
-			scale = motion.tween(ui.computed(function(): number
-				return if collapsed:get() then 1 else 0.96
-			end), { duration = 260, ease = "out(3)" }),
 			pointer_events = function()
 				return if collapsed:get() then "auto" else "none"
 			end,
@@ -5434,6 +6272,24 @@ fn layer(input:LayerInput)->vec4<f32> {
 							view_open:set(false)
 						end,
 					},
+					-- Slate: beside it, whether its chats under way fold into
+					-- Working (checked) or stay where they stand in the list,
+					-- their corner saying so (unchecked, the default). Named as
+					-- the shelf is (Zeron's own word, so it reads in every
+					-- language, and fits the menu); Activity off, nothing to fold.
+					Menu.Row {
+						icon = "status-working",
+						label = locale.s("ds.sidebar.working"),
+						disabled = not act,
+						checked = function(): boolean
+							return working_pref():get() == true
+						end,
+						on_click = function()
+							local pref = working_pref()
+							pref:set(not pref:peek())
+							view_open:set(false)
+						end,
+					},
 					if props.on_activity_settings
 						then Menu.Row {
 							icon = "settings",
@@ -5529,9 +6385,33 @@ fn layer(input:LayerInput)->vec4<f32> {
 	-- Its column: the top, a notice if it has one, the list, you at the foot
 	-- (collapsed, folded away: the rail keeps to what you work in, and what
 	-- you start).
+	-- (Its content stands at its width, at its left, as its edge folds over
+	-- it and uncovers it again: nothing in it moves, it only fades a little
+	-- (ds/motion `content`), as the panel's does.)
+	local body_el: any = nil
+	if not is_island then
+		local folded_was = collapsed:peek()
+		ui.effect(function()
+			local folded = collapsed:get()
+			if folded == folded_was then
+				return
+			end
+			folded_was = folded
+			if body_el then
+				anime.animate(body_el, motion.content(not folded))
+			end
+		end)
+	end
 	local body: { [any]: any } = {
+		id = if is_island then nil else "sidebar-content",
 		w = function(): number
 			return room()
+		end,
+		on_mount = function(el: any)
+			body_el = el
+			if not is_island then
+				anime.animate(el, motion.content(not collapsed:peek(), true))
+			end
 		end,
 		h_full = true,
 		shrink = 0,
@@ -5609,6 +6489,10 @@ fn layer(input:LayerInput)->vec4<f32> {
 	if #feet > 0 then
 		table.insert(body, ui.column { w_full = true, shrink = 0, gap = "$zeron.list.gap", table.unpack(feet) })
 	end
+	-- Its edge lit: under the pointer and as it's dragged, not held past an end.
+	local edge_lit = seam.lit(function(): boolean
+		return (edge_over:get() or dragging:get()) and not collapsed:get()
+	end, edge_drag)
 	return ui.column {
 		id = if is_island then "rail" else nil,
 		w = function(): number
@@ -5673,10 +6557,18 @@ fn layer(input:LayerInput)->vec4<f32> {
 			bottom = 0,
 			w = 1,
 			pointer_events = "none",
-			bg = function()
-				return if edge_over:get() or dragging:get() then "$border.strong" else "$border.subtle"
-			end,
+			bg = "$border.subtle",
 			opacity = shown_wide,
+		},
+		ui.div {
+			absolute = true,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			w = 1,
+			pointer_events = "none",
+			bg = "$border.strong",
+			opacity = edge_lit,
 		},
 		-- Its edge: dragged, it resizes (242 to 400), following the pointer at
 		-- once. (Pressed itself, so it keeps the pointer as it's dragged.)

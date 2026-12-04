@@ -50,6 +50,13 @@ function M.setup()
 			-- Zeron's transcript draws its tools): the text's own ink, faint
 			-- (Zeron's hairline at 12%), so it reads in both themes.
 			tree = "alpha({text.primary}, 0.12)",
+			-- Slate: the sidebar's Activity view. Its cards' lift chosen: none,
+			-- as the list's rows are cut to their own boxes (its fill and ring
+			-- say chosen); and a receding card's title, the text's own ink at
+			-- three quarters (T3 Code's text-foreground/75), not the secondary.
+			sidebar = {
+				card = { lift = "0 0 0 0 #00000000", recede = "alpha({text.primary}, 0.75)" },
+			},
 			-- The open session's title in the window's top strip: the text's
 			-- own ink a little under full (Zeron's at 85%), so it reads as the
 			-- window's, not as the page's heading.
@@ -96,7 +103,8 @@ function M.setup()
 				-- row the time's column and the ↵ key's width (a key cap's: the
 				-- lit row's text fades out under it).
 				launcher = { width = 440, min_width = 320, tab = 24, time = 40, key = 18 },
-				blur = 30,
+				-- (Zeron's frost::MENU_BLUR, as its popovers, palette and dialogs blur.)
+				blur = 16,
 			},
 			-- An island: controls gathered on glass over the page (the title
 			-- bar's at the window's top left as the sidebar goes, the sidebar's

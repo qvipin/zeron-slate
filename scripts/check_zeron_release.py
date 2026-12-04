@@ -19,6 +19,8 @@ reports:
   - globals:  a module name a file reads (`Dock.hero_offset()`) that it
               never declares or requires (Zeron's own files have shipped
               this; compiling doesn't catch it, loading does)
+  - main-only: changes in Zeron's main interface for files Slate follows
+               v2 for (informational, for possible manual ports)
 
 With --merge it brings Zeron's changes into Slate's copies first (a
 three-way merge per file; one that conflicts is left as it was) and runs
@@ -162,7 +164,7 @@ def flatten(d, prefix=""):
 
 
 def check(old, new):
-    found = {"changed": [], "removed": [], "requires": [], "members": [], "strings": [], "icons": [], "globals": []}
+    found = {"changed": [], "removed": [], "requires": [], "members": [], "strings": [], "icons": [], "globals": [], "main_only": []}
     luau = [r for r in slate_files() if r.endswith(".luau")]
 
     for rel in sorted(slate_files()):
@@ -179,6 +181,16 @@ def check(old, new):
                 f"{rel} (Zeron, was)", f"{rel} (Zeron, now)", lineterm="", n=2,
             )
             found["changed"].append((rel, "\n".join(diff)))
+        if os.path.isfile(os.path.join(new, V2, rel)):
+            main_was = read(os.path.join(old, rel))
+            main_now = read(os.path.join(new, rel))
+            if main_was != main_now:
+                diff = difflib.unified_diff(
+                    (main_was or b"").decode("utf-8", "replace").splitlines(),
+                    (main_now or b"").decode("utf-8", "replace").splitlines(),
+                    f"{rel} (Zeron main, was)", f"{rel} (Zeron main, now)", lineterm="", n=2,
+                )
+                found["main_only"].append((rel, "\n".join(diff)))
 
     en = json.loads(read(os.path.join(new, "locales", "en.json")) or b"{}")
     keys = flatten(en)
@@ -283,6 +295,8 @@ def report(found, old_v, new_v, merging=None):
         )
     else:
         lines.append("Needs a look.")
+    if found["main_only"]:
+        lines.append(f"Zeron's main interface changed {len(found['main_only'])} file(s) Slate follows v2 for; see below.")
     titles = {
         "removed": "Files Slate replaces that Zeron removed",
         "requires": "Modules that no longer exist",
@@ -305,6 +319,12 @@ def report(found, old_v, new_v, merging=None):
             lines += ["", "### What Zeron changed", "",
                       "Merged into Slate's copy" + (" (except the files above)" if conflicted else "") + ":", ""]
         for rel, diff in found["changed"]:
+            cut = diff if len(diff) < 12000 else diff[:12000] + "\n… (cut; see the release)"
+            lines += [f"<details><summary><code>{rel}</code></summary>", "", "```diff", cut, "```", "", "</details>"]
+    if found["main_only"]:
+        lines += ["", "### Zeron's main interface changed (Slate follows v2's copy)", "",
+                  "These changes are not merged and may contain features worth porting by hand.", ""]
+        for rel, diff in found["main_only"]:
             cut = diff if len(diff) < 12000 else diff[:12000] + "\n… (cut; see the release)"
             lines += [f"<details><summary><code>{rel}</code></summary>", "", "```diff", cut, "```", "", "</details>"]
     return "\n".join(lines) + "\n", needs
