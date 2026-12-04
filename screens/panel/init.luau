@@ -187,14 +187,36 @@ local focus_in: string? = nil
 local claimed = false
 local closer: ((id: string) -> ())? = nil
 local finish_hold: ((k: string) -> ())? = nil
+local held_id: ((k: string) -> string?)? = nil
 local shown_key: (() -> string?)? = nil
 local is_shown: (() -> boolean)? = nil
+
+local function active_tab(k: string): Tab?
+	local id = state.of(k).active
+	if not id or (held_id and held_id(k) == id) then
+		return nil
+	end
+	return state.find(k, id)
+end
+
+local function live_tabs(k: string, held: string?): { Tab }
+	local tabs = state.of(k).tabs
+	if not held then
+		return tabs
+	end
+	local live: { Tab } = {}
+	for _, t in tabs do
+		if t.id ~= held then
+			table.insert(live, t)
+		end
+	end
+	return live
+end
 
 -- Whether the active tab's terminal has the keyboard (a terminal's focus
 -- is its own: its node may not say).
 local function terminal_focused(k: string): boolean
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or tab.kind ~= "terminal" then
 		return false
 	end
@@ -270,6 +292,19 @@ local function set_panel(on: boolean)
 	end
 end
 
+-- Fit settles after the panel opens. Give its tab the keyboard once it shows.
+local function promote_tab(k: string, id: string)
+	set_panel(true)
+	ui.after(0, function()
+		if k == (route_key() or (if shown_key then shown_key() else nil)) and (is_shown == nil or is_shown()) then
+			local tab = active_tab(k)
+			if tab and tab.id == id then
+				state.activate(k, id)
+			end
+		end
+	end)
+end
+
 -- ⌘E / ⌘J (the shipping app's: Files, the terminal): the panel showing a tab
 -- of `kind` in front closes; else it opens on one (the first of that kind,
 -- or a new one). Whether it acted.
@@ -292,19 +327,17 @@ local function toggle_kind(kind: state.Kind): boolean
 	if finish_hold then
 		finish_hold(k)
 	end
-	local s = state.of(k)
-	local active = if s.active then state.find(k, s.active) else nil
+	local active = active_tab(k)
 	if panel_open() and active and active.kind == kind then
 		if is_shown == nil or is_shown() then
 			set_panel(false)
 		else
-			set_panel(true)
-			state.activate(k, active.id)
+			promote_tab(k, active.id)
 		end
 		return true
 	end
 	local first: string? = nil
-	for _, t in s.tabs do
+	for _, t in state.of(k).tabs do
 		if t.kind == kind then
 			first = t.id
 			break
@@ -331,12 +364,10 @@ local function show_kind(kind: state.Kind): boolean
 	if not k then
 		return false
 	end
-	local s = state.of(k)
-	local active = if s.active then state.find(k, s.active) else nil
+	local active = active_tab(k)
 	if panel_open() and active and active.kind == kind then
 		if is_shown ~= nil and not is_shown() then
-			set_panel(true)
-			state.activate(k, active.id)
+			promote_tab(k, active.id)
 		end
 		return true
 	end
@@ -378,22 +409,23 @@ function M.step_tab(by: number): boolean
 	if not k or (focus_in ~= k and not terminal_focused(k)) then
 		return false
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
-	local s = state.of(k)
-	local n = #s.tabs
+	local tabs = live_tabs(k, if held_id then held_id(k) else nil)
+	local n = #tabs
 	if n == 0 then
 		return false
 	end
+	if finish_hold then
+		finish_hold(k)
+	end
+	local active = state.of(k).active
 	local at = 0
-	for i, t in s.tabs do
-		if t.id == s.active then
+	for i, t in tabs do
+		if t.id == active then
 			at = i
 		end
 	end
 	local to = ((at - 1 + by) % n) + 1
-	state.activate(k, s.tabs[to].id)
+	state.activate(k, tabs[to].id)
 	return true
 end
 
@@ -405,8 +437,7 @@ function M.find_in_browser(): boolean
 	if not k or not Browser then
 		return false
 	end
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or tab.kind ~= "browser" then
 		return false
 	end
@@ -424,8 +455,7 @@ function M.find_in_lane(): boolean
 	if not k or not Lanes or focus_in ~= k then
 		return false
 	end
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or (tab.kind ~= "side_chat" and tab.kind ~= "subagent") then
 		return false
 	end
@@ -439,8 +469,7 @@ function M.model_in_lane(): boolean
 	if not k or not Lanes or focus_in ~= k then
 		return false
 	end
-	local s = state.of(k)
-	local tab = if s.active then state.find(k, s.active) else nil
+	local tab = active_tab(k)
 	if not tab or tab.kind ~= "side_chat" then
 		return false
 	end
@@ -455,11 +484,11 @@ function M.close_active_tab(): boolean
 	if not k or not close_tab or (is_shown and not is_shown()) then
 		return false
 	end
-	local active = state.of(k).active
-	if not active then
+	local tab = active_tab(k)
+	if not tab then
 		return false
 	end
-	close_tab(active)
+	close_tab(tab.id)
 	return true
 end
 
@@ -527,8 +556,7 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 		finish_hold(k)
 	end
 	local other = M.tab_with_file(k, path)
-	local s = state.of(k)
-	local active = if s.active then state.find(k, s.active) else nil
+	local active = active_tab(k)
 	local shown: string
 	if other then
 		state.activate(k, other)
@@ -800,6 +828,14 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 	end
 	local function close_now(k: string, id: string)
+		if disposed then
+			local cur = state.find(k, id)
+			if cur then
+				state.close(k, id)
+				let_go(cur)
+			end
+			return
+		end
 		local l = leaving:peek()
 		if l and l.key == k and l.tab.id == id then
 			release(l)
@@ -858,7 +894,7 @@ M.Panel = ui.component(function(props: Props): Node
 		elseif tab.kind == "terminal" and Terminal and Terminal.closing then
 			-- (A program running in it: the host says, then it asks.)
 			Terminal.closing(tab, function(busy: boolean)
-				if busy then
+				if busy and not disposed then
 					asked:set({ key = k, id = id, title = title, why = "running" })
 					asking:set(true)
 				else
@@ -1757,6 +1793,10 @@ M.Panel = ui.component(function(props: Props): Node
 	-- it), and how a tab closes, for the app's ⌘W.
 	closer = close
 	finish_hold = finish_current
+	held_id = function(k: string): string?
+		local l = leaving:peek()
+		return if l and l.key == k then l.tab.id else nil
+	end
 	is_shown = props.visible
 	shown_key = function(): string?
 		return key:peek()
@@ -1776,8 +1816,9 @@ M.Panel = ui.component(function(props: Props): Node
 		if l then
 			release(l, true)
 		end
+		disposed = true
 		if closer == close then
-			finish_hold = nil
+			finish_hold, held_id = nil, nil
 			closer, shown_key, focus_in, is_shown = nil, nil, nil, nil
 		end
 	end)
@@ -1792,6 +1833,10 @@ M.Panel = ui.component(function(props: Props): Node
 		-- out of what holds on to Tab (a code editor), from where Tab and
 		-- the arrows go on. (A terminal or a web page takes its Escape.)
 		if e.key == "Escape" and not (e.cmd or e.ctrl or e.alt or e.shift) and s.active then
+			local h = held(k)
+			if h and h.id == s.active then
+				return nil
+			end
 			local r = chip_refs[s.active]
 			local el = if r then r:peek() else nil
 			if el and el:focus() then
@@ -1807,20 +1852,22 @@ M.Panel = ui.component(function(props: Props): Node
 			return nil
 		end
 		if e.ctrl and string.lower(e.key) == "tab" then
-			finish_current(k)
-			s = state.of(k)
-			if #s.tabs == 0 then
+			local h = held(k)
+			local tabs = live_tabs(k, if h then h.id else nil)
+			local n = #tabs
+			if n == 0 then
 				return nil
 			end
+			finish_current(k)
+			local active = state.of(k).active
 			local at = 0
-			for i, t in s.tabs do
-				if t.id == s.active then
+			for i, t in tabs do
+				if t.id == active then
 					at = i
 				end
 			end
-			local n = #s.tabs
 			local to = if e.shift then (if at <= 1 then n else at - 1) else (at % n) + 1
-			state.activate(k, s.tabs[to].id)
+			state.activate(k, tabs[to].id)
 			return true
 		end
 		return nil
