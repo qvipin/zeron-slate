@@ -1263,10 +1263,11 @@ local function new_chat_head(): Node
 				w_full = true,
 				gap = "$space.3",
 				items = "center",
-				tooltip = function(): string
+				-- (Made afresh for each project: its folder as it was then.)
+				tooltip = (function(): string?
 					local now = if id then project_of(id) else nil
-					return if now then now.path else ""
-				end,
+					return if now and now.path ~= "" then now.path else nil
+				end)(),
 				lead,
 				ui.column {
 					grow = 1,
