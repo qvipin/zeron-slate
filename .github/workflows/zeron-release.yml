@@ -146,15 +146,20 @@ jobs:
             if [ -z "$changed" ]; then
               base_changed="$(git status --porcelain -- .base.json)"
               git add zeron-template.json .base.json
+              if git diff --cached --quiet; then
+                echo "Nothing to commit: Slate already names $v."
+                exit 0
+              fi
               if [ -n "$base_changed" ]; then
                 main_only="$(python3 - <<'PY'
+          import re
           from pathlib import Path
 
           heading = "\n### Zeron's main interface changed (Slate follows v2's copy)\n"
           report = Path("/tmp/report.md").read_text(encoding="utf-8")
-          _, found, section = report.partition(heading)
-          if found:
-              print((found.lstrip("\n") + section)[:20000], end="")
+          _, _, section = report.partition(heading)
+          paths = re.findall(r"^<details><summary><code>([^\n]+)</code></summary>$", section, re.MULTILINE)
+          print("\n".join(paths[:50]))
           PY
                 )"
                 git commit -m "Zeron $v: nothing Slate merges changed" -m "$main_only"
@@ -168,6 +173,13 @@ jobs:
             git add -A -- . ':!*.zeron-template'
             git commit -m "Bring in Zeron $v" -m "Zeron's changes to the files Slate replaces, merged; every release check passes."
             git push origin "zeron-$v"
+          else
+            git fetch origin "zeron-$v"
+            git add -A -- . ':!*.zeron-template'
+            if ! git diff --cached --quiet FETCH_HEAD -- . ':!*.zeron-template'; then
+              echo "The existing branch zeron-$v differs from the checked files. Review it before opening a pull request."
+              exit 1
+            fi
           fi
           body=/tmp/report.md
           # (A pull request body holds 65,536 characters.)

@@ -57,7 +57,7 @@ CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
 
 The report also shows changes in Zeron's main interface for files Slate follows v2 for. These diffs are informational and may contain features worth porting by hand.
 
-When every check passes and the only changes are to `zeron_version` or `.base.json`, the fingerprints Zeron's own "out of date" check uses, it commits them straight to `main`. If `.base.json` moves, the commit body includes up to 20,000 characters of the report's main-only section when there is one. When Zeron's changes are merged into Slate's files and every check passes, it opens a pull request with the merged files and updated release metadata. Otherwise it opens an issue with the report. Changes to Slate's interface files reach `main` when you merge the pull request.
+When every check passes and the only changes are to `zeron_version` or `.base.json`, the fingerprints Zeron's own "out of date" check uses, it commits them straight to `main`. If `.base.json` moves, the commit body lists up to 50 paths from the report's main-only section, one per line. When Zeron's changes are merged into Slate's files and every check passes, it opens a pull request with the merged files and updated release metadata. Otherwise it opens an issue with the report. Changes to Slate's interface files reach `main` when you merge the pull request.
 
 ## Attribution
 
