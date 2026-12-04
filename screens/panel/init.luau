@@ -186,6 +186,7 @@ local focus_in: string? = nil
 -- focus reaches the window's root.)
 local claimed = false
 local closer: ((id: string) -> ())? = nil
+local finish_hold: (() -> ())? = nil
 local shown_key: (() -> string?)? = nil
 local is_shown: (() -> boolean)? = nil
 
@@ -273,6 +274,9 @@ end
 -- of `kind` in front closes; else it opens on one (the first of that kind,
 -- or a new one). Whether it acted.
 local function toggle_kind(kind: state.Kind): boolean
+	if finish_hold then
+		finish_hold()
+	end
 	-- (The route's session; the panel showing, where there's no route: a
 	-- fixture's.)
 	local k = route_key() or (if shown_key then shown_key() else nil)
@@ -286,7 +290,7 @@ local function toggle_kind(kind: state.Kind): boolean
 	end
 	local s = state.of(k)
 	local active = if s.active then state.find(k, s.active) else nil
-	if panel_open() and active and active.kind == kind then
+	if panel_open() and (is_shown == nil or is_shown()) and active and active.kind == kind then
 		set_panel(false)
 		return true
 	end
@@ -310,13 +314,16 @@ end
 -- `/files` and `/terminal` (the shipping app's add_files_surface,
 -- add_terminal_surface). Whether it acted.
 local function show_kind(kind: state.Kind): boolean
+	if finish_hold then
+		finish_hold()
+	end
 	local k = route_key() or (if shown_key then shown_key() else nil)
 	if not k then
 		return false
 	end
 	local s = state.of(k)
 	local active = if s.active then state.find(k, s.active) else nil
-	if panel_open() and active and active.kind == kind then
+	if panel_open() and (is_shown == nil or is_shown()) and active and active.kind == kind then
 		return true
 	end
 	return toggle_kind(kind)
@@ -330,6 +337,9 @@ end
 -- each time, the panel opened on it (and its keyboard to it, as any
 -- terminal opened).
 function M.show_terminal(): boolean
+	if finish_hold then
+		finish_hold()
+	end
 	local k = route_key() or (if shown_key then shown_key() else nil)
 	if not k then
 		return false
@@ -350,6 +360,9 @@ end
 -- ⌃Tab / ⌃⇧Tab while the panel has the keyboard: the next or previous tab
 -- (`by` 1 or -1), round. Whether it acted (else the shell steps sessions).
 function M.step_tab(by: number): boolean
+	if finish_hold then
+		finish_hold()
+	end
 	local k = if shown_key then shown_key() else nil
 	if not k or (focus_in ~= k and not terminal_focused(k)) then
 		return false
@@ -492,6 +505,9 @@ end
 -- in a tab of its own); else a new file tab. The panel opens for the session
 -- showing. `path` is relative to the session's folder, as the tree's are.
 function M.open_file(session: any, path: string, project: any?, at: any?)
+	if finish_hold then
+		finish_hold()
+	end
 	local k = state.key(session, project)
 	if not k then
 		return
@@ -526,6 +542,9 @@ end
 -- `page`, a plugin page's own panel). Whether a tab took it (a session or a
 -- page must be open).
 function M.open_url(session: any, url: string?, project: any?, page: any?): boolean
+	if finish_hold then
+		finish_hold()
+	end
 	local k = state.key(session, project, page)
 	if not k then
 		return false
@@ -554,6 +573,9 @@ end
 -- with "panel.tabs"): the one already showing that plugin's kind and title,
 -- else a new tab. The panel opens for the session showing.
 function M.open_plugin_tab(session: any, tab: { [string]: any })
+	if finish_hold then
+		finish_hold()
+	end
 	-- (On its own page, the page's panel: a plugin's own pages only.)
 	local page = tab.page
 	if type(page) == "table" and page.plugin ~= tab.plugin then
@@ -592,6 +614,9 @@ end
 -- A lane (a side chat, a subagent) as a tab of `session`'s panel: the one
 -- already showing it, else a new one, and the panel open.
 function M.open_lane_tab(session: string, lane: { kind: string, id: string, title: string, data: any? })
+	if finish_hold then
+		finish_hold()
+	end
 	local k = state.key(session, nil)
 	if not k then
 		return
@@ -735,7 +760,7 @@ M.Panel = ui.component(function(props: Props): Node
 		elseif tab.kind == "browser" and Browser then
 			Browser.close(tab)
 		elseif (tab.kind == "side_chat" or tab.kind == "subagent") and lanes_card then
-			-- Its chat let go (a reload never does this).
+			-- Its chat let go, including when a reload finishes its close.
 			lanes_card.watch(tab.id, nil)
 		elseif tab.kind == "files" then
 			Files.close_tab(tab.id)
@@ -752,10 +777,17 @@ M.Panel = ui.component(function(props: Props): Node
 		else
 			leaving:set(nil)
 		end
-		if state.find(l.key, l.tab.id) then
+		local cur = state.find(l.key, l.tab.id)
+		if cur then
 			state.close(l.key, l.tab.id)
 		end
-		let_go(l.tab)
+		let_go(cur or l.tab)
+	end
+	local function finish_current()
+		local l = leaving:peek()
+		if l then
+			release(l)
+		end
 	end
 	local function close_now(k: string, id: string)
 		local l = leaving:peek()
@@ -1270,6 +1302,7 @@ M.Panel = ui.component(function(props: Props): Node
 			h = CHIP_H,
 			rounded = "$radius.lg",
 			on_click = function()
+				finish_current()
 				local k = key:peek()
 				if k then
 					state.activate(k, nil)
@@ -1414,6 +1447,7 @@ M.Panel = ui.component(function(props: Props): Node
 	-- heard wherever the keyboard is but in a text field: `M.home_key`), and
 	-- its side chats and subagents.
 	local function open_kind(kind: state.Kind)
+		finish_current()
 		local k = key:peek()
 		if k then
 			state.open(k, kind)
@@ -1446,6 +1480,7 @@ M.Panel = ui.component(function(props: Props): Node
 			-- A run action: a terminal tab of its own, titled by it, opening
 			-- its terminal as it shows (screens/panel/terminal).
 			open_action = function(title: string, run: { [string]: any })
+				finish_current()
 				state.open(k, "terminal", { title = title, run = run })
 			end,
 			new_side_chat = if lanes_card then lanes_card.new_side_chat else nil,
@@ -1504,6 +1539,7 @@ M.Panel = ui.component(function(props: Props): Node
 					-- A page the tab's page opens in a new window: a tab of
 					-- its own, beside it.
 					open_url = function(url: string)
+						finish_current()
 						state.open(k, "browser", { url = url })
 					end,
 				}
@@ -1527,6 +1563,7 @@ M.Panel = ui.component(function(props: Props): Node
 				escape_hint = ui.t("panel.escape_hint"):get(),
 				-- (A file open in another of this chat's tabs: that tab.)
 				open_elsewhere = function(path: string): boolean
+					finish_current()
 					local other = M.tab_with_file(k, path, tab.id)
 					if other then
 						state.activate(k, other)
@@ -1537,6 +1574,7 @@ M.Panel = ui.component(function(props: Props): Node
 				-- A tab of its own (Open in New Tab, or picked past unsaved
 				-- edits): the one already showing it, if there is one.
 				on_open_in_new_tab = function(path: string)
+					finish_current()
 					local other = M.tab_with_file(k, path)
 					if other then
 						state.activate(k, other)
@@ -1629,11 +1667,8 @@ M.Panel = ui.component(function(props: Props): Node
 			}
 		end
 		local a = state.of(k).active
-		local tab = if a then state.find(k, a) else nil
 		local h = leaving:peek()
-		if not tab and h and h.key == k then
-			tab = h.tab
-		end
+		local tab = if h and h.key == k then h.tab elseif a then state.find(k, a) else nil
 		if not tab then
 			return empty_page(k, showing)
 		end
@@ -1705,6 +1740,7 @@ M.Panel = ui.component(function(props: Props): Node
 	-- Where the keyboard is (focus and blur reach the panel from what's in
 	-- it), and how a tab closes, for the app's ⌘W.
 	closer = close
+	finish_hold = finish_current
 	is_shown = props.visible
 	shown_key = function(): string?
 		return key:peek()
@@ -1725,6 +1761,7 @@ M.Panel = ui.component(function(props: Props): Node
 			release(l, true)
 		end
 		if closer == close then
+			finish_hold = nil
 			closer, shown_key, focus_in, is_shown = nil, nil, nil, nil
 		end
 	end)
@@ -1753,7 +1790,12 @@ M.Panel = ui.component(function(props: Props): Node
 			end
 			return nil
 		end
-		if e.ctrl and string.lower(e.key) == "tab" and #s.tabs > 0 then
+		if e.ctrl and string.lower(e.key) == "tab" then
+			finish_current()
+			s = state.of(k)
+			if #s.tabs == 0 then
+				return nil
+			end
 			local at = 0
 			for i, t in s.tabs do
 				if t.id == s.active then
