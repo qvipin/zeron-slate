@@ -293,26 +293,25 @@ local FOOT = 46
 local USAGE_H = 36
 local usage_on = ui.persist("slate_sidebar_usage", true)
 -- Slate: whether Activity's chats under way fold into Working (on), or stay
--- where they stand in the list, their corner saying they're at work (off,
--- the default). Yours to choose beside Activity in the view menu, kept.
--- (T3 Code's Working section, Settings → General, per device.)
-local working_shelf: State<boolean>? = nil
-local function working_pref(): State<boolean>
-	if working_shelf then
-		return working_shelf
-	end
-	local pref = ui.persist("slate_sidebar_working_shelf", false)
+-- where they stand in the list, their corner saying they're at work (off).
+-- Zeron's own preference (Settings → Activity, and the view menu here),
+-- which Slate turns off once, as T3 Code keeps working chats in place.
+local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
+do
+	-- (Required as the module loads, never inside a build: a module first
+	-- required in a build has its states made there, and lost with it.)
 	local ok, activity = pcall(require, "@app/screens/shell/activity")
 	if ok then
 		local moved = ui.persist("slate_sidebar_working_shelf_moved", false)
 		if not moved:peek() then
-			activity.working_shelf:set(pref:peek() == true)
+			activity.working_shelf:set(working_shelf:peek() == true)
 			moved:set(true)
 		end
-		pref = activity.working_shelf
+		working_shelf = activity.working_shelf
 	end
-	working_shelf = pref
-	return pref
+end
+local function working_pref(): State<boolean>
+	return working_shelf
 end
 -- Slate: under way, as Zeron's Activity has it (screens/shell/activity's
 -- UNDER_WAY): running, or waiting on work that will wake it.
