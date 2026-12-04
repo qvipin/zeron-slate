@@ -296,17 +296,23 @@ local usage_on = ui.persist("slate_sidebar_usage", true)
 -- where they stand in the list, their corner saying they're at work (off,
 -- the default). Yours to choose beside Activity in the view menu, kept.
 -- (T3 Code's Working section, Settings → General, per device.)
-local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
-do
+local working_shelf: State<boolean>? = nil
+local function working_pref(): State<boolean>
+	if working_shelf then
+		return working_shelf
+	end
+	local pref = ui.persist("slate_sidebar_working_shelf", false)
 	local ok, activity = pcall(require, "@app/screens/shell/activity")
 	if ok then
 		local moved = ui.persist("slate_sidebar_working_shelf_moved", false)
 		if not moved:peek() then
-			activity.working_shelf:set(working_shelf:peek() == true)
+			activity.working_shelf:set(pref:peek() == true)
 			moved:set(true)
 		end
-		working_shelf = activity.working_shelf
+		pref = activity.working_shelf
 	end
+	working_shelf = pref
+	return pref
 end
 -- Slate: under way, as Zeron's Activity has it (screens/shell/activity's
 -- UNDER_WAY): running, or waiting on work that will wake it.
@@ -407,15 +413,31 @@ local worktrees = ui.computed(function(): { [string]: boolean }
 		for _, project in sessions.projects:get() do
 			projects[project.id] = project
 		end
-		for _, chat in sessions.now:get().chats do
-			local project = projects[chat.project]
-			if project and chat.cwd ~= nil and chat.cwd ~= project.path then
-				out[chat.id] = true
+		local now = sessions.now:get()
+		for _, chats in { now.chats, now.archived or {} } do
+			for _, chat in chats do
+				local project = projects[chat.project]
+				if project and chat.cwd ~= nil and chat.cwd ~= project.path then
+					out[chat.id] = true
+				end
 			end
 		end
 	end
 	return out
 end)
+
+-- Slate: follow the open chat's turn even when a filter hides its row.
+local function open_under_way(id: string): boolean?
+	local ok, sessions = pcall(require, "@account/sessions")
+	if ok then
+		for _, chat in sessions.now:get().chats do
+			if chat.id == id then
+				return chat.status ~= nil and UNDER_WAY[chat.status] == true
+			end
+		end
+	end
+	return nil
+end
 
 local function list_gap(): number
 	return (ui.theme.get("zeron.list.gap") :: number?) or 2
@@ -3156,6 +3178,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local d = drag:get()
 		local placed = placed_in(p)
 		local items: { Item } = {}
+		local shelf_cache: typeof(hold.shelf_cache) = {}
 		local counts: { [string]: number } = {}
 		local gap_after = list_gap()
 		-- (Slate: the Activity view's rows are its cards, their own height.)
@@ -3263,6 +3286,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 
 		-- The list's rows as they're laid out (every place's added).
 		local function finish(): Shape
+			hold.shelf_cache = shelf_cache
 			-- A place folding or unfolding moves only the rows that can show:
 			-- those past a list's height into it stand in as one row, so the
 			-- list (whose rows all shrink together) never finds a thousand tiny
@@ -3395,6 +3419,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			if hold.open_in and hold.open_in.id ~= open_id then
 				hold.open_in = nil
 			end
+			local under_way = if open_id then open_under_way(open_id) else nil
+			if open_id and under_way then
+				hold.open_in = { id = open_id, settled = false }
+			end
 			local function settled(s: Session): boolean
 				local pr = s.pr
 				local natural = s.status == nil
@@ -3412,7 +3440,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			-- Slate: Zeron's Working preference, off by default here. On, chats
 			-- under way fold into Working unless asleep.
-			local gather = working_shelf:get()
+			local gather = working_pref():get()
 			local function shelf_of(s: Session): string?
 				if s.shelf == "asleep" then
 					return "asleep"
@@ -3428,7 +3456,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- (the top, as it came back). (`held`, kept between builds.)
 			local function rank_of(s: Session): number
 				if s.status == nil or not UNDER_WAY[s.status] then
-					hold.shown_rank[s.id] = s.rank or 0
 					return s.rank or 0
 				end
 				-- (Asleep keeps Zeron's own order, soonest awake first.)
@@ -3442,7 +3469,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local ranks: { [string]: number } = {}
 			for _, s in index:get().everything do
 				ranks[s.id] = rank_of(s)
-				if s.id == open_id and s.status ~= nil then
+				if under_way == nil and s.id == open_id and s.status ~= nil then
 					hold.open_in = { id = s.id, settled = false }
 				end
 				if placed[s.id] == "pinned" then
@@ -3450,6 +3477,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end
 				local sh = shelf_of(s)
 				local on = if sh then shelved[sh] elseif settled(s) then shelved.settled else nil
+				if on == nil and s.status == nil then
+					hold.shown_rank[s.id] = ranks[s.id]
+				end
 				table.insert(on or list, s)
 			end
 			local function ranked(all: { Session }): { Session }
@@ -3483,7 +3513,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local dense = not feed and compact:get()
 				local here = if feed and location then here_now:get() else nil
 				local projects = if not feed and not dense and location then index:get() else nil
-				local old = hold.shelf_cache[key]
+				local old = shelf_cache[key]
 				if old and old.all == all and old.feed == feed and old.gap == gap_after
 					and old.location == location and old.branch == branch and old.pr == pr
 					and old.dense == dense and old.here == here and old.projects == projects then
@@ -3497,7 +3527,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					sizes.sums[i] = sizes.total
 					sizes.at[s.id] = i
 				end
-				hold.shelf_cache[key] = { all = all, feed = feed, gap = gap_after, location = location, branch = branch,
+				shelf_cache[key] = { all = all, feed = feed, gap = gap_after, location = location, branch = branch,
 					pr = pr, dense = dense, here = here, projects = projects, sizes = sizes }
 				return sizes
 			end
@@ -3516,6 +3546,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- leaves under the shelves' headings (a room measured in a taller
 			-- window, or none), nor shorter than a card.
 			local function shelf_body(key: string, all: { Session }, f: Fold, place: string)
+				-- (Only a body built again keeps its measurements.)
+				shelf_cache[key] = hold.shelf_cache[key]
 				local function sizes(): ShelfSizes
 					return shelf_sizes(key, all)
 				end
@@ -3919,7 +3951,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local it = hit :: Item
-		if it.place == "archived" and props.on_archive == nil then
+		if it.place == "archived" and (props.on_archive == nil or cy < top or cy >= top + hh) then
 			set_over(nil)
 			return
 		end
@@ -6247,10 +6279,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 						label = locale.s("ds.sidebar.working"),
 						disabled = not act,
 						checked = function(): boolean
-							return working_shelf:get() == true
+							return working_pref():get() == true
 						end,
 						on_click = function()
-							working_shelf:set(not working_shelf:peek())
+							local pref = working_pref()
+							pref:set(not pref:peek())
 							view_open:set(false)
 						end,
 					},
