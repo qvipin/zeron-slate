@@ -408,7 +408,7 @@ end
 -- (`by` 1 or -1), round. Whether it acted (else the shell steps sessions).
 function M.step_tab(by: number): boolean
 	local k = if shown_key then shown_key() else nil
-	if not k or (focus_in ~= k and not terminal_focused(k)) then
+	if not k or (is_shown ~= nil and not is_shown()) or (focus_in ~= k and not terminal_focused(k)) then
 		return false
 	end
 	local tabs = live_tabs(k, if held_id then held_id(k) else nil)
@@ -433,10 +433,11 @@ end
 
 -- The app's ⌘F: a browser tab with the keyboard (the panel's focus, or
 -- the page's own) opens its find bar: true; else false, and the shell
--- goes on to its own Find.
+-- goes on to its own Find. A hidden panel's browser keeps its find bar's
+-- keyboard, so it never takes ⌘F while the panel is off screen.
 function M.find_in_browser(): boolean
 	local k = if shown_key then shown_key() else nil
-	if not k or not Browser then
+	if not k or not Browser or (is_shown ~= nil and not is_shown()) then
 		return false
 	end
 	local tab = active_tab(k)
@@ -454,7 +455,7 @@ end
 -- own transcript: true; else false, and the shell goes on to its own Find.
 function M.find_in_lane(): boolean
 	local k = if shown_key then shown_key() else nil
-	if not k or not Lanes or focus_in ~= k then
+	if not k or not Lanes or focus_in ~= k or (is_shown ~= nil and not is_shown()) then
 		return false
 	end
 	local tab = active_tab(k)
@@ -468,7 +469,7 @@ end
 -- else false, and the shell opens the chat page's.
 function M.model_in_lane(): boolean
 	local k = if shown_key then shown_key() else nil
-	if not k or not Lanes or focus_in ~= k then
+	if not k or not Lanes or focus_in ~= k or (is_shown ~= nil and not is_shown()) then
 		return false
 	end
 	local tab = active_tab(k)
@@ -496,7 +497,7 @@ end
 
 function M.close_focused_tab(): boolean
 	local k = if shown_key then shown_key() else nil
-	if not k or (focus_in ~= k and not terminal_focused(k)) then
+	if not k or (is_shown ~= nil and not is_shown()) or (focus_in ~= k and not terminal_focused(k)) then
 		return false
 	end
 	return M.close_active_tab()
