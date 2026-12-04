@@ -760,16 +760,6 @@ return function(props: Props): Node
 		shrink = 0,
 		overflow = "hidden",
 		relative = true,
-		-- Slate: beside a new chat's wallpaper, a surface of its own (the
-		-- window's darkest), casting a soft shadow onto the picture, so the
-		-- picture tucks under it rather than stopping short. Beside a chat,
-		-- as it was.
-		bg = function(): string
-			return if home() then "$background" else "#00000000"
-		end,
-		shadow = function(): string
-			return if home() and not expanded() then "-12 0 28 0 #00000080" else "0 0 0 0 #00000000"
-		end,
 		-- (From the window's top: the panel's own band is the title strip
 		-- over it, its tabs in it, a window-drag region of its own, room
 		-- left at its right for the title bar's Panel toggle.)
@@ -821,13 +811,7 @@ return function(props: Props): Node
 			if expanded() then
 				return "#00000000"
 			end
-			-- Slate: at rest the theme's border, not its subtlest (on Slate's
-			-- near-black that one doesn't show); firmer over a new chat's
-			-- wallpaper.
-			if edge_over:get() or drag_held:get() ~= nil or home() then
-				return "$border.strong"
-			end
-			return "$border"
+			return if edge_over:get() or drag_held:get() ~= nil then "$border.strong" else "$border.subtle"
 		end, pointer_events = "none" },
 		-- Its edge, dragged: wider or narrower (the page keeps its least).
 		-- (Pressed itself, so it keeps the pointer as it's dragged. Not while
