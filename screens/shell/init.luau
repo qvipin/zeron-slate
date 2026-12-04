@@ -404,10 +404,8 @@ return function(): Node
 		was_settings = now
 	end)
 	-- Whether the title bar stands over a wallpaper: a new chat's.
-	-- (Slate: not with its panel open, which covers the bar's right end:
-	-- the glass behind the controls there would float over the panel.)
 	local function art(): boolean
-		return route.current:get().name == "home" and appearance.showing:get() ~= "none" and not files:get()
+		return route.current:get().name == "home" and appearance.showing:get() ~= "none"
 	end
 	local frosted = ui.computed(function(): number
 		return if material.see_through() then 1 else 0
