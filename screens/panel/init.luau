@@ -112,6 +112,8 @@ type LaneModule = {
 	state: (tab: any) -> string?,
 	open_find: (tab: any) -> boolean,
 	open_model: (tab: any) -> boolean,
+	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's.
+	focus_composer: ((tab: any) -> boolean)?,
 }
 local Lanes: LaneModule? = nil
 local lanes_card: any = nil
@@ -133,6 +135,8 @@ type BrowserModule = {
 	icon: (tab: state.Tab) -> string?,
 	has_keyboard: (tab: state.Tab) -> boolean,
 	open_find: (tab: state.Tab) -> (),
+	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's.
+	focus_address: ((tab: state.Tab) -> boolean)?,
 	close: (tab: state.Tab) -> (),
 	Browser: (props: { key: string, tab: string, project: any?, session: any?, open_url: ((url: string) -> ())? }) -> Node,
 }
@@ -477,6 +481,32 @@ function M.model_in_lane(): boolean
 		return false
 	end
 	return Lanes.open_model(tab)
+end
+
+-- Slate (until Zeron's focus-composer PR ships; then remove): the app's ⌘L
+-- (Focus composer) while the panel shows: a browser tab with the keyboard
+-- (the panel's focus, or its page's own) gets its address field, selected;
+-- a side chat with the panel's focus, its own composer. Whether it took it
+-- (else the shell focuses the chat's composer). A hidden panel never does.
+function M.focus_composer(): boolean
+	local k = if shown_key then shown_key() else nil
+	if not k or (is_shown ~= nil and not is_shown()) then
+		return false
+	end
+	local tab = active_tab(k)
+	if not tab then
+		return false
+	end
+	if tab.kind == "browser" then
+		if not Browser or not Browser.focus_address or (focus_in ~= k and not Browser.has_keyboard(tab)) then
+			return false
+		end
+		return Browser.focus_address(tab)
+	end
+	if tab.kind == "side_chat" and Lanes and Lanes.focus_composer and focus_in == k then
+		return Lanes.focus_composer(tab)
+	end
+	return false
 end
 
 -- Close the visible panel's active tab regardless of keyboard focus. The

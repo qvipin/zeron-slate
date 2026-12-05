@@ -45,6 +45,9 @@ local Appshots = require("@app/screens/chat/appshots")
 local Carried = require("@app/screens/chat/carried")
 local ComposerAtoms = require("@ds/composer_atoms")
 local Completions = require("@app/screens/chat/completions")
+-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's key,
+-- for its hint.
+local keys = require("@app/screens/shell/keys")
 
 -- Zeron's dock spring (ω ≈ 27).
 local DOCK: SpringOptions = { stiffness = 730, damping = 54 }
@@ -1290,6 +1293,26 @@ local function Composer(): Node
 	end, function(): boolean
 		return asks.question:get() ~= nil or asks.approval:get() ~= nil or route.current:get().name == "settings" or route.current:get().name == "plugin"
 	end, "main")
+	-- Slate (until Zeron's focus-composer PR ships; then remove): whether the
+	-- draft has the keys, heard through dictation's own focus and blur (the
+	-- draft's box calls both), for ⌘L's hint (`focus_hint` below).
+	local draft_focused = ui.state("chat_composer_draft_focused", false)
+	draft_focused:set(false)
+	do
+		local on_focus, on_blur = dictation.on_focus, dictation.on_blur
+		dictation.on_focus = function(...)
+			draft_focused:set(true)
+			if on_focus then
+				on_focus(...)
+			end
+		end
+		dictation.on_blur = function(...)
+			draft_focused:set(false)
+			if on_blur then
+				on_blur(...)
+			end
+		end
+	end
 
 	local composer_sizes = ui.state("chat_composer_sizes", nil :: ds.ComposerSizes?)
 	local function composer(): Node
@@ -1454,7 +1477,16 @@ local function Composer(): Node
 			send_with = function(): string
 				return prefs.send_with:get()
 			end,
-			on_escape = store.escape,
+			-- Slate (until Zeron's focus-composer PR ships; then remove): an
+			-- Escape the agent didn't take gives the keys back to the window:
+			-- ⌘L's hint shows again (said here too, whatever the blur says).
+			on_escape = function(): boolean
+				if store.escape() then
+					return true
+				end
+				draft_focused:set(false)
+				return false
+			end,
 			queue = shown_queue,
 			-- (Steer only where its agent takes a word mid-turn: else the row's
 			-- Send now stops the turn, as the host does.)
@@ -1601,6 +1633,63 @@ local function Composer(): Node
 				return session_id:get() or ""
 			end,
 		}
+	end
+
+	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's hint,
+	-- as Paseo's: "⌘L to focus" (the shortcut as menus show it, following a
+	-- rebind; none unbound), small and quiet, at the right end of the
+	-- draft's first line, while the draft is empty, without the keys, and
+	-- not opened out (a new chat's). Laid over the pill from where the
+	-- draft's box stands in the composer's (ds.Composer has no room to give
+	-- it: nothing written shows under it, as it goes once typed in).
+	local composer_box = ui.ref()
+	-- (Its width as laid out: the draft's box moves in it as it does, and
+	-- as the composer's heights do.)
+	local composer_w = ui.state("chat_composer_box_w", 0)
+	local function focus_hint(): Node
+		-- How far in from the composer's right and down from its top the
+		-- draft's box ends and starts; nil until both are laid out.
+		local function at(): (number?, number?)
+			local _sizes, _w = composer_sizes:get(), composer_w:get()
+			local box, field = composer_box:peek(), dictation.editor:peek()
+			if not box or not field then
+				return nil, nil
+			end
+			local bx, bw, by, fx, fw, fy = box.x, box.width, box.y, field.x, field.width, field.y
+			-- (Nor in a draft's box too narrow for the placeholder and it
+			-- both: it would lie over the placeholder's words.)
+			if not (bx and bw and by and fx and fw and fy) or fw < 320 then
+				return nil, nil
+			end
+			return bx + bw - (fx + fw), fy - by
+		end
+		return ui.show(function(): boolean
+			-- (Nor over a question, an approval or dictation in its place.)
+			if asks.question:get() ~= nil or asks.approval:get() ~= nil or dictation.dictating:get() then
+				return false
+			end
+			local combo = keys.combo("shell.focus_composer")
+			return combo ~= "" and shared.text:get() == "" and not draft_focused:get() and not shown_new() and (at()) ~= nil
+		end, ui.text {
+			function(): string
+				return `{ui.shortcut_text(keys.combo("shell.focus_composer"))} to focus`
+			end,
+			id = "chat-composer-focus-hint",
+			absolute = true,
+			right = function(): number
+				local right = at()
+				return right or 0
+			end,
+			top = function(): number
+				local _, top = at()
+				return top or 0
+			end,
+			text_size = "$font.size.sm",
+			line_height = "$zeron.composer.line",
+			color = "$text.tertiary",
+			pointer_events = "none",
+			aria_hidden = true,
+		})
 	end
 
 	local page = ui.ref()
@@ -1821,6 +1910,14 @@ local function Composer(): Node
 				hook = "chat.composer",
 				-- Slate: Zeron's mark placed by this, the box's own frame.
 				relative = true,
+				-- Slate (until Zeron's focus-composer PR ships; then remove):
+				-- where ⌘L's hint is laid from.
+				ref = composer_box,
+				on_resize = function(size: { w: number, h: number })
+					if math.abs(composer_w:peek() - size.w) >= 0.5 then
+						composer_w:set(size.w)
+					end
+				end,
 				-- (Over the page, not in it: the session it sends to, as the
 				-- session page provides it; none on a new chat.)
 				provide = { session = session_id },
@@ -1851,6 +1948,11 @@ local function Composer(): Node
 				ui.show(function(): boolean
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, composer()),
+				-- Slate (until Zeron's focus-composer PR ships; then remove):
+				-- ⌘L's hint, over the draft's first line.
+				ui.show(function(): boolean
+					return not route.needs_project:get() and route.current:get().name ~= "plugin"
+				end, focus_hint()),
 				-- Slate: on a new chat, Zeron's mark and name over the box's top-left
 				-- corner, on its edge (as Devin signs its own), over a soft dark
 				-- halo of themselves (their own shapes, blurred) so they read over

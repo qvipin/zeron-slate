@@ -18,12 +18,26 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `screens/chat/lane_tab.luau` | A side chat's project tile in its panel tab. |
 | `screens/shell/page.luau` | The default wallpaper. |
 | `screens/shell/init.luau` | The new-chat panel's toggle, shortcuts and title-bar placement. |
+| `screens/shell/keys.luau` | Zeron's own, carried for ⌘L (Focus composer): see below. |
 | `screens/shell/view.luau` | The new-chat page's own panel state. |
 | `screens/panel/home.luau` | The panel's empty page with no session: T3 Code's launcher. |
 | `screens/panel/init.luau` | The panel's tab strip, side-chat tiles and transcript placement. |
+| `screens/panel/browser.luau` | Zeron's own, carried for ⌘L (Focus composer): see below. |
 | `assets/slate/` | The wallpaper and its credits. |
 | `preview.png` | The screenshot: the README's, and the template's on Zeron's Templates page. |
 | `scripts/`, `.githooks/`, `.github/` | Checks. Not part of the template. |
+
+## Carried until Zeron ships it
+
+Slate carries ⌘L (Focus composer, as Paseo's) until Zeron's focus-composer pull request is in a Zeron release. Every region it adds is marked with a comment starting `Slate (until Zeron's focus-composer PR ships; then remove):`. Once the release Slate moves to has it:
+
+- Delete `screens/shell/keys.luau` and `screens/panel/browser.luau` (Zeron's own files with only the marked regions changed), and their lines in `.base.json` and in the table above.
+- Remove the marked regions in the files Slate already replaces:
+  - `screens/shell/init.luau`: `runs["shell.focus_composer"]`.
+  - `screens/panel/init.luau`: `focus_composer` in the `LaneModule` type, `focus_address` in the `BrowserModule` type, and `M.focus_composer`.
+  - `screens/chat/lane_tab.luau`: `focusers` and `M.focus_composer`, and where `M.Tab` sets `focusers[slot]`.
+  - `screens/chat/composer.luau`: the `keys` require, `draft_focused` and the wrapped dictation focus and blur, `on_escape` back to `store.escape`, `composer_box`, `composer_w` and `focus_hint`, the `ref` and `on_resize` on `#chat-composer`, and the hint's `ui.show` after `composer()`.
+- Then check that Zeron's own versions of these do what the regions did (its own ⌘L, its own hint), and run the checks.
 
 ## Working on it
 

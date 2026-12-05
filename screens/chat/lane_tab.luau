@@ -201,6 +201,21 @@ function M.open_model(tab: any): boolean
 	return true
 end
 
+-- Slate (until Zeron's focus-composer PR ships; then remove): each side
+-- chat's composer focus, by its slot, while it's made; the app's ⌘L (Focus
+-- composer) gives it the keys through screens/panel. Whether it did: not
+-- while its chat asks (a question or an approval stands in its place).
+local focusers: { [string]: State<number> } = {}
+local asking: { [State<number>]: () -> boolean } = {}
+function M.focus_composer(tab: any): boolean
+	local focus = focusers[tab.id]
+	if not focus or (asking[focus] and asking[focus]()) then
+		return false
+	end
+	focus:add(1)
+	return true
+end
+
 -- A side chat's composer: the chat page's (ds.Composer), its footer the
 -- same row: the access mode, where it works, the model. Its draft is its
 -- own. Its picks start as its chat has them (the engine's `harness/model`,
@@ -256,6 +271,13 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			notice:set({ tone = tone, text = locale.s(key), dismissable = true })
 		end,
 	}
+	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's.
+	asking[focus] = function(): boolean
+		return asks.question:peek() ~= nil or asks.approval:peek() ~= nil
+	end
+	ui.on_cleanup(function()
+		asking[focus] = nil
+	end)
 	local tray = ui.state(`chat_split_tray_{chat}`, nil :: any)
 	local session = view.session
 	-- Its Cloud machine, on a chat that has one (a side chat shares its
@@ -932,6 +954,16 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 			finders[slot], pickers[slot] = nil, nil
 		end
 	end)
+	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's (a
+	-- side chat's: a subagent's tab has no composer).
+	if tab.kind ~= "subagent" then
+		focusers[slot] = focus
+		ui.on_cleanup(function()
+			if focusers[slot] == focus then
+				focusers[slot] = nil
+			end
+		end)
+	end
 	local lane_draft = ui.state(`chat_lane_draft_{chat}`, "")
 	local lane_atoms = ui.state(`chat_lane_atoms_{chat}`, {} :: { ComposerAtoms.AtomEntry })
 	local zone, carrying, carrying_session = Shared.own_drop_zone(`lane.{slot}`, chat, function()

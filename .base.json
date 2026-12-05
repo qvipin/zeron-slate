@@ -12,9 +12,11 @@
   "ds/tokens.luau": "0575770327f5e5f2",
   "screens/chat/composer.luau": "ea7c318f85c7a305",
   "screens/chat/lane_tab.luau": "d9bfbad1abf57f73",
+  "screens/panel/browser.luau": "3f75db9f35627019",
   "screens/panel/home.luau": "e5b8549ae2c0ac49",
   "screens/panel/init.luau": "a0df0db6e977845f",
   "screens/shell/init.luau": "a537b2952cca2cfb",
+  "screens/shell/keys.luau": "d868ad12093e2d3e",
   "screens/shell/page.luau": "c60a2e8010d8068e",
   "screens/shell/view.luau": "95dec891b31add1d",
   "theme.luau": "f91385ac6c055b8d"
