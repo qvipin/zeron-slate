@@ -358,11 +358,10 @@ local WorkClock = ui.component(function(props: { cur: () -> Session }): Node
 			clock_on:set(false)
 		end
 	end)
-	local function text(words: string | () -> string, hidden: boolean?): Node
+	local function text(words: string | () -> string): Node
 		return ui.text {
 			words,
 			shrink = 0,
-			invisible = hidden,
 			text_size = "$font.size.sm",
 			line_height = "$font.line.sm",
 			weight = "$font.weight.medium",
@@ -370,19 +369,12 @@ local WorkClock = ui.component(function(props: { cur: () -> Session }): Node
 			tabular = true,
 		}
 	end
-	-- (As wide as its widest under the hour, "88m", unseen under it, so
-	-- the words before it never move as it turns 10s, 1m or 10m; past the
-	-- hour it widens.)
-	return ui.overlay {
-		shrink = 0,
-		items = "end",
-		justify = "center",
-		text(locale.s("time.short.minutes", { n = 88 }), true),
-		text(function(): string
-			local c = props.cur()
-			return worked(math.max(clock_tick:get(), os.time()) - began(c))
-		end),
-	}
+	-- (As wide as its figures, its gap from the glyph T3's gap-1: no room
+	-- kept for "88m", which left a short clock ("4s") standing far off.)
+	return text(function(): string
+		local c = props.cur()
+		return worked(math.max(clock_tick:get(), os.time()) - began(c))
+	end)
 end)
 
 -- Its corner at rest: its state's glyph, else how long ago it moved (in
