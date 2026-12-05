@@ -353,6 +353,11 @@ local GROUP_SPACE = 6
 -- negative, up). An icon is taller than a name's capitals, so centred it
 -- hangs below the baseline and reads low: it sits half a point up.
 local OPTICAL = -0.5
+-- Slate: an icon beside a card's figures ("14s", "1d", a count), a point
+-- lower than OPTICAL holds one beside a name: figures stand on the line,
+-- with no capitals over them, and a glyph centred on the line read high
+-- beside them.
+local FIGURES_Y = 0.5
 -- A flyout's rows: the default width's.
 local FLY_ROW = WIDE - EDGE * 2
 -- Where sessions with no device are listed, by device: its name in the data
@@ -845,6 +850,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			or feed_branch(s) ~= nil
 			or (details.pr:get() and s.pr ~= nil)
 			or (s.subagents or 0) > 0
+			-- Slate: and its harness's mark, shown: the third line keeps it
+			-- in its place at the card's foot rather than fold it onto the
+			-- title's end (T3's keepLines for the bottom line), so every card
+			-- stands as tall and its mark where every other's is.
+			or details.harness:get()
 	end
 	-- A session's height: regular, two lines while it has a second to show.
 	-- (Slate: `feed`, an Activity row's, whatever the density: two lines, or
@@ -1673,7 +1683,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				ink = ink,
 				line = if card then FEED_LINE else nil,
 				flush = card,
-				glyph_y = if card then OPTICAL else nil,
+				glyph_y = if card then FIGURES_Y else nil,
 				-- (Slate: a card's time at 12, and, working, T3's clock.)
 				size = if card then "$font.size.sm" else nil,
 				clock = card,
@@ -1705,8 +1715,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- bright unless it recedes (`strong`, T3's shouldRecedeSidebarThread);
 		-- and a third line, where it runs and its branch, then its subagents,
 		-- its pull request and its harness's mark at its end, folding away with
-		-- nothing else to say, the mark then at the title's end (`feed_foot`,
-		-- which its height reads too).
+		-- nothing else to say (`feed_foot`, which its height reads too; with
+		-- the mark shown, it stays for the mark).
 		local function feed_words(): Node
 			local function pinned(): boolean
 				return (if list_now then list_now() else (place :: Place).list) == "pinned"
@@ -1745,7 +1755,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- a pinned card's project name starts on the very line every
 				-- other card's does. (The corner keeps its width under the
 				-- pointer, its action laid over it, so the glyph never slides.)
-				ui.show(pinned, ui.div { shrink = 0, y = OPTICAL, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
+				ui.show(pinned, ui.div { shrink = 0, y = FIGURES_Y, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
 				corner_of("$text.secondary", true),
 			}
 			local head = ui.row {
