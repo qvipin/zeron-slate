@@ -5428,7 +5428,10 @@ fn layer(input:LayerInput)->vec4<f32> {
 				return nil
 			end
 			local e = string.lower(err)
-			for _, passing in { "rate limited", "didn't respond", "couldn't reach", "having trouble" } do
+			for _, passing in {
+				"rate limited", "too many requests", "didn't respond", "didn't answer",
+				"couldn't reach", "having trouble", "zeron's servers", "in a moment",
+			} do
 				if string.find(e, passing, 1, true) then
 					return nil
 				end
@@ -5552,7 +5555,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					return
 				end
 				local now = ui.now()
-				local wait = asked_at + GAP - now
+				local wait = math.min(asked_at + GAP - now, GAP)
 				if wait <= 0 then
 					ask()
 				elseif waiting_until <= now then
@@ -5587,7 +5590,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 				local active = ui.window == nil or ui.window.active:get() ~= false
 				local on = usage_on:get()
 				if active and on and not front then
-					refresh()
+					-- (From a timer of its own: a wait it leaves isn't this
+					-- effect's, to go when the window does.)
+					ui.after(0, refresh)
 				end
 				front = active and on
 				if active and on then
