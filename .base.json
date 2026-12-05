@@ -10,6 +10,7 @@
   "ds/themes/zeron-dark.json": "9f269c7b9fbfc454",
   "ds/themes/zeron-light.json": "ad67af878445cc5e",
   "ds/tokens.luau": "0575770327f5e5f2",
+  "ds/transcript.luau": "1854c100f71c2b29",
   "screens/chat/composer.luau": "ea7c318f85c7a305",
   "screens/chat/lane_tab.luau": "d9bfbad1abf57f73",
   "screens/panel/home.luau": "e5b8549ae2c0ac49",
