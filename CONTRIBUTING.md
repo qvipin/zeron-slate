@@ -29,13 +29,13 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 
 ## Carried until Zeron ships it
 
-Slate carries ⌘L (Focus composer, as Paseo's) until Zeron's focus-composer pull request is in a Zeron release. Every region it adds is marked with a comment starting `Slate (until Zeron's focus-composer PR ships; then remove):`. Once the release Slate moves to has it:
+Slate carries ⌘L (Focus composer, as Paseo's) until Zeron's focus-composer pull request ([zeronsh/zeron#1734](https://github.com/zeronsh/zeron/pull/1734)) is in a Zeron release. Every region it adds is marked with a comment starting `Slate (until Zeron's focus-composer PR ships; then remove):`. Once the release Slate moves to has it:
 
 - Delete `screens/shell/keys.luau` and `screens/panel/browser.luau` (Zeron's own files with only the marked regions changed), and their lines in `.base.json` and in the table above.
 - Remove the marked regions in the files Slate already replaces:
   - `screens/shell/init.luau`: `runs["shell.focus_composer"]`.
-  - `screens/panel/init.luau`: `focus_composer` in the `LaneModule` type, `focus_address` in the `BrowserModule` type, and `M.focus_composer`.
-  - `screens/chat/lane_tab.luau`: `focusers` and `M.focus_composer`, and where `M.Tab` sets `focusers[slot]`.
+  - `screens/panel/init.luau`: `focus_composer` in the `LaneModule` type, `focus_address` and `page_has_keyboard` in the `BrowserModule` type, and `M.focus_composer`.
+  - `screens/chat/lane_tab.luau`: `focusers`, `composing` and `M.focus_composer`, where `composer()` sets `composing[focus]`, and where `M.Tab` sets `focusers[slot]`.
   - `screens/chat/composer.luau`: the `keys` require, `draft_focused` and the wrapped dictation focus and blur, `on_escape` back to `store.escape`, `composer_box`, `composer_w` and `focus_hint`, the `ref` and `on_resize` on `#chat-composer`, and the hint's `ui.show` after `composer()`.
 - Then check that Zeron's own versions of these do what the regions did (its own ⌘L, its own hint), and run the checks.
 

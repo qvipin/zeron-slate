@@ -137,6 +137,7 @@ type BrowserModule = {
 	open_find: (tab: state.Tab) -> (),
 	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's.
 	focus_address: ((tab: state.Tab) -> boolean)?,
+	page_has_keyboard: ((tab: state.Tab) -> boolean)?,
 	close: (tab: state.Tab) -> (),
 	Browser: (props: { key: string, tab: string, project: any?, session: any?, open_url: ((url: string) -> ())? }) -> Node,
 }
