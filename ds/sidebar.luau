@@ -321,20 +321,24 @@ local MIN_W, MAX_W = 242, 400
 -- A regular session row: two lines (the title's 17, a gap, the detail's 14)
 -- inside a compact row's top and bottom inset.
 local TALL = 46
--- Slate: Activity's rows, as Synara's (SidebarActivityView's activity
--- row, measured off its sidebar: a row every 61): 10 points in from the
--- card's edge top and bottom, the title's line (20, its agent's mark
--- leading it), and, with something to say, the project's line under it
--- (16, 5 below): its project, then its subagents, where it runs, its pull
--- request and its branch. 40 tall, or 61.
-local FEED_PAD, FEED_LINE, FEED_GAP, FEED_FOOT = 10, 20, 5, 16
-local FEED_SHORT = FEED_PAD * 2 + FEED_LINE
-local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
+-- Slate: Activity's rows, as T3 Code's sidebar cards (SidebarThreadRow,
+-- sidebarCardHeightRem): 8 points in from the card's edge all round, a 20
+-- point meta line, the title's line, and, with something to say, a third.
+-- Every line 20 tall and 2 apart (T3's are 20, 20 and 16, 4 and 2 apart:
+-- with each line's words centred in its 20, the room between one line's
+-- words and the next's is the same down the card, and the same above the
+-- first as under the last). 58 tall, or 80.
+local FEED_PAD, FEED_LINE, FEED_GAP = 8, 20, 2
+local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_GAP
+local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_LINE
 -- Slate: an Activity card stands this far in from the sidebar's edges (its
 -- ring and corners clear of them, nothing of it cut), its ring a point
 -- inside that; its words still on the top level's line (TOP), 8 in from
 -- the ring as they are from its top and bottom.
 local CARD_INSET, CARD_RING = 3, 1
+-- Slate: a glyph's column on a card's lines, as wide as the project's tile,
+-- so the words after a glyph start where the project's name does.
+local FEED_GLYPH = 16
 -- Slate: Activity's quiet sessions (no state, the last move this long ago,
 -- or their pull request merged or closed) fold under Earlier at its foot,
 -- as T3 Code settles a thread after 7 days (docs/user/thread-sidebar.md).
@@ -842,8 +846,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- the title line), so a card without a branch isn't a line too tall. Its
 	-- height and its lines both read this, so they can't disagree.
 	local function feed_foot(s: Session): boolean
-		return project_of(s.id) ~= nil
-			or feed_device(s) ~= nil
+		return feed_device(s) ~= nil
 			or feed_branch(s) ~= nil
 			or (details.pr:get() and s.pr ~= nil)
 			or (s.subagents or 0) > 0
@@ -1700,11 +1703,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				),
 			}
 		end
-		-- Slate: an Activity row, as Synara's (SidebarActivityView): its
-		-- agent's mark, its title (medium and bright unless it recedes,
-		-- `strong`), pinned's glyph and its state else its time at the end;
-		-- and under it its project's line (`feed_foot`, which its height
-		-- reads too), folding away with nothing to say.
+		-- Slate: an Activity row, as T3 Code's sidebar card (SidebarThreadRow's
+		-- default layout): a meta line, its project's tile and its project's
+		-- name, pinned's glyph then its state else its time at its end
+		-- (the status in the time's place); its title under it, medium and
+		-- bright unless it recedes (`strong`, T3's shouldRecedeSidebarThread);
+		-- and a third line, where it runs and its branch, then its subagents,
+		-- its pull request and its harness's mark at its end, folding away with
+		-- nothing else to say, the mark then at the title's end (`feed_foot`,
+		-- which its height reads too).
 		local function feed_words(): Node
 			local function pinned(): boolean
 				return (if list_now then list_now() else (place :: Place).list) == "pinned"
@@ -1713,77 +1720,90 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local p = project_of(s.id)
 				return if p then p.name else ""
 			end
-			-- (Synara's first line: its agent's mark, the title, then pinned's
-			-- glyph and its corner, its state else its time, at its end.)
-			local head = ui.row {
+			local meta = ui.row {
 				w_full = true,
 				h = FEED_LINE,
 				pr = "$space.2",
 				gap = "$zeron.space.tight",
 				items = "center",
-				ui.show(details.harness, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
-				title,
-				-- (Slate: the corner keeps its width under the pointer, its
-				-- action laid over it, so pinned's glyph never slides.)
+				ui.show(function(): boolean
+					return details.project_icon:get() and project_of(s.id) ~= nil
+				end, function(): Node
+					return ui.presence(function(): string
+						local p = project_of(s.id)
+						return if p then p.id else ""
+					end, tile_now, { shrink = 0, y = OPTICAL })
+				end),
+				FadeText {
+					project_name,
+					shrink = 1,
+					min_w = 0,
+					-- (T3's text-xs: 12 on a 16 line.)
+					text_size = "$font.size.sm",
+					line_height = "$font.line.sm",
+					color = "$text.secondary",
+				},
+				ui.div { grow = 1 },
+				-- Slate: pinned's glyph at the line's right end, just before its
+				-- corner (as T3's one-line rows hold it, after the title and
+				-- before the status slot), never between the tile and the name:
+				-- a pinned card's project name starts on the very line every
+				-- other card's does. (The corner keeps its width under the
+				-- pointer, its action laid over it, so the glyph never slides.)
 				ui.show(pinned, ui.div { shrink = 0, y = FIGURES_Y, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
 				corner_of("$text.secondary", true),
 			}
+			local head = ui.row {
+				w_full = true,
+				h = FEED_LINE,
+				mt = ui.raw(FEED_GAP, "the room between a card's lines"),
+				pr = "$space.2",
+				gap = "$zeron.space.tight",
+				items = "center",
+				title,
+				-- Slate: the harness's mark, at the title's end while the card has
+				-- no third line to hold it (the title gives way before it), where
+				-- the third line's would stand.
+				ui.show(function(): boolean
+					return details.harness:get() and not feed_foot(cur())
+				end, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
+			}
 			-- (Each text gives way as the line crowds, and keeps no more than it
 			-- needs: T3's sidebarRowItemFlexClassName.)
-			local function quiet(text: () -> string, glyph: () -> string, most: number?): Node
+			local function quiet(text: () -> string, glyph: () -> string): Node
 				return ui.row {
 					shrink = 1,
 					min_w = 0,
-					max_w = most,
-					gap = "$space.1",
+					gap = "$zeron.space.tight",
 					items = "center",
-					-- (Synara's meta glyph: 12, in the tertiary ink.)
+					-- (Its glyph centred in the tile's column, over a line's
+					-- middle as the tile's is.)
+					-- (T3's: its glyph 14 in the secondary ink, a bare branch's
+					-- 12; its words 12 on a 16 line.)
 					ui.presence(glyph, function(name: string): Node
 						return ui.div {
+							w = FEED_GLYPH,
 							shrink = 0,
 							items = "center",
 							y = OPTICAL,
-							color = "$text.tertiary",
-							Icon { name = name :: Icon.Name, size = 12 },
+							color = "$text.secondary",
+							Icon { name = name :: Icon.Name, size = if name == "git-branch" then 12 else 14 },
 						}
 					end, { shrink = 0 }),
-					FadeText { text, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+					FadeText { text, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.secondary" },
 				}
 			end
-			-- (Synara's project line: its project, its subagents, then where it
-			-- runs, its pull request and its branch at its end; folding away
-			-- with nothing to say.)
 			local foot = ui.show(
 				function(): boolean
 					return feed_foot(cur())
 				end,
 				ui.row {
 					w_full = true,
-					h = FEED_FOOT,
-					mt = ui.raw(FEED_GAP, "the room between a row's lines, Synara's as measured"),
+					h = FEED_LINE,
+					mt = ui.raw(FEED_GAP, "the room between a card's lines"),
 					pr = "$space.2",
 					gap = "$zeron.space.tight",
 					items = "center",
-					ui.show(function(): boolean
-						return details.project_icon:get() and project_of(s.id) ~= nil
-					end, function(): Node
-						return ui.presence(function(): string
-							local p = project_of(s.id)
-							return if p then p.id else ""
-						end, tile_now, { shrink = 0, y = OPTICAL })
-					end),
-					FadeText {
-						project_name,
-						shrink = 1,
-						min_w = 0,
-						text_size = "$font.size.sm",
-						line_height = "$font.line.sm",
-						color = "$text.tertiary",
-					},
-					subagents_pill(function(): number
-						return cur().subagents or 0
-					end, true),
-					ui.div { grow = 1 },
 					ui.show(function(): boolean
 						return feed_device(cur()) ~= nil
 					end, quiet(function(): string
@@ -1791,6 +1811,22 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, function(): string
 						return "remote-server"
 					end)),
+					ui.show(function(): boolean
+						return feed_branch(cur()) ~= nil
+					end, quiet(function(): string
+						return feed_branch(cur()) or ""
+					end, function(): string
+						local row = cur()
+						local worktree = row.worktree
+						if worktree == nil then
+							worktree = worktrees:get()[row.id]
+						end
+						return if worktree then "worktree" else "git-branch"
+					end)),
+					ui.div { grow = 1 },
+					subagents_pill(function(): number
+						return cur().subagents or 0
+					end, true),
 					-- (Its pull request as it stands now: one opened after the
 					-- row was made shows, as the foot's height already counts it.)
 					ui.show(function(): boolean
@@ -1804,19 +1840,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							return if pr then pr_badge(pr, true) else ui.div {}
 						end, { shrink = 0 })
 					end),
-					-- (Synara's branch: no wider than 144.)
-					ui.show(function(): boolean
-						return feed_branch(cur()) ~= nil
-					end, quiet(function(): string
-						return feed_branch(cur()) or ""
-					end, function(): string
-						local row = cur()
-						local worktree = row.worktree
-						if worktree == nil then
-							worktree = worktrees:get()[row.id]
-						end
-						return if worktree then "worktree" else "git-branch"
-					end, 144)),
+					ui.show(details.harness, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
 				}
 			)
 			-- (At work and quiet, it stands back further until the pointer
@@ -1829,6 +1853,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					local st = cur().status
 					return if not strong() and st ~= nil and UNDER_WAY[st] and not hovered:get() and not editing() then 0.7 else 1
 				end,
+				meta,
 				head,
 				foot,
 			}
@@ -1990,8 +2015,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				return { session = s.id }
 			end,
 			drag_preview = function()
-				-- (Slate: an Activity row's, its title and its project's line, as
-				-- tall as its row.)
+				-- (Slate: an Activity row's, its meta line and its title, as tall
+				-- as its row.)
 				-- (Its card as the row's: inset as far, as wide, as round, its
 				-- ring the glass's own point, its words where they stood.)
 				if feed then
@@ -2005,21 +2030,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						rounded = "$radius.md",
 						-- (Its words as the card's: the project's name 12 on 16,
 						-- its title 14 on 20.)
+						ui.row { w_full = true, h = FEED_LINE, items = "center", hint(if p then p.name else "", "$text.secondary", "$font.size.sm") },
 						ui.row {
 							w_full = true,
 							h = FEED_LINE,
+							mt = ui.raw(FEED_GAP, "the room between a card's lines"),
 							pr = "$space.2",
 							items = "center",
 							label(cur().title, strong, nil, nil, "$zeron.sidebar.card.recede", function(): number
 								return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
 							end, "$font.line.lg"),
-						},
-						ui.row {
-							w_full = true,
-							h = FEED_FOOT,
-							mt = ui.raw(FEED_GAP, "the room between a row's lines, Synara's as measured"),
-							items = "center",
-							hint(if p then p.name else "", "$text.tertiary", "$font.size.sm"),
 						},
 					}
 					Glass.style(lifted, "menu")
