@@ -5417,7 +5417,24 @@ fn layer(input:LayerInput)->vec4<f32> {
 		-- own windows, by their names); one with no windows at all (an API
 		-- key) isn't shown. Every window in the tooltip.
 		type Window = { label: string, used: number }
-		type Use = { id: string, name: string, mark: string?, windows: { Window }, used: number, wk: boolean, stale: boolean }
+		type Use = { id: string, name: string, mark: string?, windows: { Window }, used: number, wk: boolean, stale: string? }
+		-- Slate: why its numbers won't move till you do something (signed
+		-- out, its session expired, the format changed), the engine's own
+		-- words; nil for a passing failure (rate limited, no answer, the
+		-- provider's trouble), which the engine retries itself, the numbers
+		-- it shows still fresh.
+		local function stale_why(err: any): string?
+			if type(err) ~= "string" or err == "" then
+				return nil
+			end
+			local e = string.lower(err)
+			for _, passing in { "rate limited", "didn't respond", "couldn't reach", "having trouble" } do
+				if string.find(e, passing, 1, true) then
+					return nil
+				end
+			end
+			return err
+		end
 		-- (The week's window: its name says so, else the first.)
 		local function week_of(windows: { Window }): (Window, boolean)
 			for _, w in windows do
@@ -5473,7 +5490,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 							windows = windows,
 							used = w.used or 0,
 							wk = wk,
-							stale = acc.error ~= nil,
+							stale = stale_why(acc.error),
 						})
 					end
 				end
@@ -5699,9 +5716,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 				shrink = 0,
 				gap = 6,
 				items = "center",
-				-- (Its usage couldn't be had just now: the last it had, faded.)
+				-- (Its numbers won't move till you act: the last it had, faded.)
 				opacity = function(): number
-					return if now:get().stale then 0.5 else 1
+					return if now:get().stale ~= nil then 0.5 else 1
 				end,
 				-- (Its pill gone, too narrow: spread as the pills spread them, the
 				-- first on the left, the last on the right, the rest between.)
@@ -5715,14 +5732,14 @@ fn layer(input:LayerInput)->vec4<f32> {
 				tooltip = Tooltip {
 					function(): string
 						-- Slate: every window by its own name ("Session 98% left ·
-						-- Week 78% left"); its usage not had just now, said so.
+						-- Week 78% left"); and why its numbers won't move, if they won't.
 						local u = now:get()
 						local said: { string } = {}
 						for _, w in u.windows do
 							local label = if w.label and w.label ~= "" then w.label else "Usage"
 							table.insert(said, `{label} {pct(w.used or 0)} left`)
 						end
-						local tail = if u.stale then " · couldn't refresh" else ""
+						local tail = if u.stale then ` · {u.stale}` else ""
 						return `{u.name}: {table.concat(said, " · ")}{tail}`
 					end,
 				},
