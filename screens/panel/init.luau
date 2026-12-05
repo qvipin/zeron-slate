@@ -633,14 +633,39 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	local key = if type(tab.data) == "table" then tab.data.key else nil
 	-- (Or its address: the same page, under whichever title it was opened with.)
 	local address = if type(tab.data) == "table" then tab.data.url else nil
+	-- Slate: a request that says when it was made (`data.opened`: the edited
+	-- files card's Review) takes the plugin's tab of its kind whatever its
+	-- title (the plugin's own, in its language), and its data is written
+	-- into that tab, so the plugin takes what it asks (Git's scope) again.
+	local opened = if type(tab.data) == "table" then tab.data.opened else nil
 	local found: string? = nil
 	for _, t in state.of(k).tabs do
 		if t.kind == "plugin" and t.plugin == tab.plugin and t.plugin_kind == tab.kind then
 			local there = if type(t.data) == "table" then t.data else {}
-			local same = if key ~= nil then there.key == key else t.title == tab.title or (address ~= nil and there.url == address)
+			local same = if key ~= nil then there.key == key elseif opened ~= nil then true else t.title == tab.title or (address ~= nil and there.url == address)
 			if same then
 				found = t.id
 			end
+		end
+	end
+	-- (Slate: its data, the tab's own with the request's over it, written as
+	-- screens/panel/state's `set_url` writes a tab.)
+	if found and opened ~= nil then
+		local was = state.sessions:peek()[k]
+		if was then
+			local s = { tabs = table.clone(was.tabs), active = was.active, visited = table.clone(was.visited) }
+			for i, t in s.tabs do
+				if t.id == found then
+					local next_tab = table.clone(t)
+					local data = if type(t.data) == "table" then table.clone(t.data) else {}
+					for f, v in tab.data do
+						data[f] = v
+					end
+					next_tab.data = data
+					s.tabs[i] = next_tab
+				end
+			end
+			state.sessions:set_key(k, s)
 		end
 	end
 	if found then
@@ -1712,7 +1737,12 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		local a = active()
 		if a then
-			return `{k}\0{a}`
+			-- Slate: a plugin's tab given a new `data.opened` (open_plugin_tab,
+			-- above) is built again, so its plugin reads what it was asked
+			-- even while it's the tab showing.
+			local t = state.find(k, a)
+			local opened = if t and t.kind == "plugin" and type(t.data) == "table" then t.data.opened else nil
+			return if opened ~= nil then `{k}\0{a}\0{opened}` else `{k}\0{a}`
 		end
 		-- The home (no tab) is made only while the panel shows: shut, each
 		-- chat switched to would make another one nobody sees (about 2 ms

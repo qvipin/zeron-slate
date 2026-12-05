@@ -12,9 +12,11 @@
 -- What it lists comes from the reply's edit and write tools (ds/activity's
 -- Tool): each file's path (a tool's `stats`, else its diff's, else its
 -- target), first edit first, its counts summed. A file no tool gave counts
--- for shows none (Claude Code and Codex send no diffs yet). A long settled
--- reply whose blocks the host set aside (`runs`) lists its `tools` alone,
--- when it has them: its blocks aren't asked for here.
+-- for shows none (Claude Code and Codex send no diffs yet), nor one whose
+-- counts come to nothing. A long settled reply's blocks are the host's
+-- (`runs`: src/chat.rs `set_aside` takes its blocks and tools both): asked
+-- for once (`chat.reply_blocks`, as ds/transcript's `aside_blocks` asks), its
+-- edits kept by its id and runs.
 
 local Icon = require("@self/icon")
 local FileIcon = require("@self/file_icons")
@@ -52,41 +54,95 @@ end
 -- The chat the page shows (screens/chat/store's): its folder, for paths.
 local SHOWN = ui.shared("chat.session", nil :: any)
 
--- A path under the chat's folder, from there; any other as it is.
+-- A path with forward slashes (Windows' too) and no leading `./`.
+local function normal(path: string): string
+	local p = string.gsub(path, "\\", "/")
+	while string.sub(p, 1, 2) == "./" do
+		p = string.sub(p, 3)
+	end
+	return p
+end
+
+-- A path under the chat's folder, from there; any other as it is. (A
+-- Windows folder, `C:\...`, matched without regard to case.)
 local function relative(path: string, cwd: string?): string
+	local p = normal(path)
 	if type(cwd) ~= "string" or cwd == "" then
-		return path
+		return p
 	end
-	local root = string.gsub(cwd, "/+$", "")
-	if root ~= "" and string.sub(path, 1, #root + 1) == root .. "/" then
-		return string.sub(path, #root + 2)
+	local root = string.gsub(normal(cwd), "/+$", "")
+	if root == "" then
+		return p
 	end
-	return path
+	local head = string.sub(p, 1, #root + 1)
+	local want = root .. "/"
+	local windows = string.match(root, "^%a:/") ~= nil
+	if head == want or (windows and string.lower(head) == string.lower(want)) then
+		return string.sub(p, #root + 2)
+	end
+	return p
 end
 
 local function base(path: string): string
-	return string.match(path, "([^/]+)/*$") or path
+	local p = string.gsub(path, "\\", "/")
+	return string.match(p, "([^/]+)/*$") or p
 end
 
--- The files a reply edited, in the order it first edited them.
+-- A long reply's blocks, as the host serves them (a test's host, which has
+-- no chat, puts its own here).
+function M.aside(id: string): { any }?
+	local ok, list = pcall(ui.call_sync, "chat.reply_blocks", id)
+	return if ok and type(list) == "table" then list else nil
+end
+
+-- A long reply's edit and write tools, by its id and its runs (the same
+-- runs, the same tools): its blocks asked for once, not as its row is made
+-- again.
+local ASIDE: { [string]: { runs: string, tools: { any } } } = {}
+local function aside_tools(m: any): { any }
+	local runs = {}
+	for _, r in m.runs do
+		table.insert(runs, `{r.key}:{r.n}:{r.sum}`)
+	end
+	local said = `{#m.runs}|{table.concat(runs, ",")}`
+	local kept = ASIDE[m.id]
+	if kept and kept.runs == said then
+		return kept.tools
+	end
+	local list = M.aside(m.id)
+	local tools = {}
+	local function walk(blocks: any)
+		for _, b in blocks do
+			for _, t in b.tools or {} do
+				if t.kind == "edit" or t.kind == "write" then
+					table.insert(tools, t)
+				end
+			end
+			if b.blocks then
+				walk(b.blocks)
+			end
+		end
+	end
+	if list then
+		walk(list)
+		-- (Kept only once had: a host that couldn't say is asked again.)
+		ASIDE[m.id] = { runs = said, tools = tools }
+	end
+	return tools
+end
+
+-- The files a reply edited, in the order it first edited them. A file
+-- named by its name alone (a tool's target) is the one full path that ends
+-- in that name, wherever either came; with two such paths, or none, it
+-- stands apart.
 local function files_of(m: any, cwd: string?): { File }
-	local order: { File } = {}
-	local by: { [string]: File } = {}
+	-- Each edit's path and counts, in order; then each full path by its name.
+	local edits: { { path: string, added: any, removed: any } } = {}
 	local function add(path: any, added: any, removed: any)
 		if type(path) ~= "string" or path == "" then
 			return
 		end
-		local p = relative(path, cwd)
-		local f = by[p]
-		if not f then
-			f = { path = p }
-			by[p] = f
-			table.insert(order, f)
-		end
-		if type(added) == "number" or type(removed) == "number" then
-			f.added = (f.added or 0) + (if type(added) == "number" then added else 0)
-			f.removed = (f.removed or 0) + (if type(removed) == "number" then removed else 0)
-		end
+		table.insert(edits, { path = relative(path, cwd), added = added, removed = removed })
 	end
 	local function tool(t: any)
 		-- (A failed edit changed nothing.)
@@ -112,11 +168,47 @@ local function files_of(m: any, cwd: string?): { File }
 			end
 		end
 	end
-	if m.blocks ~= nil and m.runs == nil then
+	if m.runs ~= nil then
+		for _, t in aside_tools(m) do
+			tool(t)
+		end
+	elseif m.blocks ~= nil then
 		blocks(m.blocks)
 	else
 		for _, t in m.tools or {} do
 			tool(t)
+		end
+	end
+	local full: { [string]: { [string]: boolean } } = {}
+	local named: { [string]: number } = {}
+	local only: { [string]: string } = {}
+	for _, e in edits do
+		if string.find(e.path, "/", 1, true) then
+			local b = base(e.path)
+			full[b] = full[b] or {}
+			if not full[b][e.path] then
+				full[b][e.path] = true
+				named[b] = (named[b] or 0) + 1
+				only[b] = e.path
+			end
+		end
+	end
+	local order: { File } = {}
+	local by: { [string]: File } = {}
+	for _, e in edits do
+		local p = e.path
+		if not string.find(p, "/", 1, true) and named[p] == 1 then
+			p = only[p]
+		end
+		local f = by[p]
+		if not f then
+			f = { path = p }
+			by[p] = f
+			table.insert(order, f)
+		end
+		if type(e.added) == "number" or type(e.removed) == "number" then
+			f.added = (f.added or 0) + (if type(e.added) == "number" then e.added else 0)
+			f.removed = (f.removed or 0) + (if type(e.removed) == "number" then e.removed else 0)
 		end
 	end
 	return order
@@ -152,14 +244,9 @@ local function rule(): Node
 	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$border", aria_hidden = true }
 end
 
--- Whether any tool gave counts: then the header shows the totals.
-local function counted(list: { File }): boolean
-	for _, f in list do
-		if f.added ~= nil then
-			return true
-		end
-	end
-	return false
+-- Whether a file's counts show: given, and not nothing (Synara's).
+local function counted(f: File): boolean
+	return (f.added or 0) + (f.removed or 0) > 0
 end
 
 -- What a transcript makes once for its replies' cards.
@@ -213,7 +300,11 @@ end
 
 -- One file: its icon, its path, its counts. On the latest reply the row
 -- opens Review; on an older one it's only a line.
-local function file_row(f: File, first: boolean, live: boolean, on_review: () -> ()): Node
+-- The row under the pointer (`<message>|<path>`): its path underlined.
+local HOT = ui.state("slate_edited_files_hot", "")
+
+local function file_row(id: string, f: File, first: boolean, live: boolean, on_review: () -> ()): Node
+	local me = `{id}|{f.path}`
 	local inner: { any } = {
 		class = "edited-file",
 		w_full = true,
@@ -222,7 +313,8 @@ local function file_row(f: File, first: boolean, live: boolean, on_review: () ->
 		items = "center",
 		pl = "$space.3",
 		pr = "$space.2",
-		py = "$zeron.space.tight",
+		-- (Synara's 6 round the row and 4 round its button.)
+		py = "$zeron.space.snug",
 		ui.div {
 			shrink = 0,
 			opacity = ui.raw(0.7, "Synara's file icon at 70%"),
@@ -237,9 +329,16 @@ local function file_row(f: File, first: boolean, live: boolean, on_review: () ->
 			text_size = "$zeron.prose.size",
 			color = "$text.primary",
 			tooltip = f.path,
+			-- (Underlined while its row is under the pointer, a pressable one.)
+			underline = if live
+				then function(): boolean
+					return HOT:get() == me
+				end
+				else nil,
+			underline_offset = if live then 2 else nil,
 		},
 		ui.div { grow = 1, min_w = 0 },
-		if f.added ~= nil
+		if counted(f)
 			then stat(function(): number
 				return f.added or 0
 			end, function(): number
@@ -256,6 +355,13 @@ local function file_row(f: File, first: boolean, live: boolean, on_review: () ->
 		inner.focus = control.ring
 		inner.cursor = "pointer"
 		inner.on_click = on_review
+		inner.on_hover = function(inside: boolean)
+			if inside then
+				HOT:set(me)
+			elseif HOT:peek() == me then
+				HOT:set("")
+			end
+		end
 		row = ui.button(inner)
 	else
 		row = ui.row(inner)
@@ -348,7 +454,12 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 						},
 						ui.show(
 							function(): boolean
-								return counted(files:get())
+								local a, r = 0, 0
+							for _, f in files:get() do
+								a += f.added or 0
+								r += f.removed or 0
+							end
+							return a + r > 0
 							end,
 							ui.row {
 								class = "edited-files-total",
@@ -443,7 +554,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 					return if is_latest() then "live" else "still"
 				end, function(kind: string): Node
 					return ui.each(shown, function(f: File, i: number): Node
-						return file_row(f, i == 1, kind == "live", on_review)
+						return file_row(id, f, i == 1, kind == "live", on_review)
 					end, {
 						key = function(f: File): string
 							return `{f.path}|{f.added or ""}|{f.removed or ""}`
