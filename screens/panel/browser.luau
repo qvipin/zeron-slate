@@ -256,6 +256,15 @@ function M.focus_address(tab: Tab): boolean
 	end
 	return false
 end
+-- (Slate, the same: whether its page itself has the keys; an open find
+-- bar it has left doesn't keep ⌘L.)
+function M.page_has_keyboard(tab: Tab): boolean
+	local web = webs[tab.id]
+	local ok, focused = pcall(function(): any
+		return if web then web.focused else false
+	end)
+	return ok and focused == true
+end
 
 -- Settings → Browser: its History page ("history"), else Browsing. (The
 -- shell's, when it's here: a fixture mounts the panel alone.)

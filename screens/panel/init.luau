@@ -498,7 +498,7 @@ function M.focus_composer(): boolean
 		return false
 	end
 	if tab.kind == "browser" then
-		if not Browser or not Browser.focus_address or (focus_in ~= k and not Browser.has_keyboard(tab)) then
+		if not Browser or not Browser.focus_address or (focus_in ~= k and not (Browser.page_has_keyboard or Browser.has_keyboard)(tab)) then
 			return false
 		end
 		return Browser.focus_address(tab)

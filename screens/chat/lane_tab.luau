@@ -204,12 +204,13 @@ end
 -- Slate (until Zeron's focus-composer PR ships; then remove): each side
 -- chat's composer focus, by its slot, while it's made; the app's ⌘L (Focus
 -- composer) gives it the keys through screens/panel. Whether it did: not
--- while its chat asks (a question or an approval stands in its place).
+-- before its composer's made (a fork under way: else the bump would wait,
+-- to take the keys when it's done).
 local focusers: { [string]: State<number> } = {}
-local asking: { [State<number>]: () -> boolean } = {}
+local composing: { [State<number>]: () -> () } = {}
 function M.focus_composer(tab: any): boolean
 	local focus = focusers[tab.id]
-	if not focus or (asking[focus] and asking[focus]()) then
+	if not focus or not composing[focus] then
 		return false
 	end
 	focus:add(1)
@@ -272,11 +273,12 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		end,
 	}
 	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's.
-	asking[focus] = function(): boolean
-		return asks.question:peek() ~= nil or asks.approval:peek() ~= nil
-	end
+	local function made() end
+	composing[focus] = made
 	ui.on_cleanup(function()
-		asking[focus] = nil
+		if composing[focus] == made then
+			composing[focus] = nil
+		end
 	end)
 	local tray = ui.state(`chat_split_tray_{chat}`, nil :: any)
 	local session = view.session
