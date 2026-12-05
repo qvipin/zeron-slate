@@ -324,13 +324,11 @@ local TALL = 46
 -- Slate: Activity's rows, as T3 Code's sidebar cards (SidebarThreadRow,
 -- sidebarCardHeightRem): 8 points in from the card's edge all round, a 20
 -- point meta line, the title's line, and, with something to say, a third.
--- Every line 20 tall and 2 apart (T3's are 20, 20 and 16, 4 and 2 apart:
--- with each line's words centred in its 20, the room between one line's
--- words and the next's is the same down the card, and the same above the
--- first as under the last). 58 tall, or 80.
-local FEED_PAD, FEED_LINE, FEED_GAP = 8, 20, 2
-local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_GAP
-local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_LINE
+-- T3's lines exactly: 20, 20 and 16 tall, the title 4 below the meta
+-- line and the third line 2 below the title. 60 tall, or 78.
+local FEED_PAD, FEED_LINE, FEED_TITLE_GAP, FEED_GAP, FEED_FOOT = 8, 20, 4, 2, 16
+local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_TITLE_GAP
+local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
 -- Slate: an Activity card stands this far in from the sidebar's edges (its
 -- ring and corners clear of them, nothing of it cut), its ring a point
 -- inside that; its words still on the top level's line (TOP), 8 in from
@@ -1756,7 +1754,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local head = ui.row {
 				w_full = true,
 				h = FEED_LINE,
-				mt = ui.raw(FEED_GAP, "the room between a card's lines"),
+				mt = ui.raw(FEED_TITLE_GAP, "T3's room above a card's title"),
 				pr = "$space.2",
 				gap = "$zeron.space.tight",
 				items = "center",
@@ -1799,8 +1797,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end,
 				ui.row {
 					w_full = true,
-					h = FEED_LINE,
-					mt = ui.raw(FEED_GAP, "the room between a card's lines"),
+					h = FEED_FOOT,
+					mt = ui.raw(FEED_GAP, "T3's room above a card's third line"),
 					pr = "$space.2",
 					gap = "$zeron.space.tight",
 					items = "center",
@@ -2034,7 +2032,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						ui.row {
 							w_full = true,
 							h = FEED_LINE,
-							mt = ui.raw(FEED_GAP, "the room between a card's lines"),
+							mt = ui.raw(FEED_TITLE_GAP, "T3's room above a card's title"),
 							pr = "$space.2",
 							items = "center",
 							label(cur().title, strong, nil, nil, "$zeron.sidebar.card.recede", function(): number
