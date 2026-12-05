@@ -215,42 +215,91 @@ function M.when(s: Session): string
 end
 
 -- Slate: how long a chat has worked this turn, as T3 Code's sidebar has it
--- (its working clock: "42s", "5m", "1h 5m"). There's no turn's start in a
--- session, so it's stamped as the chat is first seen working: when it
--- last moved (`time`, `os.time()` seconds), else now; the stamp kept here
--- by the chat's id, for every row of it. The sidebar tells it every chat
--- as they change (`M.settle`), whether a row of it shows or not: one seen
--- working is stamped, one not working (or gone) let go, so its next turn
--- counts afresh and nothing is kept for a chat no longer there.
+-- (its working clock: "42s", "5m", "1h 5m"), counted as T3's is, from the
+-- turn's own start: the account's `working_since` (a side chat's `since`),
+-- when Zeron gives it. Until it does, from when the chat is first seen
+-- working, stamped here by its id for every row of it: never from when it
+-- last moved (a chat quiet for hours turns working before that moves, and
+-- its clock read "12h"). The sidebar tells it every chat as they change
+-- (`M.settle`), whether a row of it shows or not: one seen working is
+-- stamped, one not working (or gone) let go, so its next turn counts afresh
+-- and nothing is kept for a chat no longer there.
 local work_began: { [string]: number } = {}
+local turn_from: { [string]: number } = {}
+-- (The open chat's, meanwhile, as its transcript's working line counts
+-- it: its streaming reply's turn, or its newest message's while it waits
+-- on its reply.)
+local function open_turn(id: string): number?
+	local ok, store = pcall(require, "@app/screens/chat/store")
+	if not ok or not store then
+		return nil
+	end
+	local s = store.session:peek()
+	if not s or s.id ~= id then
+		return nil
+	end
+	local list = store.messages:peek()
+	local m = list[#list] :: any
+	if not m then
+		return nil
+	elseif m.role == "assistant" and m.streaming then
+		return m.turn_from or m.started
+	elseif m.role == "user" and m.waiting == "working" then
+		return m.since
+	end
+	return nil
+end
 local function began(c: Session): number
+	local now = os.time()
+	local from = turn_from[c.id] or open_turn(c.id)
+	if type(from) == "number" then
+		return math.min(from, now)
+	end
 	local at = work_began[c.id]
 	if at == nil then
-		local now = os.time()
-		local t = c.time
-		at = if type(t) == "number" and t <= now then t else now
-		work_began[c.id] = at
+		at = now
+		-- (Stamped only working: a row on its way out reads it once more.)
+		if c.status == "working" then
+			work_began[c.id] = at
+		end
 	end
 	return at
 end
--- Slate: stamp listed working chats. Keep a hidden chat's stamp while
--- the account still has it working.
+-- Slate: stamp listed working chats, and read each working chat's turn
+-- start off the account. Keep a hidden chat's stamp while the account still
+-- has it working.
 function M.settle(by_id: { [string]: Session })
 	local all = by_id
-	if next(work_began) ~= nil then
-		local ok, sessions = pcall(require, "@account/sessions")
-		if ok then
+	local ok, sessions = pcall(require, "@account/sessions")
+	local now = if ok then (sessions.now:peek() :: any) else nil
+	table.clear(turn_from)
+	if now then
+		local function note(c: any, at: any)
+			if type(at) == "number" and (c.status == "working" or c.status == "input") then
+				turn_from[c.id] = at
+			end
+		end
+		for _, c in now.chats or {} do
+			note(c, c.working_since)
+		end
+		for _, kids in now.children or {} do
+			for _, c in kids do
+				note(c, c.working_since or c.since)
+			end
+		end
+		if next(work_began) ~= nil then
 			all = {}
-			for _, c in sessions.now:peek().chats do
+			for _, c in now.chats or {} do
 				if work_began[c.id] ~= nil then
 					all[c.id] = c
 				end
 			end
 		end
 	end
+	-- (Asking keeps its turn's stamp: an approval doesn't start it again.)
 	for id in work_began do
 		local c = all[id]
-		if not c or c.status ~= "working" then
+		if not c or (c.status ~= "working" and c.status ~= "input") then
 			work_began[id] = nil
 		end
 	end
@@ -343,8 +392,8 @@ end)
 function M.standing(cur: () -> Session, ink: string?, glyph_y: number?, size: string?, clock: boolean?): Node
 	return ui.presence(function(): string
 		local c = cur()
-		-- (Working no more: its turn's stamp let go.)
-		if c.status ~= "working" then
+		-- (Its turn over: its stamp let go.)
+		if c.status ~= "working" and c.status ~= "input" then
 			work_began[c.id] = nil
 		end
 		return c.status or "time"
