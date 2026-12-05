@@ -542,7 +542,8 @@ function M.subagents(n: () -> number, card: boolean?): Node
 				label = function(): string
 					return locale.s("ds.sidebar.subagents_running", { n = n() })
 				end,
-				Icon { name = "bot", size = 14 },
+				-- (Slate: beside its count, a point lower: ds/sidebar's FIGURES_Y.)
+				ui.div { y = 0.5, Icon { name = "bot", size = 14 } },
 				ui.text { count, text_size = "$font.size.sm", line_height = "$font.line.sm", weight = "$font.weight.regular", color = "$text.secondary", tabular = true },
 			}
 		)
