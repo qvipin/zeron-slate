@@ -5527,15 +5527,18 @@ fn layer(input:LayerInput)->vec4<f32> {
 		end
 		-- Slate: kept live, all through one `refresh` (this Mac's usage again,
 		-- and the agents again if they couldn't be had), only while the strip
-		-- shows. (The host forces usage at most every 30 s and backs off when
-		-- the provider says too many, so asking is always safe.)
+		-- shows, and never more than every two minutes: an ask sooner waits
+		-- for the two minutes' end, a burst of them one ask. (Each ask probes
+		-- every provider, and Anthropic's says too many eagerly.)
 		-- (In a function of its own, for the registers.)
 		local refresh = (function(): () -> ()
 			local loaded_at = -math.huge
-			local function refresh()
-				if not usage_on:peek() then
-					return
-				end
+			local GAP = 120000
+			-- (When it last asked, and when the ask that waits is due: a time,
+			-- not a flag, so a wait an effect let go of never blocks the next.)
+			local asked_at, waiting_until = -math.huge, -math.huge
+			local function ask()
+				asked_at = ui.now()
 				agents.refresh_device("")
 				-- (The agents again at most every 10 s: the host doesn't hold
 				-- that back itself.)
@@ -5544,19 +5547,42 @@ fn layer(input:LayerInput)->vec4<f32> {
 					agents.load()
 				end
 			end
+			local function refresh()
+				if not usage_on:peek() then
+					return
+				end
+				local now = ui.now()
+				local wait = asked_at + GAP - now
+				if wait <= 0 then
+					ask()
+				elseif waiting_until <= now then
+					-- (The ask that waits asks when it's due, whatever the
+					-- clock says then.)
+					waiting_until = now + wait
+					ui.after(wait, function()
+						if usage_on:peek() then
+							ask()
+						end
+					end)
+				end
+			end
 			-- First sight: this Mac's accounts (the host probes them), and the
 			-- agents once, while they're still being looked for.
 			ui.effect(function()
 				if usage_on:get() then
+					-- (The host probes them on first sight: that's this ask.)
+					if asked_at == -math.huge then
+						asked_at = ui.now()
+					end
 					agents.watch_device("")
 					if (agents.now:peek() :: any).state == "looking" then
 						agents.load()
 					end
 				end
 			end)
-			-- The window coming to the front, at once; and every five minutes
-			-- while it's there.
-			local front = false
+			-- The window coming to the front, at once; and every ten minutes
+			-- while it's there. (Not on first sight: that asked already.)
+			local front = true
 			ui.effect(function()
 				local active = ui.window == nil or ui.window.active:get() ~= false
 				local on = usage_on:get()
@@ -5565,7 +5591,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 				end
 				front = active and on
 				if active and on then
-					ui.every(300000, function()
+					ui.every(600000, function()
 						refresh()
 						return true
 					end)
