@@ -226,16 +226,42 @@ end
 -- and nothing is kept for a chat no longer there.
 local work_began: { [string]: number } = {}
 local turn_from: { [string]: number } = {}
+-- (The open chat's, meanwhile, as its transcript's working line counts
+-- it: its streaming reply's turn, or its newest message's while it waits
+-- on its reply.)
+local function open_turn(id: string): number?
+	local ok, store = pcall(require, "@app/screens/chat/store")
+	if not ok or not store then
+		return nil
+	end
+	local s = store.session:peek()
+	if not s or s.id ~= id then
+		return nil
+	end
+	local list = store.messages:peek()
+	local m = list[#list] :: any
+	if not m then
+		return nil
+	elseif m.role == "assistant" and m.streaming then
+		return m.turn_from or m.started
+	elseif m.role == "user" and m.waiting == "working" then
+		return m.since
+	end
+	return nil
+end
 local function began(c: Session): number
 	local now = os.time()
-	local from = turn_from[c.id]
-	if from ~= nil then
+	local from = turn_from[c.id] or open_turn(c.id)
+	if type(from) == "number" then
 		return math.min(from, now)
 	end
 	local at = work_began[c.id]
 	if at == nil then
 		at = now
-		work_began[c.id] = at
+		-- (Stamped only working: a row on its way out reads it once more.)
+		if c.status == "working" then
+			work_began[c.id] = at
+		end
 	end
 	return at
 end
@@ -270,9 +296,10 @@ function M.settle(by_id: { [string]: Session })
 			end
 		end
 	end
+	-- (Asking keeps its turn's stamp: an approval doesn't start it again.)
 	for id in work_began do
 		local c = all[id]
-		if not c or c.status ~= "working" then
+		if not c or (c.status ~= "working" and c.status ~= "input") then
 			work_began[id] = nil
 		end
 	end
@@ -365,8 +392,8 @@ end)
 function M.standing(cur: () -> Session, ink: string?, glyph_y: number?, size: string?, clock: boolean?): Node
 	return ui.presence(function(): string
 		local c = cur()
-		-- (Working no more: its turn's stamp let go.)
-		if c.status ~= "working" then
+		-- (Its turn over: its stamp let go.)
+		if c.status ~= "working" and c.status ~= "input" then
 			work_began[c.id] = nil
 		end
 		return c.status or "time"
