@@ -850,11 +850,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			or feed_branch(s) ~= nil
 			or (details.pr:get() and s.pr ~= nil)
 			or (s.subagents or 0) > 0
-			-- Slate: and its harness's mark, shown: the third line keeps it
-			-- in its place at the card's foot rather than fold it onto the
-			-- title's end (T3's keepLines for the bottom line), so every card
-			-- stands as tall and its mark where every other's is.
-			or details.harness:get()
 	end
 	-- A session's height: regular, two lines while it has a second to show.
 	-- (Slate: `feed`, an Activity row's, whatever the density: two lines, or
@@ -1715,8 +1710,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- bright unless it recedes (`strong`, T3's shouldRecedeSidebarThread);
 		-- and a third line, where it runs and its branch, then its subagents,
 		-- its pull request and its harness's mark at its end, folding away with
-		-- nothing else to say (`feed_foot`, which its height reads too; with
-		-- the mark shown, it stays for the mark).
+		-- nothing else to say, the mark then at the title's end (`feed_foot`,
+		-- which its height reads too).
 		local function feed_words(): Node
 			local function pinned(): boolean
 				return (if list_now then list_now() else (place :: Place).list) == "pinned"
