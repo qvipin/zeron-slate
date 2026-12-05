@@ -322,11 +322,12 @@ local MIN_W, MAX_W = 242, 400
 -- inside a compact row's top and bottom inset.
 local TALL = 46
 -- Slate: Activity's rows, as Synara's (SidebarActivityView's activity
--- row): 8 points in from the card's edge top and bottom, the title's line
--- (20, its agent's mark leading it), and, with something to say, the
--- project's line under it (16, 4 below): its project, then its subagents,
--- where it runs, its pull request and its branch. 36 tall, or 56.
-local FEED_PAD, FEED_LINE, FEED_GAP, FEED_FOOT = 8, 20, 4, 16
+-- row, measured off its sidebar: a row every 61): 10 points in from the
+-- card's edge top and bottom, the title's line (20, its agent's mark
+-- leading it), and, with something to say, the project's line under it
+-- (16, 5 below): its project, then its subagents, where it runs, its pull
+-- request and its branch. 40 tall, or 61.
+local FEED_PAD, FEED_LINE, FEED_GAP, FEED_FOOT = 10, 20, 5, 16
 local FEED_SHORT = FEED_PAD * 2 + FEED_LINE
 local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
 -- Slate: an Activity card stands this far in from the sidebar's edges (its
@@ -1759,7 +1760,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				ui.row {
 					w_full = true,
 					h = FEED_FOOT,
-					mt = ui.raw(FEED_GAP, "Synara's gap-1 between a row's lines"),
+					mt = ui.raw(FEED_GAP, "the room between a row's lines, Synara's as measured"),
 					pr = "$space.2",
 					gap = "$zeron.space.tight",
 					items = "center",
@@ -2016,7 +2017,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						ui.row {
 							w_full = true,
 							h = FEED_FOOT,
-							mt = ui.raw(FEED_GAP, "Synara's gap-1 between a row's lines"),
+							mt = ui.raw(FEED_GAP, "the room between a row's lines, Synara's as measured"),
 							items = "center",
 							hint(if p then p.name else "", "$text.tertiary", "$font.size.sm"),
 						},
