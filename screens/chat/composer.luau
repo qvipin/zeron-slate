@@ -1638,8 +1638,8 @@ local function Composer(): Node
 	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's hint,
 	-- as Paseo's: "⌘L to focus" (the shortcut as menus show it, following a
 	-- rebind; none unbound), small and quiet, at the right end of the
-	-- draft's first line, while the draft is empty, without the keys, and
-	-- not opened out (a new chat's). Laid over the pill from where the
+	-- draft's first line, while the draft is empty and without the keys (a
+	-- new chat's too). Laid over the pill from where the
 	-- draft's box stands in the composer's (ds.Composer has no room to give
 	-- it: nothing written shows under it, as it goes once typed in).
 	local composer_box = ui.ref()
@@ -1669,7 +1669,7 @@ local function Composer(): Node
 				return false
 			end
 			local combo = keys.combo("shell.focus_composer")
-			return combo ~= "" and shared.text:get() == "" and not draft_focused:get() and not shown_new() and (at()) ~= nil
+			return combo ~= "" and shared.text:get() == "" and not draft_focused:get() and (at()) ~= nil
 		end, ui.text {
 			function(): string
 				return `{ui.shortcut_text(keys.combo("shell.focus_composer"))} to focus`
