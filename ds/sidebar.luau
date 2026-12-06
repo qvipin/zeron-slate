@@ -1849,7 +1849,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							return if pr then pr_badge(pr, true) else ui.div {}
 						end, { shrink = 0 })
 					end),
-					ui.show(details.harness, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
+					-- (Slate: beside the subagents' count, on its figures' line.)
+					ui.show(details.harness, ui.div { shrink = 0, y = FIGURES_Y, agent(s, strong, cur) }),
 				}
 			)
 			-- (At work and quiet, it stands back further until the pointer
