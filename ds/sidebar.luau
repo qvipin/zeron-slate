@@ -1769,7 +1769,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					shrink = 0,
 					-- (On the title's line, centred on its capitals: as
 					-- measured, a point and a half below OPTICAL's.)
-					y = ui.raw(OPTICAL + 1.5, "the mark on the title's capitals, as measured"),
+					y = OPTICAL + 1.5,
 					agent(s, strong, cur),
 				}),
 			}
