@@ -1251,7 +1251,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				shadow = if card then "$zeron.sidebar.card.lift" else nil,
 				ml = if card then ui.raw(CARD_INSET, "a card clear of the sidebar's edges") else nil,
 				-- On the rail, an island's control: the title bar's corner.
-				rounded = if railed() or card then "$radius.md" else nil,
+				-- (Slate: a card's, every row's: radius.sm.)
+				rounded = if railed() then "$radius.md" elseif card then "$radius.sm" else nil,
 				-- (The rail's doesn't clip: a tile's badge hangs past its corner.)
 				overflow = if railed() then "visible" else "hidden",
 				ui.row {
@@ -2025,7 +2026,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						ml = ui.raw(CARD_INSET, "a card clear of the sidebar's edges"),
 						pl = ui.raw(TOP - CARD_INSET - CARD_RING, "where the row's words stood"),
 						pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
-						rounded = "$radius.md",
+						rounded = "$radius.sm",
 						-- (Its words as the card's: the project's name 12 on 16,
 						-- its title 14 on 20.)
 						ui.row { w_full = true, h = FEED_LINE, items = "center", hint(if p then p.name else "", "$text.secondary", "$font.size.sm") },
