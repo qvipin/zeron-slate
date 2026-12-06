@@ -18,6 +18,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `screens/chat/lane_tab.luau` | A side chat's project tile in its panel tab. |
 | `screens/shell/page.luau` | The default wallpaper. |
 | `screens/shell/init.luau` | The new-chat panel's toggle, shortcuts and title-bar placement. |
+| `screens/settings/prefs.luau` | Settings' stored choices; Slate's file viewer shows every file by default. |
 | `screens/shell/view.luau` | The new-chat page's own panel state. |
 | `screens/panel/home.luau` | The panel's empty page with no session: T3 Code's launcher. |
 | `screens/panel/init.luau` | The panel's tab strip, side-chat tiles and transcript placement. |
