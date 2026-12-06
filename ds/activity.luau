@@ -265,8 +265,51 @@ local function script_index(shell: string, words: { string }): number?
 	return if command_mode then #words + 1 else nil
 end
 
-local function without_wrapper(command: string): string
-	local trimmed = string.match(command, "^%s*(.-)%s*$") or command
+-- Slate: whitespace off both ends in one pass (a lazy `^%s*(.-)%s*$` is
+-- quadratic on a long command).
+local function trim(s: string): string
+	local a = string.find(s, "%S")
+	if not a then
+		return ""
+	end
+	local b = #s
+	while b > a do
+		local c = string.byte(s, b)
+		if c == 32 or (c >= 9 and c <= 13) then
+			b -= 1
+		else
+			break
+		end
+	end
+	return if a == 1 and b == #s then s else string.sub(s, a, b)
+end
+
+-- Slate: a command past 32 KB (a long heredoc) isn't parsed: it shows as it
+-- is, and its line is cut early. What's parsed is remembered by its words,
+-- a few hundred at most, as a row reads it many times while it streams.
+local PARSE_MOST = 32 * 1024
+local LINE_MOST = 1024
+local REMEMBERED_MOST = 512
+local function remembered(): (t: { [string]: string }, k: string, value: string) -> ()
+	local n = 0
+	return function(t: { [string]: string }, k: string, value: string)
+		if t[k] == nil then
+			n += 1
+			if n > REMEMBERED_MOST then
+				table.clear(t)
+				n = 1
+			end
+		end
+		t[k] = value
+	end
+end
+local STRIPPED: { [string]: string } = {}
+local strip_kept = remembered()
+local LINES: { [string]: string } = {}
+local line_kept = remembered()
+
+local function strip(command: string): string
+	local trimmed = trim(command)
 	local words = shell_words(trimmed)
 	if not words or #words < 2 then
 		return trimmed
@@ -281,8 +324,55 @@ local function without_wrapper(command: string): string
 	if at == nil or at ~= #words then
 		return trimmed
 	end
-	local script = string.match(words[at], "^%s*(.-)%s*$") or ""
+	local script = trim(words[at])
 	return if script ~= "" then script else trimmed
+end
+
+local function without_wrapper(command: string): string
+	if #command > PARSE_MOST then
+		return trim(command)
+	end
+	local known = STRIPPED[command]
+	if known == nil then
+		known = strip(command)
+		strip_kept(STRIPPED, command, known)
+	end
+	return known
+end
+
+-- Slate: a line on one line, its whitespace runs as single spaces, cut
+-- early when it's long (the row fades it out long before).
+local function one_line(text: string): string
+	if #text > PARSE_MOST then
+		return (string.gsub(string.sub(text, 1, LINE_MOST), "%s+", " "))
+	end
+	local known = LINES[text]
+	if known == nil then
+		local cut = if #text > LINE_MOST then string.sub(text, 1, LINE_MOST) else text
+		known = (string.gsub(cut, "%s+", " "))
+		line_kept(LINES, text, known)
+	end
+	return known
+end
+
+-- Slate: a tooltip's words, 12 lines or 1,200 characters at most.
+local TIP_LINES = 12
+local TIP_CHARS = 1200
+local function tip_of(text: string): string
+	local cut = string.sub(text, 1, TIP_CHARS)
+	local at, lines = 0, 0
+	while true do
+		local nl = string.find(cut, "\n", at + 1, true)
+		if not nl then
+			break
+		end
+		lines += 1
+		if lines >= TIP_LINES then
+			return string.sub(cut, 1, nl - 1) .. "\n…"
+		end
+		at = nl
+	end
+	return if #text > TIP_CHARS then cut .. "…" else cut
 end
 
 -- Slate: Zeron keeps its own CLI calls out of the transcript, their command
@@ -298,7 +388,11 @@ local function own_call(t: Tool): boolean
 end
 
 local function own_tool(t: Tool): string?
-	return if t.kind == "exec" and t.target then string.match(t.target, OWN_TOOL) else nil
+	local target = t.target
+	if t.kind ~= "exec" or not target or string.sub(target, 1, 16) ~= "zeron tool call " or #target > PARSE_MOST then
+		return nil
+	end
+	return string.match(target, OWN_TOOL)
 end
 
 -- Slate: a shell command's row (its verb "Ran"), not a tool's ("Used …").
@@ -321,10 +415,10 @@ local function line_of(t: Tool): string
 			return ""
 		end
 		if is_command(t) then
-			return (string.gsub(without_wrapper(target), "%s+", " "))
+			return one_line(without_wrapper(target))
 		end
 	end
-	return (string.gsub(t.target or "", "%s+", " "))
+	return one_line(t.target or "")
 end
 
 -- Slate: the command an opened row shows, its wrapper off: its whole call
@@ -341,14 +435,11 @@ local function verb_of(t: Tool, running: boolean): string
 	if own_call(t) or own_tool(t) ~= nil then
 		return "Used"
 	end
-	if t.kind == "exec" and t.verb == "Ran" and t.exit_code == nil then
+	-- (Settled, a call that never got its words is plain "Ran", the
+	-- placeholder off its line: `line_of`.)
+	if t.kind == "exec" and t.verb == "Ran" and t.exit_code == nil and (t.live == true or running) then
 		local target = t.target or ""
-		if PLACEHOLDER[target] then
-			return "Running…"
-		end
-		if t.live == true or running then
-			return if target == "" then "Running…" else "Running"
-		end
+		return if target == "" or PLACEHOLDER[target] then "Running…" else "Running"
 	end
 	return t.verb
 end
@@ -517,7 +608,7 @@ local function target_line(now: () -> Tool, clip: any, text: any, cut: () -> boo
 					max_w = 384,
 					ui.text {
 						function(): string
-							return now().target or ""
+							return tip_of(now().target or "")
 						end,
 						literal = true,
 						wrap = true,
@@ -746,7 +837,7 @@ local function thought_row(
 	}
 end
 
-local OPENS: { [string]: boolean } = { exec = true, read = true, edit = true, write = true, search = true, glob = true, web = true }
+-- Slate: no `OPENS` by kind: a row opens by what it has (`openable`).
 local COUNTS: { [string]: boolean } = { edit = true, write = true }
 
 local REVIEW_TONE: { [string]: string } = {
@@ -845,7 +936,11 @@ local function row(
 	local function lane(): any
 		return if open_subagent then (now() :: any).subagent else nil
 	end
-	local opens = not own_call(t) and (t.call ~= nil or lane() ~= nil or OPENS[t.kind] == true or has_pictures())
+	-- Slate: whether a press does something, live: a row whose line is
+	-- cut off opens as one with a call does (not by its kind).
+	local function opens(): boolean
+		return lane() ~= nil or openable()
+	end
 	-- Slate: its verb and label as `verb_of` and `line_of` read them, live.
 	local label: string | () -> string = function(): string
 		return label_of(now(), running())
@@ -896,11 +991,13 @@ local function row(
 			hover = { bg = "#00000000" },
 			active = { bg = "#00000000" },
 			focusable = opens,
-			focus = if opens then control.ring else { border = 0 },
+			focus = control.ring,
 			selectable = false,
 			label = label,
-			expanded = if opens then showing else nil,
-			cursor = if opens then "pointer" else nil,
+			expanded = if own_call(t) then nil else showing,
+			cursor = function(): string
+				return if opens() then "pointer" else "default"
+			end,
 			on_click = function()
 				local sub = lane()
 				if sub and open_subagent then
