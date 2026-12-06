@@ -172,6 +172,36 @@ return function(): Node
 			(chat.open_model_picker :: any)()
 		end
 	end
+	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L, the
+	-- composer, as Paseo's. A palette's folder path to edit keeps it (as Open
+	-- Location did), and a palette or New project open over the page leaves
+	-- it be; the panel showing gives it to a browser tab with the keyboard
+	-- (its address) or a side chat with the panel's (its own composer)
+	-- (screens/panel `focus_composer`; a hidden panel never takes it); else
+	-- the chat's composer, on a session or a new chat.
+	runs["shell.focus_composer"] = function()
+		local CommandPalette: any = boundary.load("@ds/command_palette")
+		if CommandPalette and CommandPalette.type_path and CommandPalette.type_path() then
+			return true
+		end
+		local add: any = boundary.load("@app/screens/shell/add_project")
+		if view.palette:peek() or (add and add.shown:peek()) then
+			return false
+		end
+		local panel: any = boundary.load("@app/screens/panel")
+		if panel and panel.focus_composer and (panel.focus_composer :: any)() == true then
+			return true
+		end
+		local name = route.current:peek().name
+		if name ~= "session" and name ~= "home" then
+			return false
+		end
+		local shared: any = boundary.load("@app/screens/chat/shared")
+		if shared and shared.focus then
+			shared.focus:add(1)
+		end
+		return true
+	end
 	runs["shell.archive"] = function()
 		local id = route.current:peek().session
 		if not id then

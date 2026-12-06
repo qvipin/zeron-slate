@@ -235,7 +235,8 @@ def undeclared(src):
     declared = set()
     for m in re.finditer(r"\blocal\s+function\s+(\w+)|\bfunction\s+(\w+)\b", code):
         declared.add(m.group(1) or m.group(2))
-    for m in re.finditer(r"\blocal\s+([\w\s,:<>?|{}()\[\].]+?)(?==|\n|$)", code):
+    # (`-` for a function type's arrow: `local Page: (props: any) -> Node`.)
+    for m in re.finditer(r"\blocal\s+([\w\s,:<>?|{}()\[\].-]+?)(?==|\n|$)", code):
         declared |= set(re.findall(r"(?:^|,)\s*(\w+)", m.group(1)))
     for m in re.finditer(r"\bfor\s+([\w\s,]+?)\s+in\b|\bfor\s+(\w+)\s*=", code):
         declared |= set(re.findall(r"\w+", m.group(1) or m.group(2)))

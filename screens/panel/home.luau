@@ -866,6 +866,11 @@ local function lanes(props: Props, sid: string): Node
 		local parent = chat_of(sid)
 		local project = if parent then parent.project else nil
 		for _, c in (if props.side then props.side(sid) else {}) do
+			-- Slate: a subagent Zeron spawned is listed with the subagents,
+			-- not here (an agent's own "side" one stays a side chat).
+			if c.child_kind == "subagent" then
+				continue
+			end
 			table.insert(out, {
 				id = c.id,
 				title = c.title,
@@ -882,11 +887,13 @@ local function lanes(props: Props, sid: string): Node
 		return out
 	end)
 	-- Subagents, as the view sorts sessions (by when each was spawned).
+	-- Slate: one list of both kinds: the harness's own (the open chat's
+	-- transcript says them, so only while it's this session) and the child
+	-- chats Zeron spawned as subagents (the session's, open or not). Both
+	-- `at`s are unix seconds (a message's start; when a child was made, not
+	-- its turn's `since`, so it doesn't move as a turn ends), so they sort
+	-- together (ds/panel_home sorts them).
 	local subs = ui.computed(function(): { any }
-		local s = store.session:get()
-		if not s or s.id ~= sid or not props.subagents then
-			return {}
-		end
 		-- (A subagent runs on its session's harness: its mark, where it has
 		-- none of its own. And in its session's project, on its device,
 		-- always: one list, never grouped.)
@@ -895,21 +902,52 @@ local function lanes(props: Props, sid: string): Node
 		local project = project_data(if parent then parent.project else nil)
 		local device = device_data(if parent then parent.device else nil)
 		local out = {}
-		for _, a in props.subagents() do
-			table.insert(out, {
-				id = a.ref,
-				title = a.title,
-				status = showing(a.ref, a.status, a.at),
-				agent = a.agent or harness,
-				at = a.at,
-				created = a.at,
-				sub = a,
-				project = project,
-				device = device,
-			})
+		local s = store.session:get()
+		if s and s.id == sid and props.subagents then
+			for _, a in props.subagents() do
+				table.insert(out, {
+					id = a.ref,
+					title = a.title,
+					status = showing(a.ref, a.status, a.at),
+					agent = a.agent or harness,
+					at = a.at,
+					created = a.at,
+					sub = a,
+					project = project,
+					device = device,
+				})
+			end
+		end
+		-- (A Zeron-spawned one is a chat of its own: its own mark, on its own
+		-- device; done or failed showing until seen, as a side chat's.)
+		for _, c in (if props.side then props.side(sid) else {}) do
+			if c.child_kind == "subagent" then
+				table.insert(out, {
+					id = c.id,
+					title = c.title,
+					status = showing(c.id, c.status, c.updated),
+					agent = c.agent or harness,
+					at = c.created,
+					created = c.created,
+					child = c,
+					project = project,
+					device = device_data(c.device),
+				})
+			end
 		end
 		return out
 	end)
+	-- Slate: a subagent's row opens its lane: the harness's own read only,
+	-- a Zeron-spawned one as its side chat is (its composer kept).
+	local function open_sub(l: any)
+		if l.child then
+			if props.open_side then
+				props.open_side(sid, l.child)
+			end
+		elseif props.open_subagent then
+			props.open_subagent(sid, l.sub)
+		end
+	end
 	-- A side chat's menu: the sidebar's own session menu (screens/shell/
 	-- sidebar `session_menu`), where the sidebar's there.
 	local function side_menu(l: any): { any }?
@@ -1172,17 +1210,11 @@ local function lanes(props: Props, sid: string): Node
 			return subs:get()
 		end, function(l: any): string
 			return locale.s("panel.home.open_subagent", { title = l.title })
-		end, function(l: any)
-			if props.open_subagent then
-				props.open_subagent(sid, l.sub)
-			end
-		end, function(l: any): { any }?
+		end, open_sub, function(l: any): { any }?
 			-- A subagent's: only opening it (it has no chat of its own to
 			-- rename, archive or link to).
 			return M.subagent_menu(function()
-				if props.open_subagent then
-					props.open_subagent(sid, l.sub)
-				end
+				open_sub(l)
 			end)
 		end, nil, true, nil, nil, true),
 	}

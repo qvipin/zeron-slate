@@ -21,6 +21,8 @@
 --                                         ⌘ is held, as wide as the wider
 --   SessionRow.pr_badge(pr)               its pull request
 --   SessionRow.subagents(n)               subagents running under it
+--   SessionRow.subagents_of(c)            how many (Slate: both kinds, no side
+--                                         chats)
 --   SessionRow.on_tree(body, tree, lead)  under a group: a branch off the
 --                                         group's trunk
 --   SessionRow.pager_lead(whole)          "Show N more"'s chevron
@@ -114,12 +116,9 @@ function M.label(
 		grow = 1,
 		text_size = size or "$font.size.md",
 		line_height = line,
-		weight = function()
-			if weight then
-				return weight
-			end
-			return if strong and strong() then "$font.weight.medium" else "$font.weight.regular"
-		end,
+		-- (Slate: regular, strong or not, as Synara's rows are (font-normal):
+		-- a strong row stands out by its ink alone.)
+		weight = weight or "$font.weight.regular",
 		color = function()
 			return if strong == nil or strong() then "$text.primary" else ink or "$text.secondary"
 		end,
@@ -142,7 +141,9 @@ end
 
 -- Its harness's mark, faint unless the session asks to be seen; an agent
 -- from the ACP registry's, in its colours; none, a faint dot.
-function M.mark(cur: () -> Session, strong: () -> boolean): Node
+-- (Slate: `size`, its glyph's where a line's words are smaller or larger
+-- than a row's: 14 else.)
+function M.mark(cur: () -> Session, strong: () -> boolean, size: number?): Node
 	-- (Keyed by the agent and whether its icon is known: built again only
 	-- when either changes.)
 	local function registry(): string
@@ -166,7 +167,7 @@ function M.mark(cur: () -> Session, strong: () -> boolean): Node
 					return ui.div {}
 				end
 				local harness = string.match(key, "^[^%z]+") or key
-				return AgentMark { label = harness, seed = harness, icon = cur().agent_icon, size = 14, bare = true }
+				return AgentMark { label = harness, seed = harness, icon = cur().agent_icon, size = size or 14, bare = true }
 			end)
 		),
 		ui.show(
@@ -177,7 +178,7 @@ function M.mark(cur: () -> Session, strong: () -> boolean): Node
 				name = function(): Mark.Name
 					return (cur().agent or "claude") :: Mark.Name
 				end :: any,
-				size = 14,
+				size = size or 14,
 				bare = true,
 			},
 			ui.show(function(): boolean
@@ -215,47 +216,147 @@ function M.when(s: Session): string
 end
 
 -- Slate: how long a chat has worked this turn, as T3 Code's sidebar has it
--- (its working clock: "42s", "5m", "1h 5m"). There's no turn's start in a
--- session, so it's stamped as the chat is first seen working: when it
--- last moved (`time`, `os.time()` seconds), else now; the stamp kept here
--- by the chat's id, for every row of it. The sidebar tells it every chat
--- as they change (`M.settle`), whether a row of it shows or not: one seen
--- working is stamped, one not working (or gone) let go, so its next turn
--- counts afresh and nothing is kept for a chat no longer there.
+-- (its working clock: "42s", "5m", "1h 5m"), counted as T3's is, from the
+-- turn's own start: the account's `working_since` (a side chat's `since`),
+-- when Zeron gives it. Until it does, from when the chat is first seen
+-- working, stamped here by its id for every row of it: never from when it
+-- last moved (a chat quiet for hours turns working before that moves, and
+-- its clock read "12h"). The sidebar tells it every chat as they change
+-- (`M.settle`), whether a row of it shows or not: one seen working is
+-- stamped, one not working (or gone) let go, so its next turn counts afresh
+-- and nothing is kept for a chat no longer there.
 local work_began: { [string]: number } = {}
+local turn_from: { [string]: number } = {}
+-- (The open chat's, meanwhile, as its transcript's working line counts
+-- it: its streaming reply's turn, or its newest message's while it waits
+-- on its reply.)
+local function open_turn(id: string): number?
+	local ok, store = pcall(require, "@app/screens/chat/store")
+	if not ok or not store then
+		return nil
+	end
+	local s = store.session:peek()
+	if not s or s.id ~= id then
+		return nil
+	end
+	local list = store.messages:peek()
+	local m = list[#list] :: any
+	if not m then
+		return nil
+	elseif m.role == "assistant" and m.streaming then
+		return m.turn_from or m.started
+	elseif m.role == "user" and m.waiting == "working" then
+		return m.since
+	end
+	return nil
+end
+-- Slate: how many subagents work under a chat, both kinds: the harness's
+-- own running (`running_subagents`) and the child chats Zeron spawned as
+-- subagents at work (working, waiting or asking). Side chats aren't
+-- subagents: they don't count (the shell's `subagents` adds its working
+-- side chats; this is read in its place). One pass over the account's
+-- chats and children, kept until the account's list is another (kept by
+-- hand: a computed made as the module loads didn't follow the app's
+-- account); a chat the account doesn't list keeps the count it was handed.
+local counted_from: any = nil
+local counted: { [string]: number } = {}
+local function at_work_under(): { [string]: number }
+	local ok, sessions = pcall(require, "@account/sessions")
+	local now = if ok then (sessions.now:get() :: any) else nil
+	if now == counted_from then
+		return counted
+	end
+	local out: { [string]: number } = {}
+	for _, c in (if now then now.chats else nil) or {} do
+		out[c.id] = c.running_subagents or 0
+	end
+	for parent, kids in (if now then now.children else nil) or {} do
+		for _, k in kids do
+			local st = k.status
+			if k.child_kind == "subagent" and (st == "working" or st == "waiting" or st == "input") then
+				out[parent] = (out[parent] or 0) + 1
+			end
+		end
+	end
+	counted_from, counted = now, out
+	return out
+end
+function M.subagents_of(c: any): number
+	local n = at_work_under()[c.id]
+	if n ~= nil then
+		return n
+	end
+	return c.subagents or c.running_subagents or 0
+end
+-- Slate: whether its turn's clock still runs: at work, asking, or its
+-- turn done with subagents still at work (T3's activity runs on while its
+-- background work does).
+local function busy(c: any): boolean
+	return c.status == "working" or c.status == "input"
+		or M.subagents_of(c) > 0
+end
 local function began(c: Session): number
+	local now = os.time()
+	local from = turn_from[c.id] or open_turn(c.id)
+	if type(from) == "number" then
+		local at = math.min(from, now)
+		-- (Kept, so the clock runs on from it once the turn's start is gone:
+		-- its subagents still at work.)
+		if busy(c) then
+			work_began[c.id] = at
+		end
+		return at
+	end
 	local at = work_began[c.id]
 	if at == nil then
-		local now = os.time()
-		local t = c.time
-		at = if type(t) == "number" and t <= now then t else now
-		work_began[c.id] = at
+		at = now
+		-- (Stamped only busy: a row on its way out reads it once more.)
+		if busy(c) then
+			work_began[c.id] = at
+		end
 	end
 	return at
 end
--- Slate: stamp listed working chats. Keep a hidden chat's stamp while
--- the account still has it working.
+-- Slate: stamp listed working chats, and read each working chat's turn
+-- start off the account. Keep a hidden chat's stamp while the account still
+-- has it working.
 function M.settle(by_id: { [string]: Session })
 	local all = by_id
-	if next(work_began) ~= nil then
-		local ok, sessions = pcall(require, "@account/sessions")
-		if ok then
+	local ok, sessions = pcall(require, "@account/sessions")
+	local now = if ok then (sessions.now:peek() :: any) else nil
+	table.clear(turn_from)
+	if now then
+		local function note(c: any, at: any)
+			if type(at) == "number" and (c.status == "working" or c.status == "input") then
+				turn_from[c.id] = at
+			end
+		end
+		for _, c in now.chats or {} do
+			note(c, c.working_since)
+		end
+		for _, kids in now.children or {} do
+			for _, c in kids do
+				note(c, c.working_since or c.since)
+			end
+		end
+		if next(work_began) ~= nil then
 			all = {}
-			for _, c in sessions.now:peek().chats do
+			for _, c in now.chats or {} do
 				if work_began[c.id] ~= nil then
 					all[c.id] = c
 				end
 			end
 		end
 	end
+	-- (Asking keeps its turn's stamp: an approval doesn't start it again.)
 	for id in work_began do
 		local c = all[id]
-		if not c or c.status ~= "working" then
+		if not c or not busy(c) then
 			work_began[id] = nil
 		end
 	end
 	for _, c in by_id do
-		if c.status == "working" then
+		if c.status == "working" or busy(c) then
 			began(c)
 		end
 	end
@@ -309,11 +410,10 @@ local WorkClock = ui.component(function(props: { cur: () -> Session }): Node
 			clock_on:set(false)
 		end
 	end)
-	local function text(words: string | () -> string, hidden: boolean?): Node
+	local function text(words: string | () -> string): Node
 		return ui.text {
 			words,
 			shrink = 0,
-			invisible = hidden,
 			text_size = "$font.size.sm",
 			line_height = "$font.line.sm",
 			weight = "$font.weight.medium",
@@ -321,19 +421,12 @@ local WorkClock = ui.component(function(props: { cur: () -> Session }): Node
 			tabular = true,
 		}
 	end
-	-- (As wide as its widest under the hour, "88m", unseen under it, so
-	-- the words before it never move as it turns 10s, 1m or 10m; past the
-	-- hour it widens.)
-	return ui.overlay {
-		shrink = 0,
-		items = "end",
-		justify = "center",
-		text(locale.s("time.short.minutes", { n = 88 }), true),
-		text(function(): string
-			local c = props.cur()
-			return worked(math.max(clock_tick:get(), os.time()) - began(c))
-		end),
-	}
+	-- (As wide as its figures, its gap from the glyph T3's gap-1: no room
+	-- kept for "88m", which left a short clock ("4s") standing far off.)
+	return text(function(): string
+		local c = props.cur()
+		return worked(math.max(clock_tick:get(), os.time()) - began(c))
+	end)
 end)
 
 -- Its corner at rest: its state's glyph, else how long ago it moved (in
@@ -343,9 +436,14 @@ end)
 function M.standing(cur: () -> Session, ink: string?, glyph_y: number?, size: string?, clock: boolean?): Node
 	return ui.presence(function(): string
 		local c = cur()
-		-- (Working no more: its turn's stamp let go.)
-		if c.status ~= "working" then
+		-- (Its turn over, its subagents too: its stamp let go.)
+		if not busy(c) then
 			work_began[c.id] = nil
+		end
+		-- (Slate: its turn done with subagents still at work, still at work:
+		-- its glyph and clock run on, as T3's activity does.)
+		if c.status ~= "input" and c.status ~= "working" and M.subagents_of(c) > 0 then
+			return "working"
 		end
 		return c.status or "time"
 	end, function(kind: string): Node
@@ -542,7 +640,8 @@ function M.subagents(n: () -> number, card: boolean?): Node
 				label = function(): string
 					return locale.s("ds.sidebar.subagents_running", { n = n() })
 				end,
-				Icon { name = "bot", size = 14 },
+				-- (Slate: beside its count, a point lower: ds/sidebar's FIGURES_Y.)
+				ui.div { y = 0.5, Icon { name = "bot", size = 14 } },
 				ui.text { count, text_size = "$font.size.sm", line_height = "$font.line.sm", weight = "$font.weight.regular", color = "$text.secondary", tabular = true },
 			}
 		)
