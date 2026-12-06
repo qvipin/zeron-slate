@@ -5,7 +5,7 @@
 -- its own (the tab's id: `chat.open_lane`, let go as the tab goes). A side
 -- chat is its transcript and a composer of its own (its draft its own, not
 -- the chat page's); a subagent's is its transcript alone, to read (Slate:
--- over a line saying you can't message it).
+-- over the same composer, dimmed and shut, saying you can't message it).
 --
 --   LaneTab { tab = { id, kind = "side_chat" | "subagent", chat, title } }
 
@@ -967,6 +967,72 @@ local function forking(chat: string): Node
 	end, { grow = 1, w_full = true })
 end
 
+-- Slate: a native subagent's composer (the person's call): the side chat's
+-- (ds.Composer), where a side chat has its own, dimmed and shut. Its draft
+-- is read-only and empty, its placeholder says why; nothing sends, and a
+-- cover over it takes every press, so no picker opens and the draft never
+-- takes the keys (nor ⌘L: its tab isn't one of `focusers`). Built bare,
+-- not by `composer`: a subagent has no chat of its own to send to, pick
+-- for or watch. Its model is its parent's, as the parent's chat has it.
+local function locked_composer(parent: string?, dock_target: State<number>): Node
+	local draft = ui.use_state("")
+	local model = ui.use_state(nil :: string?)
+	local effort = ui.use_state(nil :: string?)
+	ui.effect(function()
+		local open = store.session:get()
+		local own = open ~= nil and parent ~= nil and open.id == parent
+		local m = if own then open.model else nil
+		local e = if own then open.effort else nil
+		if model:peek() ~= m then
+			model:set(m)
+		end
+		if effort:peek() ~= e then
+			effort:set(e)
+		end
+	end)
+	return ui.div {
+		class = "subagent-composer",
+		relative = true,
+		w_full = true,
+		ds.Composer {
+			value = draft,
+			placeholder = "Native subagent · you can't message it",
+			disabled = true,
+			model = model,
+			effort = effort,
+			harnesses = function(): { any }
+				return store.catalog:get().harnesses
+			end,
+			models_loading = function(): boolean
+				return store.catalog:get().complete ~= true
+			end,
+			models = function(): { any }
+				return store.catalog:get().models
+			end,
+			drop_overlay = false,
+			on_sizes = function(sizes: ds.ComposerSizes)
+				if math.abs(dock_target:peek() - sizes.target) > 0.01 then
+					dock_target:set(sizes.target)
+				end
+			end,
+		},
+		-- (Every press stops here.)
+		ui.div {
+			class = "subagent-composer-cover",
+			absolute = true,
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			cursor = "default",
+			role = "group",
+			focusable = false,
+			aria_hidden = true,
+			on_click = function() end,
+		},
+	}
+end
+
 M.Tab = ui.component(function(props: { tab: any }): Node
 	local tab = props.tab
 	local slot, chat = tab.id, tab.chat
@@ -1098,8 +1164,9 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		draft = view.draft,
 		offset = offset,
 		keep = anchor,
-		foot = if tab.kind == "subagent" then nil else room.foot,
-		foot_target = if tab.kind == "subagent" then nil else room.foot_target,
+		-- (Slate: a subagent's too, over its shut composer.)
+		foot = room.foot,
+		foot_target = room.foot_target,
 		beside = if tab.kind == "subagent"
 			then nil
 			else function(): number?
@@ -1157,31 +1224,22 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 			grow = 1,
 			w_full = true,
 			min_h = 0,
-			ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
-			-- Slate: where a side chat has its composer, a native subagent's
-			-- says why it has none: one quiet line on a hair rule, the
-			-- composer's footer line tall, as far in as the composer.
-			ui.row {
-				id = `lane-subagent-foot-{slot}`,
-				class = "subagent-foot",
+			-- Slate: as a side chat's, its transcript to the composer's
+			-- footer line, running on behind the composer docked at its foot:
+			-- here the shut one (`locked_composer`).
+			ui.column {
+				grow = 1,
 				w_full = true,
-				h = Dock.FOOTER,
-				shrink = 0,
-				px = Dock.SIDES,
-				gap = "$space.2",
-				items = "center",
-				border_sides = { 1, 0, 0, 0 },
-				border_color = "$border.subtle",
-				color = "$text.tertiary",
-				ds.Icon { name = "bot", size = 14 },
-				ui.text {
-					"Native subagent · you can't message it",
-					grow = 1,
-					min_w = 0,
-					truncate = true,
-					text_size = "$font.size.sm",
-					color = "$text.tertiary",
+				min_h = 0,
+				relative = true,
+				ui.column {
+					w_full = true,
+					h_full = true,
+					min_h = 0,
+					pb = Dock.page_pad(),
+					ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
 				},
+				Dock.Dock { height = dock_h, composer = locked_composer(data.parent, dock_target), id = `lane-subagent-composer-{slot}` },
 			},
 		}
 	end

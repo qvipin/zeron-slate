@@ -1561,7 +1561,7 @@ local function Transcript(props: Props): Node
 	-- it comes, unless the reader goes somewhere first.
 	local waiting: Anchor? = nil
 	-- Slate: its replies' edited files' cards (ds/edited_files).
-	local edited = EditedFiles.context(messages, props.session)
+	local edited = EditedFiles.context(messages, props.session, props.open_link)
 	-- (The last message alone: reading the whole list would copy every
 	-- message into the script on each word a reply writes.)
 	local writing = ui.computed(function(): boolean
