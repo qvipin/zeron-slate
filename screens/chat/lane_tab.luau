@@ -4,7 +4,8 @@
 -- ::Subagent). The host watches its chat beside the open one, in a slot of
 -- its own (the tab's id: `chat.open_lane`, let go as the tab goes). A side
 -- chat is its transcript and a composer of its own (its draft its own, not
--- the chat page's); a subagent's is its transcript alone, to read.
+-- the chat page's); a subagent's is its transcript alone, to read (Slate:
+-- over a line saying you can't message it).
 --
 --   LaneTab { tab = { id, kind = "side_chat" | "subagent", chat, title } }
 
@@ -135,6 +136,28 @@ local function project_of(tab: any, picked: State<string?>): any
 	return nil
 end
 
+-- Slate: the agent's mark of a side chat tab's chat when it's a subagent
+-- Zeron spawned (`child_kind == "subagent"`): its own, else its parent's.
+-- Any other, nil.
+local function subagent_mark(tab: any): string?
+	if tab.kind ~= "side_chat" then
+		return nil
+	end
+	local row = row_of(tab.chat)
+	if not row or row.child_kind ~= "subagent" then
+		return nil
+	end
+	if row.agent and row.agent ~= "" then
+		return row.agent
+	end
+	for _, c in sessions.now:get().chats do
+		if c.id == row.parent and c.agent and c.agent ~= "" then
+			return c.agent
+		end
+	end
+	return "claude"
+end
+
 -- Slate: a side chat's tile in its panel tab, its project's (Zeron's v3
 -- tab has it at 20; Slate's strip is the v2 one, so `size` fits its icons).
 -- No project: the side chat's glyph.
@@ -142,9 +165,18 @@ function M.tile(tab: any, size: number?): Node
 	local n = size or 20
 	local picked = ui.state(`chat_lane_project_{tab.chat}`, nil :: string?)
 	return ui.presence(function(): string
+		-- Slate: a subagent Zeron spawned wears its agent's mark, as its row
+		-- on the panel home does.
+		local mark = subagent_mark(tab)
+		if mark then
+			return `mark:{mark}`
+		end
 		local p = project_of(tab, picked)
 		return if p then p.id else ""
 	end, function(which: string): Node
+		if string.sub(which, 1, 5) == "mark:" then
+			return ds.Mark { name = string.sub(which, 6), size = 14, bare = true }
+		end
 		if which == "" then
 			return ds.Icon { name = "side-chat", size = 14 }
 		end
@@ -1118,7 +1150,40 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		end),
 	}
 	if tab.kind == "subagent" then
-		return ui.column { id = `lane-{slot}`, class = "lane-tab subagent-tab", provide = { session = chat }, grow = 1, w_full = true, min_h = 0, relative = true, transcript, find.Bar() }
+		return ui.column {
+			id = `lane-{slot}`,
+			class = "lane-tab subagent-tab",
+			provide = { session = chat },
+			grow = 1,
+			w_full = true,
+			min_h = 0,
+			ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
+			-- Slate: where a side chat has its composer, a native subagent's
+			-- says why it has none: one quiet line on a hair rule, the
+			-- composer's footer line tall, as far in as the composer.
+			ui.row {
+				id = `lane-subagent-foot-{slot}`,
+				class = "subagent-foot",
+				w_full = true,
+				h = Dock.FOOTER,
+				shrink = 0,
+				px = Dock.SIDES,
+				gap = "$space.2",
+				items = "center",
+				border_sides = { 1, 0, 0, 0 },
+				border_color = "$border.subtle",
+				color = "$text.tertiary",
+				ds.Icon { name = "bot", size = 14 },
+				ui.text {
+					"Native subagent · you can't message it",
+					grow = 1,
+					min_w = 0,
+					truncate = true,
+					text_size = "$font.size.sm",
+					color = "$text.tertiary",
+				},
+			},
+		}
 	end
 	return ui.column {
 		id = `lane-{slot}`,
