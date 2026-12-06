@@ -1768,11 +1768,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end, ui.div {
 					shrink = 0,
 					-- (On the title's line, centred on its capitals: as
-					-- measured, a point and a half below OPTICAL's; 12, not
-					-- 14, so it stands no higher than the capitals beside it
-					-- by more than a point: Synara's meta glyph.)
+					-- measured, a point and a half below OPTICAL's.)
 					y = OPTICAL + 1.5,
-					agent(s, strong, cur, 12),
+					agent(s, strong, cur),
 				}),
 			}
 			-- (Each text gives way as the line crowds, and keeps no more than it
