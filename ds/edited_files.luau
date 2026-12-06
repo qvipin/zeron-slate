@@ -3,10 +3,11 @@
 -- header says how many and, when the tools said, the lines added and
 -- removed; Review opens Git's Changes at its Last turn scope (on the chat's
 -- latest reply alone: the only turn Changes can show); its rows list each
--- file, five at most until the rest are asked for. (Zeron has no way to undo
--- a turn yet, so no Undo.)
+-- file, five at most until the rest are asked for, each opening its file in
+-- the panel's file viewer, on any reply. (Zeron has no way to undo a turn
+-- yet, so no Undo.)
 --
---   local edited = EditedFiles.context(messages, session)   -- once a transcript
+--   local edited = EditedFiles.context(messages, session, open_link)   -- once a transcript
 --   EditedFiles.Card(m, now, edited)                         -- in a reply, over its foot
 --
 -- What it lists comes from the reply's edit and write tools (ds/activity's
@@ -39,6 +40,9 @@ export type Context = {
 	session: State<string?>?,
 	-- The chat's folder, for paths under it.
 	cwd: () -> string?,
+	-- The transcript's link opener (a file's opens in the panel's file
+	-- viewer): what a row opens its file with. Without one, rows are lines.
+	open: ((target: string) -> ())?,
 }
 
 -- Folded cards, and cards showing all their files, by message id: one map
@@ -250,7 +254,7 @@ local function counted(f: File): boolean
 end
 
 -- What a transcript makes once for its replies' cards.
-function M.context(messages: State<{ any }>, session: State<string?>?): Context
+function M.context(messages: State<{ any }>, session: State<string?>?, open: ((target: string) -> ())?): Context
 	-- (The end alone: reading the whole list would copy every message.)
 	local latest = ui.computed(function(): string?
 		for i = messages:len(), 1, -1 do
@@ -276,6 +280,7 @@ function M.context(messages: State<{ any }>, session: State<string?>?): Context
 		cwd = function(): string?
 			return cwd:get()
 		end,
+		open = open,
 	}
 end
 
@@ -298,12 +303,65 @@ local function review(ctx: Context)
 	end
 end
 
--- One file: its icon, its path, its counts. On the latest reply the row
--- opens Review; on an older one it's only a line.
+-- A path outside the chat's folder (any under it is from there by now):
+-- the file viewer shows only the folder's files.
+local function absolute(path: string): boolean
+	return string.sub(path, 1, 1) == "/" or string.match(path, "^%a:/") ~= nil
+end
+
+-- A path as a `zeron-file:` link (screens/chat/file_links' own encoding):
+-- opened as it is, whatever its name (a Makefile, a `:` in it).
+local function file_link(path: string): string
+	return "zeron-file:" .. (string.gsub(path, "[^%w%-%._~/]", function(c: string): string
+		return string.format("%%%02X", string.byte(c))
+	end))
+end
+
+-- A row's file in the panel's file viewer, through the transcript's link
+-- opener. A file named by its name alone (Claude Code's and Codex's tools
+-- say no more yet) is looked for in the chat's folder first: the file of
+-- that name at its top, else the first of that name the search finds.
+local function open_file(ctx: Context, path: string)
+	local open = ctx.open
+	if not open then
+		return
+	end
+	if string.find(path, "/", 1, true) then
+		open(file_link(path))
+		return
+	end
+	local s = SHOWN:peek()
+	local ok, files = pcall(require, "@app/screens/files/api")
+	if type(s) ~= "table" or not s.id or not ok or type(files) ~= "table" or not files.search then
+		open(file_link(path))
+		return
+	end
+	files.search({ chat = s.id, device = s.device }, path):after(function(found: any)
+		local best: string? = nil
+		for _, f in found or {} do
+			if type(f) == "table" and not f.dir and type(f.path) == "string" then
+				if f.path == path then
+					best = f.path
+					break
+				end
+				if not best and base(f.path) == path then
+					best = f.path
+				end
+			end
+		end
+		if best then
+			open(file_link(best))
+		end
+	end, function() end)
+end
+
+-- One file: its icon, its path, its counts. On any reply the row opens its
+-- file in the panel's file viewer (one outside the chat's folder is only a
+-- line, as is every row of a transcript that opens no links).
 -- The row under the pointer (`<message>|<path>`): its path underlined.
 local HOT = ui.state("slate_edited_files_hot", "")
 
-local function file_row(id: string, f: File, first: boolean, live: boolean, on_review: () -> ()): Node
+local function file_row(id: string, f: File, first: boolean, live: boolean, on_open: () -> ()): Node
 	local me = `{id}|{f.path}`
 	local inner: { any } = {
 		class = "edited-file",
@@ -348,13 +406,13 @@ local function file_row(id: string, f: File, first: boolean, live: boolean, on_r
 	}
 	local row: Node
 	if live then
-		inner.label = `Review changes to {f.path}`
+		inner.label = `Open {f.path}`
 		inner.bg = "#00000000"
 		inner.hover = { bg = "$zeron.secondary.hover" }
 		inner.active = { bg = "$zeron.secondary.active" }
 		inner.focus = control.ring
 		inner.cursor = "pointer"
-		inner.on_click = on_review
+		inner.on_click = on_open
 		inner.on_hover = function(inside: boolean)
 			if inside then
 				HOT:set(me)
@@ -549,19 +607,19 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 				class = "edited-files-rows",
 				w_full = true,
 				rule(),
-				-- (Pressable only on the latest reply: built again as that moves.)
-				ui.presence(function(): string
-					return if is_latest() then "live" else "still"
-				end, function(kind: string): Node
-					return ui.each(shown, function(f: File, i: number): Node
-						return file_row(id, f, i == 1, kind == "live", on_review)
-					end, {
-						key = function(f: File): string
-							return `{f.path}|{f.added or ""}|{f.removed or ""}`
-						end,
-						w_full = true,
-					})
-				end, { w_full = true }),
+				ui.each(shown, function(f: File, i: number): Node
+					local live = ctx ~= nil and ctx.open ~= nil and not absolute(f.path)
+					return file_row(id, f, i == 1, live, function()
+						if ctx then
+							open_file(ctx, f.path)
+						end
+					end)
+				end, {
+					key = function(f: File): string
+						return `{f.path}|{f.added or ""}|{f.removed or ""}`
+					end,
+					w_full = true,
+				}),
 				ui.show(
 					function(): boolean
 						return #files:get() > MOST
