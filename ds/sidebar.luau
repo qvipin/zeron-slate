@@ -315,6 +315,73 @@ end
 local function working_pref(): State<boolean>
 	return working_shelf
 end
+-- Slate: each chat's pull request, as the GitHub plugin hears it (Zeron
+-- publishes what it watches, by session id: `plugin.github.github`, a
+-- summary of each, `false` where it has none), as a row reads `s.pr`:
+-- `{ number, state, title }`. Worked out once a change, and the same table
+-- while no number, state or title moved (its checks and reviews come and
+-- go without waking a row). (Zeron's summary has no draft: a draft reads
+-- open here.)
+local github_heard = ui.shared("plugin.github.github", {} :: any)
+local prs_last: { [string]: PullRequest } = {}
+local prs_heard = ui.computed(function(): { [string]: PullRequest }
+	local all = github_heard:get()
+	local out: { [string]: PullRequest } = {}
+	if type(all) == "table" then
+		for id, e in all do
+			if type(id) == "string" and type(e) == "table" and type(e.number) == "number" then
+				local state = if e.state == "merged" or e.state == "closed" or e.state == "draft" then e.state else "open"
+				local title = if type(e.title) == "string" and e.title ~= "" then e.title else nil
+				out[id] = { number = e.number, state = state, title = title }
+			end
+		end
+	end
+	local same = true
+	for id, p in out do
+		local was = prs_last[id]
+		if not was or was.number ~= p.number or was.state ~= p.state or was.title ~= p.title then
+			same = false
+			break
+		end
+	end
+	if same then
+		for id in prs_last do
+			if not out[id] then
+				same = false
+				break
+			end
+		end
+	end
+	if same then
+		return prs_last
+	end
+	prs_last = out
+	return out
+end)
+-- Slate: whether the GitHub plugin is on, and so draws its own pull request
+-- after each row's title (`.session-title`). Until it honours Show PR
+-- (sidebar_show_pr, zeronsh/zeron#1721), a row then leaves its own out:
+-- one mark a chat, the plugin's (drawn by ds/badge's PullRequest, the same
+-- look). (Required as the module loads, as above.)
+local github_badges: () -> boolean = function(): boolean
+	return false
+end
+do
+	local ok, plugins = pcall(require, "@app/screens/plugins/state")
+	if ok and plugins and plugins.list then
+		local on = ui.computed(function(): boolean
+			for _, p in plugins.list:get() do
+				if p.id == "github" then
+					return p.status == "on"
+				end
+			end
+			return false
+		end)
+		github_badges = function(): boolean
+			return on:get()
+		end
+	end
+end
 -- Slate: under way, as Zeron's Activity has it (screens/shell/activity's
 -- UNDER_WAY): running, or waiting on work that will wake it.
 local UNDER_WAY: { [string]: boolean } = { working = true, connecting = true, waiting = true }
@@ -854,6 +921,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function feed_branch(s: Session): string?
 		return if details.branch:get() and s.branch ~= nil and s.branch ~= "" then s.branch else nil
 	end
+	-- Slate: a session's pull request, its own or the GitHub plugin's
+	-- (`prs_heard`), and the one its row draws itself: none while the plugin
+	-- draws its own after the title (`github_badges`), else with Show PR on.
+	local function pr_of(s: Session): PullRequest?
+		return s.pr or prs_heard:get()[s.id]
+	end
+	local function own_pr(s: Session): PullRequest?
+		if not details.pr:get() or github_badges() then
+			return nil
+		end
+		return pr_of(s)
+	end
 	-- Slate: whether an Activity card has its third line: only with something
 	-- of its own to say (where it runs, its branch, its pull request, its
 	-- subagents). The harness's mark alone doesn't earn a line, it sits at the
@@ -863,7 +942,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function feed_foot(s: Session): boolean
 		return feed_device(s) ~= nil
 			or feed_branch(s) ~= nil
-			or (details.pr:get() and s.pr ~= nil)
+			or own_pr(s) ~= nil
 			-- (Slate: subagents of both kinds; side chats aren't counted.)
 			or SessionRow.subagents_of(s) > 0
 	end
@@ -1851,14 +1930,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, true),
 					-- (Its pull request as it stands now: one opened after the
 					-- row was made shows, as the foot's height already counts it.)
+					-- (Slate: its own, the plugin's heard too, while the plugin
+					-- isn't drawing it after the title: `own_pr`.)
 					ui.show(function(): boolean
-						return details.pr:get() and cur().pr ~= nil
+						return own_pr(cur()) ~= nil
 					end, function(): Node
 						return ui.presence(function(): string
-							local pr = cur().pr
-							return if pr then `{pr.number}:{pr.state or ""}` else ""
+							local pr = own_pr(cur())
+							return if pr then `{pr.number}:{pr.state or ""}:{pr.title or ""}` else ""
 						end, function(_: string): Node
-							local pr = cur().pr
+							local pr = own_pr(cur())
 							return if pr then pr_badge(pr, true) else ui.div {}
 						end, { shrink = 0 })
 					end),
@@ -1978,7 +2059,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				gap = "$zeron.space.hair",
 				line(
 					title,
-					if s.pr then ui.show(details.pr, pr_badge(s.pr)) else nil,
+					-- (Slate: as an Activity card's, `own_pr`, as it stands now.)
+					ui.show(function(): boolean
+						return own_pr(cur()) ~= nil
+					end, function(): Node
+						return ui.presence(function(): string
+							local pr = own_pr(cur())
+							return if pr then `{pr.number}:{pr.state or ""}:{pr.title or ""}` else ""
+						end, function(_: string): Node
+							local pr = own_pr(cur())
+							return if pr then pr_badge(pr) else ui.div {}
+						end, { shrink = 0 })
+					end),
 					-- (Slate: subagents of both kinds; side chats aren't counted.)
 					subagents_pill(function(): number
 						return SessionRow.subagents_of(cur())
@@ -3541,7 +3633,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end
 			end
 			local function settled(s: Session): boolean
-				local pr = s.pr
+				local pr = pr_of(s)
 				local natural = s.status == nil
 					and ((pr ~= nil and (pr.state == "merged" or pr.state == "closed")) or (type(s.time) == "number" and now_t - s.time >= SETTLE_AFTER))
 				if s.id ~= open_id then
