@@ -324,10 +324,9 @@ local TALL = 46
 -- Slate: Activity's rows, as T3 Code's sidebar cards (SidebarThreadRow,
 -- sidebarCardHeightRem): 8 points in from the card's edge all round, a 20
 -- point meta line, the title's line, and, with something to say, a third.
--- T3's lines: 20, 20 and 16 tall, the third line 2 below the title; the
--- title 6 below the meta line (T3's 4, and 2 more: its two-line card read
--- airier than ours at the same measure). 62 tall, or 80.
-local FEED_PAD, FEED_LINE, FEED_TITLE_GAP, FEED_GAP, FEED_FOOT = 8, 20, 6, 2, 16
+-- T3's lines exactly: 20, 20 and 16 tall, the title 4 below the meta
+-- line and the third line 2 below the title. 60 tall, or 78.
+local FEED_PAD, FEED_LINE, FEED_TITLE_GAP, FEED_GAP, FEED_FOOT = 8, 20, 4, 2, 16
 local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_TITLE_GAP
 local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
 -- Slate: an Activity card spans the row's whole width, edge to edge as
