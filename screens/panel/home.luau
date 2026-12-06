@@ -10,10 +10,12 @@
 -- here, each with the one key that opens it: Browser B, File viewer F,
 -- Terminal T, Side chat S, Fork chat K (plugins' rows after them,
 -- `hook:panel.empty`; C and H are the Git plugin's). Last, the session's
--- side chats and forks, and its subagents: each a part that folds (folded
--- or not kept per session), a list that builds only the rows in view, a
--- row opening its lane's tab. A part with nothing in it isn't shown: New
--- side chat and Fork chat are above it, and subagents come from the agent.
+-- ports, its side chats and forks, and its subagents: each a part that
+-- folds (folded or not kept per session), a list that builds only the
+-- rows in view, a row opening its lane's tab (Slate: side chats and
+-- subagents one row each, as T3 Code's thread details have them). A part
+-- with nothing in it isn't shown: New side chat and Fork chat are above
+-- it, and subagents come from the agent.
 --
 --   Home.Page { key, session, open_kind, open_plugin_tab, open_action,
 --               showing }
@@ -32,6 +34,11 @@ local Icon = require("@ds/icon")
 local Tile = require("@ds/tile")
 local control = require("@ds/control")
 local Tooltip = require("@ds/tooltip")
+local SessionRow = require("@ds/session_row")
+local FadeText = require("@ds/fade_text")
+local ContextMenu = require("@ds/context_menu")
+local status = require("@ds/status")
+local motion = require("@ds/motion")
 local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
 local boundary = require("@app/screens/shell/boundary")
@@ -76,13 +83,10 @@ function M.key(e: any): boolean
 end
 
 -- The sidebar's view options, as the shell's sidebar publishes them
--- (screens/shell/sidebar): the side chats' and subagents' rows follow them.
+-- (screens/shell/sidebar): the ports' rows follow them.
 local sidebar_view = ui.shared("sidebar.view", {} :: { [string]: any })
 -- Folded or not, per session and part (open unless folded).
 local folds = ui.persist("panel_home_folds", {} :: { [string]: boolean })
--- Side chats and subagents at work above the rest (their parts' menus'
--- "Working first"), kept across launches as the sidebar's view options are.
-local working_first = ui.persist("panel_home_working_first", false)
 -- Shown whole ("Show less") or not, per session and part (its first few
 -- unless shown whole), as the sidebar's groups keep theirs.
 local whole = ui.state("panel_home_whole", {} :: { [string]: boolean })
@@ -791,6 +795,330 @@ end
 -- ---------------------------------------------------------------------------
 -- The session's lanes.
 
+-- Slate: a state as the rows read it: a native subagent's "running" is
+-- working, a state ds has no glyph for (idle) none.
+local function kind_of(s: string?): string?
+	local k = if s == "running" then "working" else s
+	return if k and status.KINDS[k :: any] then k else nil
+end
+-- Slate: at work or needing you: the cap never hides them (and the part's
+-- title counts them running, all but a plan waiting on you). A finished
+-- lane not yet seen is neither: it counts against the cap, as T3 Code's
+-- finished agents do.
+local AT_WORK = { working = true, waiting = true, connecting = true, input = true, approval = true, plan = true }
+
+-- Slate: a part of the session's side chats or subagents, as T3 Code's
+-- thread details list a thread's relations (ThreadRelationshipsControl):
+-- its title (" · N running" while any are at work), folding, its "…"
+-- under the pointer; then one row each, all alike: the agent's mark, the
+-- title, the corner. No project, no tree, no second line. Those needing
+-- you first, then those at work, then newest (Synara's order), those
+-- at work or asking always shown and the first five others, then "Show N
+-- more" (Synara's dock: the active always, the finished capped).
+type LanesPart = {
+	id: string,
+	list: string,
+	label: string,
+	items: () -> { any },
+	name: (any) -> string,
+	on_open: (any) -> (),
+	menu: (any) -> { any }?,
+	-- A side chat's or Zeron subagent's corner under the pointer.
+	archive: ((any) -> ())?,
+	-- What its title adds under the pointer before its "…" (side chats':
+	-- a new one).
+	plus: Node?,
+	options: () -> { any },
+	open: () -> boolean,
+	on_toggle: () -> (),
+	whole: () -> boolean,
+	on_whole: (on: boolean) -> (),
+}
+
+local function lanes_part(p: LanesPart): Node
+	local all = ui.computed(p.items)
+	-- (Most pressing first, then newest; as they came, else.)
+	local ordered = ui.computed(function(): { any }
+		local list = table.clone(all:get())
+		local came: { [any]: number } = {}
+		for i, l in list do
+			came[l] = i
+		end
+		local function rank(l: any): number
+			return if l.status then SessionRow.URGENCY[l.status] or 99 else 99
+		end
+		table.sort(list, function(a: any, b: any): boolean
+			local x, y = rank(a), rank(b)
+			if x ~= y then
+				return x < y
+			end
+			if (a.at or 0) ~= (b.at or 0) then
+				return (a.at or 0) > (b.at or 0)
+			end
+			return came[a] < came[b]
+		end)
+		return list
+	end)
+	local shown = ui.computed(function(): { rows: { any }, hidden: number }
+		local rows, hidden, others = {}, 0, 0
+		local whole = p.whole()
+		for _, l in ordered:get() do
+			if l.status and AT_WORK[l.status] then
+				table.insert(rows, l)
+			elseif others < PanelHome.LANE_FIRST then
+				others += 1
+				table.insert(rows, l)
+			else
+				hidden += 1
+				if whole then
+					table.insert(rows, l)
+				end
+			end
+		end
+		return { rows = rows, hidden = hidden }
+	end)
+	local rows = ui.computed(function(): { any }
+		return shown:get().rows
+	end)
+	local function paged(): boolean
+		return shown:get().hidden > 0
+	end
+	-- (Show N more eases the list open, what's under it going with it, as
+	-- the sidebar's groups do; Show less lands at once.)
+	local target = ui.computed(function(): number
+		return #rows:get() * PanelHome.LANE_H
+	end)
+	local eased = ui.use_state(target:peek())
+	local going: any = nil
+	ui.effect(function()
+		local to = target:get()
+		if going then
+			going:cancel()
+			going = nil
+		end
+		if to <= eased:peek() then
+			eased:set(to)
+			return
+		end
+		going = anime.animate(eased, motion.params({ value = to, duration = 260, ease = "out(3)" }))
+	end)
+	local function list_h(): number
+		return math.floor(math.min(eased:get(), target:get()) + 0.5)
+	end
+	local function running(): number
+		local n = 0
+		for _, l in all:get() do
+			if l.status and l.status ~= "plan" and AT_WORK[l.status] then
+				n += 1
+			end
+		end
+		return n
+	end
+
+	local function row(first: any, _i: State<number>, now: State<any>): Node
+		local function lane(): any
+			return now:get()
+		end
+		local function cur(): SessionRow.Session
+			local l = lane()
+			return { id = l.id, title = l.title, status = l.status, agent = l.agent, harness = l.harness, agent_icon = l.agent_icon, time = l.at }
+		end
+		local function strong(): boolean
+			return lane().status ~= nil
+		end
+		local hovered = ui.use_state(false)
+		local archive = p.archive
+		local body = SessionRow.Frame {
+			class = "panel-home-lane",
+			name = function(): string
+				return p.name(lane())
+			end,
+			hovered = hovered,
+			on_click = function()
+				p.on_open(now:peek())
+			end,
+			-- (Its agent's mark, always: the sidebar's Harness hides a
+			-- session's, never a lane's.)
+			lead = SessionRow.mark(cur, strong),
+			words = SessionRow.line(
+				ui.row {
+					class = "session-title",
+					grow = 1,
+					min_w = 0,
+					items = "center",
+					FadeText {
+						function(): string
+							return lane().title
+						end,
+						grow = 1,
+						text_size = "$font.size.md",
+						weight = function(): string
+							return if strong() then "$font.weight.medium" else "$font.weight.regular"
+						end,
+						color = function(): string
+							return if strong() then "$text.primary" else "$text.secondary"
+						end,
+					},
+				},
+				-- (On another device than its session: which, quietly.)
+				ui.show(function(): boolean
+					return lane().device ~= nil
+				end, SessionRow.hint(function(): string
+					return locale.s("shell.add_project.on_device", { device = lane().device or "" })
+				end)),
+				SessionRow.Corner {
+					cur = cur,
+					hovered = hovered,
+					clock = true,
+					action = if archive and first.child
+						then SessionRow.corner_button("ds.sidebar.archive", "archive-minimalistic", function()
+							archive(now:peek())
+						end)
+						else nil,
+				}
+			),
+		}
+		return ui.div {
+			w_full = true,
+			h = PanelHome.LANE_H,
+			ContextMenu {
+				label = locale.t("ds.sidebar.session_actions"),
+				ring = "$radius.md",
+				w_full = true,
+				shrink = 0,
+				items = function(): any
+					return p.menu(now:peek())
+				end,
+				body,
+			},
+		}
+	end
+
+	-- Its "…" (and side chats' "+") under the pointer, as the sidebar's own
+	-- sections have them.
+	local menu_open = ui.use_state(false)
+	local hovered = ui.use_state(false)
+	local open_at: ((x: number, y: number) -> boolean)? = nil
+	local dots_ref = ui.ref()
+	local dots = ds.IconButton {
+		id = `{p.id}-options`,
+		ref = dots_ref,
+		icon = "more-horizontal",
+		label = locale.t("ds.sidebar.section_options"),
+		tooltip = locale.s("ds.sidebar.section_options"),
+		size = "sm",
+		tone = "quiet",
+		lit = menu_open,
+		on_click = function()
+			local el, at = dots_ref:peek(), open_at
+			if not (el and at) then
+				return
+			end
+			local menu_w = (ui.theme.get("zeron.menu.width") :: number?) or 232
+			local x, y, w, h = el.x or 0, el.y or 0, el.width or 0, el.height or 0
+			at(x + w - menu_w, y + h + 4)
+		end,
+	}
+	local part = ui.column {
+		id = p.id,
+		class = "panel-home-fold",
+		w_full = true,
+		gap = "$zeron.list.gap",
+		SessionRow.Section {
+			title = function(): string
+				local n = running()
+				local name = locale.s(p.label)
+				return if n > 0 then `{name} · {locale.s("ds.transcript.delegated.running", { n = n })}` else name
+			end,
+			open = p.open,
+			on_toggle = p.on_toggle,
+			count = function(): number
+				return #all:get()
+			end,
+			trail = ui.row { shrink = 0, items = "center", gap = "$space.1", p.plus or dots, if p.plus then dots else nil },
+			trail_shown = function(): boolean
+				return hovered:get() or menu_open:get()
+			end,
+			frame = {
+				id = `{p.id}-head`,
+				w_full = true,
+				role = "button",
+				label = locale.t(p.label),
+				expanded = p.open,
+				focusable = true,
+				focus = control.ring,
+				rounded = PanelHome.inner(4),
+				on_hover = function(inside: boolean)
+					hovered:set(inside)
+				end,
+				on_key = function(e: any): boolean?
+					if (e.key == "Enter" or e.key == " ") and not (e.cmd or e.ctrl or e.alt) then
+						p.on_toggle()
+						return true
+					end
+					return nil
+				end,
+			},
+		},
+		SessionRow.Fold {
+			open = p.open,
+			h = function(): number
+				return list_h() + (if paged() then PanelHome.LANE_H else 0)
+			end,
+			body = ui.column {
+				w_full = true,
+				ui.div {
+					w_full = true,
+					overflow = "hidden",
+					h = list_h,
+					ui.list {
+						id = p.list,
+						data = rows,
+						key = function(l: any): string
+							return l.id
+						end,
+						row = row,
+						height = PanelHome.LANE_H,
+						w_full = true,
+						virtualize = "ancestor",
+					},
+				},
+				ui.show(paged, ui.div {
+					w_full = true,
+					h = PanelHome.LANE_H,
+					SessionRow.Pager {
+						id = `{p.list}-pager`,
+						whole = p.whole,
+						more = function(): number
+							return shown:get().hidden
+						end,
+						on_click = function()
+							p.on_whole(not p.whole())
+						end,
+					},
+				}),
+			},
+		},
+	}
+	return ui.show(
+		function(): boolean
+			return #all:get() > 0
+		end,
+		ContextMenu {
+			label = locale.t("ds.sidebar.section_options"),
+			open = menu_open,
+			w_full = true,
+			hook = function(at: (x: number, y: number) -> boolean)
+				open_at = at
+			end,
+			items = function(): any
+				return p.options()
+			end,
+			part,
+		}
+	)
+end
+
 local function lanes(props: Props, sid: string): Node
 	local function fold(part: string): () -> boolean
 		return function(): boolean
@@ -803,8 +1131,7 @@ local function lanes(props: Props, sid: string): Node
 			folds:set_key(k, if folds:peek()[k] == true then nil else true)
 		end
 	end
-	-- A group's fold and whether it's shown whole, per session, part and
-	-- group (as the sidebar keeps its groups').
+	-- A part's group's fold (ports: one list, never grouped).
 	local function group_open(part: string): (key: string) -> boolean
 		return function(key: string): boolean
 			return folds:get()[`{sid}/{part}/g/{key}`] ~= true
@@ -826,32 +1153,10 @@ local function lanes(props: Props, sid: string): Node
 			whole:set_key(`{sid}/{part}/{key}`, if on then true else nil)
 		end
 	end
-	-- How the sidebar's view groups sessions (its Organize), and the group a
-	-- lane would stand in there: its project's (a side chat's is its
-	-- session's), its device's, or none (one list).
+	-- How the sidebar's view draws sessions (ports' rows follow its density).
 	local function view(): { [string]: any }
 		local v = sidebar_view:get()
 		return if type(v) == "table" then v else {}
-	end
-	-- A lane's project and device as the lists read them (their group,
-	-- second line and title's tile, ds/panel_home, as the view shows them).
-	local function project_data(id: string?): any
-		local p = project_of(id)
-		local l = if p then route.look(p.id) else nil
-		return if p then { id = p.id, name = p.name, hue = if l then l.hue else route.hue(p.id), src = if l then l.src else nil, emoji = if l then l.emoji else nil } else nil
-	end
-	local function device_data(id: string?): any
-		local d = device_of(id)
-		if d then
-			if d.cloud or d.platform == "cloud" then
-				return { id = "cloud", name = d.name, here = false, cloud = true }
-			end
-			return { id = d.id, name = d.name, here = d.here }
-		end
-		if id and (id == "cloud" or string.sub(id, 1, 6) == "cloud-") then
-			return { id = "cloud", name = locale.s("settings.projects.cloud"), here = false, cloud = true }
-		end
-		return if id then { id = "none", name = locale.s("ds.sidebar.unknown_device") } else nil
 	end
 	-- A finished lane's state shows until it's seen (screens/panel/
 	-- lanes_seen: its tab in front), then its time, as the sidebar's.
@@ -861,46 +1166,47 @@ local function lanes(props: Props, sid: string): Node
 		end
 		return status
 	end
+	-- Slate: a child chat's row: its own agent (an ACP registry agent by
+	-- its harness and icon), and its device's name where it isn't its
+	-- session's.
+	local function child_lane(c: any, at: number?, parent: sessions.Chat?): any
+		local other: string? = nil
+		if parent and c.device and c.device ~= parent.device then
+			local d = device_of(c.device)
+			other = if d then d.name else locale.s("ds.sidebar.unknown_device")
+		end
+		return {
+			id = c.id,
+			title = c.title,
+			status = showing(c.id, kind_of(c.status), c.updated),
+			agent = c.agent or (if c.harness then nil elseif parent then parent.agent else nil),
+			harness = c.harness,
+			agent_icon = c.agent_icon,
+			at = at,
+			device = other,
+			child = c,
+		}
+	end
+	-- Side chats and forks: the session's children that aren't subagents.
 	local side = ui.computed(function(): { any }
 		local out = {}
 		local parent = chat_of(sid)
-		local project = if parent then parent.project else nil
 		for _, c in (if props.side then props.side(sid) else {}) do
-			-- Slate: a subagent Zeron spawned is listed with the subagents,
-			-- not here (an agent's own "side" one stays a side chat).
-			if c.child_kind == "subagent" then
-				continue
+			-- (A subagent Zeron spawned is listed with the subagents.)
+			if c.child_kind ~= "subagent" then
+				table.insert(out, child_lane(c, c.updated, parent))
 			end
-			table.insert(out, {
-				id = c.id,
-				title = c.title,
-				status = showing(c.id, c.status, c.updated),
-				agent = c.agent,
-				at = c.updated,
-				created = c.created,
-				child = c,
-				-- (A side chat is its session's project's, on its own device.)
-				project = project_data(project),
-				device = device_data(c.device),
-			})
 		end
 		return out
 	end)
-	-- Subagents, as the view sorts sessions (by when each was spawned).
-	-- Slate: one list of both kinds: the harness's own (the open chat's
-	-- transcript says them, so only while it's this session) and the child
-	-- chats Zeron spawned as subagents (the session's, open or not). Both
-	-- `at`s are unix seconds (a message's start; when a child was made, not
-	-- its turn's `since`, so it doesn't move as a turn ends), so they sort
-	-- together (ds/panel_home sorts them).
+	-- Subagents, both kinds: the harness's own (the open chat's transcript
+	-- says them, so only while it's this session; its session's harness's
+	-- mark, never on another device) and the child chats Zeron spawned as
+	-- subagents (the session's, open or not). Both `at`s are unix seconds
+	-- (a message's start; when a child was made, not its turn's `since`, so
+	-- it doesn't move as a turn ends), so they sort together.
 	local subs = ui.computed(function(): { any }
-		-- (A subagent runs on its session's harness: its mark, where it has
-		-- none of its own. And in its session's project, on its device,
-		-- always: one list, never grouped.)
 		local parent = chat_of(sid)
-		local harness = if parent then parent.agent else nil
-		local project = project_data(if parent then parent.project else nil)
-		local device = device_data(if parent then parent.device else nil)
 		local out = {}
 		local s = store.session:get()
 		if s and s.id == sid and props.subagents then
@@ -908,31 +1214,18 @@ local function lanes(props: Props, sid: string): Node
 				table.insert(out, {
 					id = a.ref,
 					title = a.title,
-					status = showing(a.ref, a.status, a.at),
-					agent = a.agent or harness,
+					status = showing(a.ref, kind_of(a.status), a.at),
+					agent = if parent then parent.agent else nil,
+					harness = if parent then (parent :: any).harness else nil,
+					agent_icon = if parent then (parent :: any).agent_icon else nil,
 					at = a.at,
-					created = a.at,
 					sub = a,
-					project = project,
-					device = device,
 				})
 			end
 		end
-		-- (A Zeron-spawned one is a chat of its own: its own mark, on its own
-		-- device; done or failed showing until seen, as a side chat's.)
 		for _, c in (if props.side then props.side(sid) else {}) do
 			if c.child_kind == "subagent" then
-				table.insert(out, {
-					id = c.id,
-					title = c.title,
-					status = showing(c.id, c.status, c.updated),
-					agent = c.agent or harness,
-					at = c.created,
-					created = c.created,
-					child = c,
-					project = project,
-					device = device_data(c.device),
-				})
+				table.insert(out, child_lane(c, c.created, parent))
 			end
 		end
 		return out
@@ -948,7 +1241,7 @@ local function lanes(props: Props, sid: string): Node
 			props.open_subagent(sid, l.sub)
 		end
 	end
-	-- A side chat's menu: the sidebar's own session menu (screens/shell/
+	-- A child chat's menu: the sidebar's own session menu (screens/shell/
 	-- sidebar `session_menu`), where the sidebar's there.
 	local function side_menu(l: any): { any }?
 		local sidebar: any = boundary.load("@app/screens/shell/sidebar")
@@ -957,18 +1250,15 @@ local function lanes(props: Props, sid: string): Node
 		end
 		return nil
 	end
-	-- (`extra`: a part of something else than sessions, ports: its rows'
-	-- glyph, always leading.)
-	-- A side chat archived from its corner, as the sidebar's rows do.
+	-- A child chat archived from its corner, as the sidebar's rows do.
 	local function side_archive(l: any)
 		local sidebar: any = boundary.load("@app/screens/shell/sidebar")
 		if sidebar and sidebar.archive then
 			sidebar.archive(l.id)
 		end
 	end
-	-- A part of lanes' own menu (side chats', subagents'; ds/panel_home
-	-- `options`): those at work first, a toggle kept for both; every
-	-- finished lane of the session not yet seen marked seen, at once.
+	-- Both parts' own menu: every finished lane of the session not yet
+	-- seen marked seen, at once.
 	local function unread(): { any }
 		local out = {}
 		for _, list in { side:get(), subs:get() } do
@@ -985,18 +1275,6 @@ local function lanes(props: Props, sid: string): Node
 		local waiting = unread()
 		return {
 			{
-				label = locale.s("panel.home.working_first"),
-				icon = "status-working",
-				checked = function(): boolean
-					return working_first:get()
-				end,
-				keep_open = true,
-				on_select = function()
-					working_first:set(not working_first:peek())
-				end,
-			},
-			{ separator = true },
-			{
 				label = locale.s("panel.home.mark_all_read"),
 				icon = "check-circle",
 				disabled = #waiting == 0,
@@ -1006,55 +1284,36 @@ local function lanes(props: Props, sid: string): Node
 			},
 		}
 	end
-	-- A side chats' group's "+": a new side chat of the session, its
-	-- composer starting in that group's project and on its device (the
-	-- header's groups: a project's, a device's, or both). A device other
-	-- than the project's takes that device's project of the same name, else
-	-- lets the composer pick one there.
-	local function new_in(groups: { any })
-		local new_side = props.new_side_chat
-		if not new_side then
-			return
+	-- A part shown whole ("Show less") or not, per session.
+	local function whole_of(key: string): () -> boolean
+		return function(): boolean
+			return whole:get()[`{sid}/{key}`] == true
 		end
-		local parent = chat_of(sid)
-		local project: string? = if parent then parent.project else nil
-		local device: string? = nil
-		for _, g in groups do
-			if g.kind == "project" then
-				local id = string.match(g.key, "project:([^/]+)$")
-				project = if id == "none" then "none" else id
-			elseif g.kind == "device" then
-				local id = string.match(g.key, "device:([^/]+)$")
-				if id and id ~= "none" and id ~= "cloud" then
-					device = id
-				end
-			end
-		end
-		local p = project_of(project)
-		if device and p and p.device ~= device then
-			local same: string? = nil
-			for _, other in sessions.now:peek().projects do
-				if other.device == device and (other.name == p.name or other.path == p.path) then
-					same = other.id
-				end
-			end
-			project = same
-		elseif not device and p then
-			device = p.device
-		end
-		new_side(sid, { project = project, device = device })
 	end
-	local function new_label(g: any): string
-		if g.kind == "device" then
-			return locale.s("panel.home.new_side_on", { name = g.name })
+	local function set_whole(key: string): (on: boolean) -> ()
+		return function(on: boolean)
+			whole:set_key(`{sid}/{key}`, if on then true else nil)
 		end
-		return locale.s("panel.home.new_side_in", { name = g.name })
 	end
-	-- (`extra`: a part of something else than sessions, ports: its rows'
-	-- glyph, always leading. `flat`: never grouped. `archive`: its rows'
-	-- corner action. `tooltip`: its rows'. `lanes_part`: side chats' or
-	-- subagents', with their own menu.)
-	local function part(id: string, list: string, label: string, key: string, items: () -> { any }, name: (any) -> string, on_open: (any) -> (), menu: ((any) -> { any }?)?, extra: { icon: (any) -> string? }?, flat: boolean?, archive: ((any) -> ())?, tooltip: ((any) -> string)?, lanes_part: boolean?): Node
+	-- Slate: Side chats' "+": a new side chat of the session, where the
+	-- session is.
+	local new_side = props.new_side_chat
+	local plus: Node? = if new_side
+		then ds.IconButton {
+			id = "panel-home-side-new",
+			icon = "plus",
+			label = locale.t("chat.lanes.new_side_chat"),
+			tooltip = locale.s("chat.lanes.new_side_chat"),
+			size = "sm",
+			tone = "quiet",
+			on_click = function()
+				new_side(sid)
+			end,
+		}
+		else nil
+	-- (Ports: a part of something else than sessions, its rows' glyph
+	-- always leading, never grouped; its rows' tooltip and menu.)
+	local function part(id: string, list: string, label: string, key: string, items: () -> { any }, name: (any) -> string, on_open: (any) -> (), menu: (any) -> { any }?, icon: (any) -> string?, tooltip: (any) -> string): Node
 		return ui.show(
 			function(): boolean
 				return #items() > 0
@@ -1071,23 +1330,13 @@ local function lanes(props: Props, sid: string): Node
 				on_expand = show_whole(key),
 				-- The sidebar's view, whole: as it draws sessions.
 				view = view :: any,
-				flat = flat,
-				on_archive = archive,
+				flat = true,
 				tooltip = tooltip,
-				icon = if extra then extra.icon :: any else nil,
+				icon = icon :: any,
 				menu = menu,
 				items = items,
 				name = name,
 				on_open = on_open,
-				working_first = if lanes_part
-					then function(): boolean
-						return working_first:get()
-					end
-					else nil,
-				options = if lanes_part then lanes_options :: any else nil,
-				-- (Side chats' groups: a new one there.)
-				on_new = if id == "panel-home-side" and props.new_side_chat then new_in :: any else nil,
-				new_label = new_label :: any,
 			}
 		)
 	end
@@ -1168,11 +1417,9 @@ local function lanes(props: Props, sid: string): Node
 				if props.open_url and l.url then
 					props.open_url(sid, l.url)
 				end
-			end, port_menu, {
-				icon = function(_l: any): string?
-					return "global"
-				end,
-			}, true, nil, port_tip),
+			end, port_menu, function(_l: any): string?
+				return "global"
+			end, port_tip),
 			ui.show(function(): boolean
 				return trouble:get() ~= nil
 			end, ui.row {
@@ -1197,26 +1444,58 @@ local function lanes(props: Props, sid: string): Node
 				},
 			}),
 		},
-		part("panel-home-side", "panel-home-side-list", "panel.home.side_chats", "side", function(): { any }
-			return side:get()
-		end, function(l: any): string
-			return locale.s("panel.home.open_side", { title = l.title })
-		end, function(l: any)
-			if props.open_side then
-				props.open_side(sid, l.child)
-			end
-		end, side_menu, nil, false, side_archive, nil, true),
-		part("panel-home-subagents", "panel-home-subagent-list", "panel.home.subagents", "subagents", function(): { any }
-			return subs:get()
-		end, function(l: any): string
-			return locale.s("panel.home.open_subagent", { title = l.title })
-		end, open_sub, function(l: any): { any }?
-			-- A subagent's: only opening it (it has no chat of its own to
-			-- rename, archive or link to).
-			return M.subagent_menu(function()
-				open_sub(l)
-			end)
-		end, nil, true, nil, nil, true),
+		lanes_part {
+			id = "panel-home-side",
+			list = "panel-home-side-list",
+			label = "panel.home.side_chats",
+			items = function(): { any }
+				return side:get()
+			end,
+			name = function(l: any): string
+				return locale.s("panel.home.open_side", { title = l.title })
+			end,
+			on_open = function(l: any)
+				if props.open_side then
+					props.open_side(sid, l.child)
+				end
+			end,
+			menu = side_menu,
+			archive = side_archive,
+			plus = plus,
+			options = lanes_options,
+			open = fold("side"),
+			on_toggle = toggle("side"),
+			whole = whole_of("side"),
+			on_whole = set_whole("side"),
+		},
+		lanes_part {
+			id = "panel-home-subagents",
+			list = "panel-home-subagent-list",
+			label = "panel.home.subagents",
+			items = function(): { any }
+				return subs:get()
+			end,
+			name = function(l: any): string
+				return locale.s("panel.home.open_subagent", { title = l.title })
+			end,
+			on_open = open_sub,
+			-- (A Zeron-spawned one is a chat: the sidebar's menu. The harness's
+			-- own only opens: no chat of its own to rename, archive or link to.)
+			menu = function(l: any): { any }?
+				if l.child then
+					return side_menu(l)
+				end
+				return M.subagent_menu(function()
+					open_sub(l)
+				end)
+			end,
+			archive = side_archive,
+			options = lanes_options,
+			open = fold("subagents"),
+			on_toggle = toggle("subagents"),
+			whole = whole_of("subagents"),
+			on_whole = set_whole("subagents"),
+		},
 	}
 end
 
