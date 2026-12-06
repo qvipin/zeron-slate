@@ -157,7 +157,6 @@ local function subagent_mark(tab: any): string?
 	end
 	return "claude"
 end
-M.subagent_mark = subagent_mark
 
 -- Slate: a side chat's tile in its panel tab, its project's (Zeron's v3
 -- tab has it at 20; Slate's strip is the v2 one, so `size` fits its icons).

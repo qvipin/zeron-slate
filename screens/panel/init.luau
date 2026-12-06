@@ -114,8 +114,6 @@ type LaneModule = {
 	open_model: (tab: any) -> boolean,
 	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's.
 	focus_composer: ((tab: any) -> boolean)?,
-	-- Slate: a Zeron-spawned subagent's tab: its agent's mark (else nil).
-	subagent_mark: ((tab: any) -> string?)?,
 }
 local Lanes: LaneModule? = nil
 local lanes_card: any = nil
@@ -752,28 +750,6 @@ function M.tab_menu(tab: Tab): { any }
 	end
 	local sidebar: any = (require :: any)("@app/screens/shell/boundary").load("@app/screens/shell/sidebar")
 	local more = if sidebar and sidebar.session_menu then sidebar.session_menu(tab.chat) else nil
-	-- Slate: a subagent Zeron spawned is a chat: it opens as the page too
-	-- (as its row's menu on the panel home has it), first.
-	local chat = tab.chat
-	local mark_of = if Lanes then Lanes.subagent_mark else nil
-	if mark_of and mark_of(tab) then
-		local out: { any } = {
-			{
-				label = "Open as chat",
-				icon = "chat-round-line",
-				on_select = function()
-					local route = shell_route()
-					if route and route.open_session then
-						route.open_session(chat)
-					end
-				end,
-			},
-		}
-		for _, e in more or {} do
-			table.insert(out, e)
-		end
-		return out
-	end
 	return more or {}
 end
 

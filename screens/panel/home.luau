@@ -890,8 +890,9 @@ local function lanes(props: Props, sid: string): Node
 	-- Slate: one list of both kinds: the harness's own (the open chat's
 	-- transcript says them, so only while it's this session) and the child
 	-- chats Zeron spawned as subagents (the session's, open or not). Both
-	-- `at`s are unix seconds (a message's start; a child's `since`, else
-	-- when it was made), so they sort together.
+	-- `at`s are unix seconds (a message's start; when a child was made, not
+	-- its turn's `since`, so it doesn't move as a turn ends), so they sort
+	-- together (ds/panel_home sorts them).
 	local subs = ui.computed(function(): { any }
 		-- (A subagent runs on its session's harness: its mark, where it has
 		-- none of its own. And in its session's project, on its device,
@@ -921,24 +922,19 @@ local function lanes(props: Props, sid: string): Node
 		-- device; done or failed showing until seen, as a side chat's.)
 		for _, c in (if props.side then props.side(sid) else {}) do
 			if c.child_kind == "subagent" then
-				local at = c.since or c.created
 				table.insert(out, {
 					id = c.id,
 					title = c.title,
 					status = showing(c.id, c.status, c.updated),
 					agent = c.agent or harness,
-					at = at,
-					created = at,
+					at = c.created,
+					created = c.created,
 					child = c,
 					project = project,
 					device = device_data(c.device),
 				})
 			end
 		end
-		-- (The latest spawned first, as the list sorts them by time.)
-		table.sort(out, function(a: any, b: any): boolean
-			return (a.at or -math.huge) > (b.at or -math.huge)
-		end)
 		return out
 	end)
 	-- Slate: a subagent's row opens its lane: the harness's own read only,
@@ -1217,20 +1213,9 @@ local function lanes(props: Props, sid: string): Node
 		end, open_sub, function(l: any): { any }?
 			-- A subagent's: only opening it (it has no chat of its own to
 			-- rename, archive or link to).
-			local entries = M.subagent_menu(function()
+			return M.subagent_menu(function()
 				open_sub(l)
 			end)
-			-- Slate: a Zeron-spawned one is a chat: it opens as the page too.
-			if l.child then
-				table.insert(entries, {
-					label = "Open as chat",
-					icon = "chat-round-line",
-					on_select = function()
-						route.open_session(l.id)
-					end,
-				})
-			end
-			return entries
 		end, nil, true, nil, nil, true),
 	}
 end
