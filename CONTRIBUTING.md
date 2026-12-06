@@ -12,6 +12,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `ds/account_row.luau`, `ds/settings.luau` | The bottom bar in the settings pane. |
 | `ds/surface.luau`, `ds/dropdown.luau` | Highlights and the composer's chips. |
 | `ds/context_menu.luau` | Context menus: a glyph's column only in a menu that has glyphs. |
+| `ds/activity.luau` | A reply's tool rows: a command without its shell wrapper, whole in a tooltip and opened when cut off; Zeron's own calls as "Used Zeron"; a glyph on every row. |
 | `ds/effects.luau` | The new-chat wallpaper's layer effects. |
 | `ds/tokens.luau` | The sidebar's Activity card and shelf tokens. |
 | `screens/chat/composer.luau` | The new-chat composer and the Zeron mark over it. |
