@@ -282,7 +282,7 @@ local PR: { [PrState]: { icon: Icon.Name, label: string } } = {
 -- rows and cards, the panel's row, the board, the branch, History), as
 -- Synara's PrStateChip: its state's glyph and its number (#N) in its state's
 -- colour, 12 on 12, regular, its figures even; no wash, no pill, no inset.
--- Its number, its title and its state a tooltip, with a title to say.
+-- Its state and its title a tooltip (untitled, its state alone).
 -- (`size` only sets its line's height, so it stands centred beside a
 -- badge of that size; `lit`, a badge that's a link under the pointer: its
 -- number underlined, as Synara's chip is.)
@@ -299,8 +299,8 @@ function M.PullRequest(props: { state: PrState, number: number?, size: Size?, ti
 		items = "center",
 		color = hue,
 		tooltip = if title
-			then (if props.number then `#{props.number} {title} · {locale.s(s.label)}` else `{title} · {locale.s(s.label)}`)
-			else nil,
+			then locale.s("ds.badge.pr.tooltip", { state = locale.s(s.label), title = title })
+			else locale.s("ds.sidebar.pr.tooltip_untitled", { state = locale.s(s.label) }),
 		label = if props.number
 			then locale.t("ds.badge.pr.label", { n = tostring(props.number), state = state })
 			else locale.t(s.label),
