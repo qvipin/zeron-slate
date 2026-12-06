@@ -859,11 +859,21 @@ local function lanes_part(p: LanesPart): Node
 		end)
 		return list
 	end)
+	-- (A row seen at work stays, past the cap, once its work is over: it
+	-- never drops out from under the eye. Until the part folds, or the home
+	-- is built again.)
+	local kept: { [string]: boolean } = {}
 	local shown = ui.computed(function(): { rows: { any }, hidden: number }
 		local rows, hidden, others = {}, 0, 0
 		local whole = p.whole()
+		if not p.open() then
+			table.clear(kept)
+		end
 		for _, l in ordered:get() do
 			if l.status and AT_WORK[l.status] then
+				kept[l.id] = true
+				table.insert(rows, l)
+			elseif kept[l.id] then
 				table.insert(rows, l)
 			elseif others < PanelHome.LANE_FIRST then
 				others += 1
@@ -921,7 +931,7 @@ local function lanes_part(p: LanesPart): Node
 		end
 		local function cur(): SessionRow.Session
 			local l = lane()
-			return { id = l.id, title = l.title, status = l.status, agent = l.agent, harness = l.harness, agent_icon = l.agent_icon, time = l.at }
+			return { id = l.id, title = l.title, status = l.status, agent = l.agent, harness = l.harness, agent_icon = l.agent_icon, time = l.at, turn_start = l.turn_start }
 		end
 		local function strong(): boolean
 			return lane().status ~= nil
@@ -952,9 +962,9 @@ local function lanes_part(p: LanesPart): Node
 						end,
 						grow = 1,
 						text_size = "$font.size.md",
-						weight = function(): string
-							return if strong() then "$font.weight.medium" else "$font.weight.regular"
-						end,
+						-- (Regular, strong or not, as Slate's rows are: it stands
+						-- out by its ink alone.)
+						weight = "$font.weight.regular",
 						color = function(): string
 							return if strong() then "$text.primary" else "$text.secondary"
 						end,
@@ -1219,6 +1229,8 @@ local function lanes(props: Props, sid: string): Node
 					harness = if parent then (parent :: any).harness else nil,
 					agent_icon = if parent then (parent :: any).agent_icon else nil,
 					at = a.at,
+					-- (Its clock counts from its own start.)
+					turn_start = a.at,
 					sub = a,
 				})
 			end

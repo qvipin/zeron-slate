@@ -77,6 +77,9 @@ export type Session = {
 	branch: string?,
 	subagents: number?,
 	pr: { number: number, state: string?, title: string? }?,
+	-- Slate: its turn's start, where the row knows it itself (a native
+	-- subagent's, from its transcript: unix seconds), for its clock.
+	turn_start: number?,
 }
 
 function M.line(text: Node, ...: Node?): Node
@@ -297,7 +300,7 @@ local function busy(c: any): boolean
 end
 local function began(c: Session): number
 	local now = os.time()
-	local from = turn_from[c.id] or open_turn(c.id)
+	local from = turn_from[c.id] or c.turn_start or open_turn(c.id)
 	if type(from) == "number" then
 		local at = math.min(from, now)
 		-- (Kept, so the clock runs on from it once the turn's start is gone:
@@ -346,11 +349,37 @@ function M.settle(by_id: { [string]: Session })
 					all[c.id] = c
 				end
 			end
+			-- Slate: and its child chats', as their own records.
+			for _, kids in now.children or {} do
+				for _, c in kids do
+					if work_began[c.id] ~= nil then
+						all[c.id] = c
+					end
+				end
+			end
+		end
+	end
+	-- Slate: the account's chats and children only are its to let go: a
+	-- stamp it knows nothing of (a native subagent's row's) is kept, its row
+	-- letting it go as its turn ends (`standing`).
+	local owned: { [string]: boolean }? = nil
+	if now then
+		owned = {}
+		for _, c in now.chats or {} do
+			owned[c.id] = true
+		end
+		for _, kids in now.children or {} do
+			for _, c in kids do
+				owned[c.id] = true
+			end
 		end
 	end
 	-- (Asking keeps its turn's stamp: an approval doesn't start it again.)
 	for id in work_began do
 		local c = all[id]
+		if owned and not owned[id] then
+			continue
+		end
 		if not c or not busy(c) then
 			work_began[id] = nil
 		end
