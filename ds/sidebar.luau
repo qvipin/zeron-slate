@@ -329,11 +329,11 @@ local TALL = 46
 local FEED_PAD, FEED_LINE, FEED_TITLE_GAP, FEED_GAP, FEED_FOOT = 8, 20, 4, 2, 16
 local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_TITLE_GAP
 local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
--- Slate: an Activity card stands this far in from the sidebar's edges (its
--- ring and corners clear of them, nothing of it cut), its ring a point
--- inside that; its words still on the top level's line (TOP), 8 in from
--- the ring as they are from its top and bottom.
-local CARD_INSET, CARD_RING = 3, 1
+-- Slate: an Activity card spans the row's whole width, edge to edge as
+-- every other row's highlight does (New chat's, a list's), its ring a
+-- point inside it; its words still on the top level's line (TOP), 8 in
+-- from the ring as they are from its top and bottom.
+local CARD_INSET, CARD_RING = 0, 1
 -- Slate: a glyph's column on a card's lines, as wide as the project's tile,
 -- so the words after a glyph start where the project's name does.
 local FEED_GLYPH = 16
