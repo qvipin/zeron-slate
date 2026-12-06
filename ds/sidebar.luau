@@ -333,7 +333,8 @@ local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
 -- every other row's highlight does (New chat's, a list's), its ring a
 -- point inside it; its words still on the top level's line (TOP), 8 in
 -- from the ring as they are from its top and bottom.
-local CARD_INSET, CARD_RING = 0, 1
+-- (Slate, trying it: no ring, the selected card its fill alone.)
+local CARD_INSET, CARD_RING = 0, 0
 -- Slate: a glyph's column on a card's lines, as wide as the project's tile,
 -- so the words after a glyph start where the project's name does.
 local FEED_GLYPH = 16
@@ -1775,9 +1776,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return details.harness:get() and not feed_foot(cur())
 				end, ui.div {
 					shrink = 0,
-					-- (On the title's line, centred on its capitals: as
-					-- measured, a point and a half below OPTICAL's.)
-					y = OPTICAL + 1.5,
+					-- (On the title's line, centred on it, as T3's is: no
+					-- nudge.)
+					y = 0,
 					agent(s, strong, cur),
 				}),
 			}
