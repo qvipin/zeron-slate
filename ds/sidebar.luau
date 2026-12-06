@@ -1765,7 +1765,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- the third line's would stand.
 				ui.show(function(): boolean
 					return details.harness:get() and not feed_foot(cur())
-				end, ui.div { shrink = 0, y = OPTICAL, agent(s, strong, cur) }),
+				end, ui.div {
+					shrink = 0,
+					-- (On the title's line, centred on its capitals: as
+					-- measured, a point and a half below OPTICAL's.)
+					y = ui.raw(OPTICAL + 1.5, "the mark on the title's capitals, as measured"),
+					agent(s, strong, cur),
+				}),
 			}
 			-- (Each text gives way as the line crowds, and keeps no more than it
 			-- needs: T3's sidebarRowItemFlexClassName.)
