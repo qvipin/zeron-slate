@@ -21,6 +21,8 @@
 --                                         ⌘ is held, as wide as the wider
 --   SessionRow.pr_badge(pr)               its pull request
 --   SessionRow.subagents(n)               subagents running under it
+--   SessionRow.subagents_of(c)            how many (Slate: both kinds, no side
+--                                         chats)
 --   SessionRow.on_tree(body, tree, lead)  under a group: a branch off the
 --                                         group's trunk
 --   SessionRow.pager_lead(whole)          "Show N more"'s chevron
@@ -246,12 +248,50 @@ local function open_turn(id: string): number?
 	end
 	return nil
 end
+-- Slate: how many subagents work under a chat, both kinds: the harness's
+-- own running (`running_subagents`) and the child chats Zeron spawned as
+-- subagents at work (working, waiting or asking). Side chats aren't
+-- subagents: they don't count (the shell's `subagents` adds its working
+-- side chats; this is read in its place). One pass over the account's
+-- chats and children, kept until the account's list is another (kept by
+-- hand: a computed made as the module loads didn't follow the app's
+-- account); a chat the account doesn't list keeps the count it was handed.
+local counted_from: any = nil
+local counted: { [string]: number } = {}
+local function at_work_under(): { [string]: number }
+	local ok, sessions = pcall(require, "@account/sessions")
+	local now = if ok then (sessions.now:get() :: any) else nil
+	if now == counted_from then
+		return counted
+	end
+	local out: { [string]: number } = {}
+	for _, c in (if now then now.chats else nil) or {} do
+		out[c.id] = c.running_subagents or 0
+	end
+	for parent, kids in (if now then now.children else nil) or {} do
+		for _, k in kids do
+			local st = k.status
+			if k.child_kind == "subagent" and (st == "working" or st == "waiting" or st == "input") then
+				out[parent] = (out[parent] or 0) + 1
+			end
+		end
+	end
+	counted_from, counted = now, out
+	return out
+end
+function M.subagents_of(c: any): number
+	local n = at_work_under()[c.id]
+	if n ~= nil then
+		return n
+	end
+	return c.subagents or c.running_subagents or 0
+end
 -- Slate: whether its turn's clock still runs: at work, asking, or its
 -- turn done with subagents still at work (T3's activity runs on while its
 -- background work does).
 local function busy(c: any): boolean
 	return c.status == "working" or c.status == "input"
-		or (c.subagents or c.running_subagents or 0) > 0
+		or M.subagents_of(c) > 0
 end
 local function began(c: Session): number
 	local now = os.time()
@@ -400,7 +440,7 @@ function M.standing(cur: () -> Session, ink: string?, glyph_y: number?, size: st
 		end
 		-- (Slate: its turn done with subagents still at work, still at work:
 		-- its glyph and clock run on, as T3's activity does.)
-		if c.status ~= "input" and c.status ~= "working" and (c.subagents or 0) > 0 then
+		if c.status ~= "input" and c.status ~= "working" and M.subagents_of(c) > 0 then
 			return "working"
 		end
 		return c.status or "time"

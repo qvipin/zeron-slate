@@ -73,8 +73,10 @@ export type Session = {
 	-- Regular's second line: where it runs and on what.
 	device: string?,
 	branch: string?,
-	-- Subagents and side chats working under it (Zeron's "● N" pill beside
-	-- its corner).
+	-- Subagents working under it (Zeron's "● N" pill beside its corner).
+	-- Slate: read through SessionRow.subagents_of: the harness's own running
+	-- and Zeron's subagent children at work, by its id off the account (the
+	-- shell's count here adds its working side chats, which aren't).
 	subagents: number?,
 	-- Its pull request: a badge beside its corner.
 	pr: PullRequest?,
@@ -847,7 +849,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		return feed_device(s) ~= nil
 			or feed_branch(s) ~= nil
 			or (details.pr:get() and s.pr ~= nil)
-			or (s.subagents or 0) > 0
+			-- (Slate: subagents of both kinds; side chats aren't counted.)
+			or SessionRow.subagents_of(s) > 0
 	end
 	-- A session's height: regular, two lines while it has a second to show.
 	-- (Slate: `feed`, an Activity row's, whatever the density: two lines, or
@@ -1829,8 +1832,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return if worktree then "worktree" else "git-branch"
 					end)),
 					ui.div { grow = 1 },
+					-- (Slate: subagents of both kinds; side chats aren't counted.)
 					subagents_pill(function(): number
-						return cur().subagents or 0
+						return SessionRow.subagents_of(cur())
 					end, true),
 					-- (Its pull request as it stands now: one opened after the
 					-- row was made shows, as the foot's height already counts it.)
@@ -1919,8 +1923,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				line(
 					title,
 					if s.pr then ui.show(details.pr, pr_badge(s.pr)) else nil,
+					-- (Slate: subagents of both kinds; side chats aren't counted.)
 					subagents_pill(function(): number
-						return cur().subagents or 0
+						return SessionRow.subagents_of(cur())
 					end),
 					corner_of(nil)
 				),

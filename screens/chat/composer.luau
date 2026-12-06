@@ -607,6 +607,21 @@ local function Composer(): Node
 		local id = session_id:get()
 		if shown and id and shown.id == id then
 			out = lanes.tasks(id)
+			-- Slate: the tray's Subagents are subagents of both kinds: a child
+			-- chat that's a side chat (`child_kind` "side", or none) isn't one,
+			-- even when an agent made it; it's on the panel home's Side chats.
+			local kind_of: { [string]: string? } = {}
+			for _, c in sessions.children(id) do
+				kind_of[c.id] = c.child_kind or "side"
+			end
+			local kept: { any } = {}
+			for _, t in out do
+				local child = lanes.child_of(t.id)
+				if not (child and kind_of[child] ~= "subagent") then
+					table.insert(kept, t)
+				end
+			end
+			out = kept
 		end
 		local first_ended = #out + 1
 		for i, t in out do
