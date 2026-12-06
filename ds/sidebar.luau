@@ -330,10 +330,10 @@ local TALL = 46
 -- line and the third line 2 below the title. 60 tall, or 78.
 local FEED_PAD, FEED_LINE, FEED_TITLE_GAP, FEED_GAP, FEED_FOOT = 8, 20, 4, 2, 16
 local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_TITLE_GAP
--- Slate: no room between one Activity card and the next, so a lit card
--- and its neighbour's meet with no seam between them. A slim shelf row keeps
--- the list's own gap.
-local FEED_ROW_GAP = 0
+-- Slate: the room between one Activity card and the next, Synara's
+-- (its rows in a `flex-col gap-0.5`): 2. A slim shelf row keeps the list's
+-- own gap.
+local FEED_ROW_GAP = 2
 local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
 -- Slate: an Activity card spans the row's whole width, edge to edge as
 -- every other row's highlight does (New chat's, a list's), its ring a
