@@ -200,6 +200,10 @@ export type Props = {
 	-- names, a prompt's file mention): what opens it. Without it, it's
 	-- styled only.
 	open_link: ((target: string) -> ())?,
+	-- Slate: the folder of the chat it shows, when that isn't the page's
+	-- (a side chat's): its edited files' rows open only while it's the
+	-- page's chat's folder, the one their paths are from (ds/edited_files).
+	folder: (() -> string?)?,
 	-- A chat as it's listed now: its title and agent's mark. Nil for one that
 	-- isn't listed, which a message from it can't open.
 	chat_of: ((id: string) -> { title: string, mark: Mark.Name?, status: string?, detail: string? }?)?,
@@ -1561,7 +1565,7 @@ local function Transcript(props: Props): Node
 	-- it comes, unless the reader goes somewhere first.
 	local waiting: Anchor? = nil
 	-- Slate: its replies' edited files' cards (ds/edited_files).
-	local edited = EditedFiles.context(messages, props.session, props.open_link)
+	local edited = EditedFiles.context(messages, props.session, props.open_link, props.folder)
 	-- (The last message alone: reading the whole list would copy every
 	-- message into the script on each word a reply writes.)
 	local writing = ui.computed(function(): boolean
