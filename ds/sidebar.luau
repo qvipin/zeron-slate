@@ -343,6 +343,10 @@ local FEED_GLYPH = 16
 -- Working's stay cards (T3's isCard: active, pinned, working).
 local SLIM_H = 36
 local SLIM: { [string]: boolean } = { asleep = true, settled = true, archived = true }
+-- Slate: Activity's list motion, T3 Code's (Sidebar.motion.ts, motionTiming):
+-- 150 ms on CSS `ease-out`, a shelf's fold (its height and its ink together)
+-- and the rows coming and going in it alike.
+local SHELF_MS = 150
 -- Slate: Activity's quiet sessions (no state, the last move this long ago,
 -- or their pull request merged or closed) fold under Earlier at its foot,
 -- as T3 Code settles a thread after 7 days (docs/user/thread-sidebar.md).
@@ -2857,36 +2861,39 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- easing out.
 	local clock = ui.use_state(0)
 	-- (`css`: CSS `ease`, ds/motion's EASE, the column motion's curve, for
-	-- rows taking new places; else easing out.)
-	type Anim = { from: number, to: number, at: number, dur: number, delay: number, on_done: (() -> ())?, css: boolean? }
-	-- cubic-bezier(.25, .1, .25, 1) at progress `x`: its time found by
-	-- Newton's method (bisecting where the slope is flat), then its value.
-	local function css_ease(x: number): number
+	-- rows taking new places; else easing out. Slate: `out`, CSS `ease-out`,
+	-- T3 Code's list motion, Activity's.)
+	type Anim = { from: number, to: number, at: number, dur: number, delay: number, on_done: (() -> ())?, css: boolean?, out: boolean? }
+	-- cubic-bezier(.25, .1, .25, 1) at progress `x` (Slate: or, `out`,
+	-- cubic-bezier(0, 0, .58, 1)): its time found by Newton's method
+	-- (bisecting where the slope is flat), then its value.
+	local function css_ease(x: number, out: boolean?): number
+		local x1, y1, x2 = if out then 0 else 0.25, if out then 0 else 0.1, if out then 0.58 else 0.25
 		local function bez(t: number, a: number, b: number): number
 			local u = 1 - t
 			return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t
 		end
 		local t = x
 		for _ = 1, 8 do
-			local err = bez(t, 0.25, 0.25) - x
+			local err = bez(t, x1, x2) - x
 			if math.abs(err) < 1e-4 then
 				break
 			end
 			local u = 1 - t
-			local slope = 3 * u * u * 0.25 + 6 * u * t * (0.25 - 0.25) + 3 * t * t * (1 - 0.25)
+			local slope = 3 * u * u * x1 + 6 * u * t * (x2 - x1) + 3 * t * t * (1 - x2)
 			if math.abs(slope) < 1e-6 then
 				break
 			end
 			t = math.clamp(t - err / slope, 0, 1)
 		end
-		return bez(t, 0.1, 1)
+		return bez(t, y1, 1)
 	end
 	local function value(a: Anim, t: number): number
 		if a.dur <= 0 then
 			return a.to
 		end
 		local p = math.clamp((t - a.at - a.delay) / a.dur, 0, 1)
-		p = if a.css then css_ease(p) else 1 - (1 - p) ^ 3
+		p = if a.out then css_ease(p, true) elseif a.css then css_ease(p) else 1 - (1 - p) ^ 3
 		return a.from + (a.to - a.from) * p
 	end
 	local function still(v: number): Anim
@@ -2945,8 +2952,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- after it to slide up), and whether its rows are in the list at all
 	-- (still there while it closes).
 	-- (`dur`: one duration both ways, for a fold played together; else
-	-- OPEN and CLOSE.)
-	type Fold = { key: string, is_open: () -> boolean, write: (boolean) -> (), h: Anim, o: Anim, present: boolean, together: boolean, dur: number? }
+	-- OPEN and CLOSE. Slate: `out`, on T3 Code's ease-out, Activity's shelves.)
+	type Fold = { key: string, is_open: () -> boolean, write: (boolean) -> (), h: Anim, o: Anim, present: boolean, together: boolean, dur: number?, out: boolean? }
 	local shape = ui.use_state(0)
 	local folds_by: { [string]: Fold } = {}
 	local function fold_of(key: string, is_open: () -> boolean, write: (boolean) -> (), together: boolean?, dur: number?): Fold
@@ -2983,11 +2990,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			f.h = anim(f.h, 0, close, if f.together then 0 else CLOSE_AFTER, function()
 				if not f.is_open() and f.present then
 					f.present = false
+					-- Slate: closed, a paged shelf (Earlier, Archived) opens
+					-- again at its first page, not every row it had shown.
+					local paged = shelf_shown[shelf or f.key]
+					if paged then
+						paged:set(SHELF_FIRST)
+					end
 				end
 				shape:set(shape:peek() + 1)
 			end)
 			f.h.css = true
 		end
+		-- (Slate: an Activity shelf's on T3's ease-out instead, ink too.)
+		f.h.out, f.o.out = f.out, f.out
 		if shelf then
 			hold.docked = if was_end then { key = shelf, opening = on, till = f.h.at + f.h.delay + f.h.dur } else nil
 		end
@@ -3030,11 +3045,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	end
 	local function shelf_fold(key: string): Fold
 		local st = shelf_open(key)
-		return fold_of(`shelf:{key}`, function(): boolean
+		local f = fold_of(`shelf:{key}`, function(): boolean
 			return st:peek()
 		end, function(on: boolean)
 			st:set(on)
-		end)
+		end, true, SHELF_MS)
+		-- Slate: T3 Code's motion (Sidebar.motion.ts): its rows' height and
+		-- ink together, SHELF_MS on ease-out, the heading staying put.
+		f.out = true
+		return f
 	end
 	local function group_fold(key: string): Fold
 		local st = opened[key]
@@ -4409,7 +4428,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local grows: { [string]: Anim } = {}
 		local going: { [string]: { it: Item, after: string? } } = {}
 		local pending: { [string]: number }? = nil
-		local GLIDES: { [string]: boolean } = { session = true, group = true, pager = true, empties = true }
+		-- (Slate: and a shelf's "Show N more", closing as its last page shows.)
+		local GLIDES: { [string]: boolean } = { session = true, group = true, pager = true, empties = true, more = true }
 		-- (Folded away, it takes each new shape at once: no row glides,
 		-- comes or goes where none can see it, every frame of its motion
 		-- laying out the list again.)
@@ -4444,9 +4464,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			return out
 		end
+		-- (Slate: Activity's rows coming and going, as "Show N more" adds them,
+		-- on T3 Code's list motion: SHELF_MS, ease-out.)
 		local function ease_to(a: Anim?, from: number, to: number, on_done: (() -> ())?): Anim
-			local n = anim(a or still(from), to, motion.BASE, 0, on_done)
+			local n = anim(a or still(from), to, if act then SHELF_MS else motion.BASE, 0, on_done)
 			n.css = true
+			n.out = act == true
 			return n
 		end
 		-- The new shape with the rows arriving and leaving: those come in
