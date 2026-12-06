@@ -330,10 +330,6 @@ local TALL = 46
 -- line and the third line 2 below the title. 60 tall, or 78.
 local FEED_PAD, FEED_LINE, FEED_TITLE_GAP, FEED_GAP, FEED_FOOT = 8, 20, 4, 2, 16
 local FEED_SHORT = FEED_PAD * 2 + FEED_LINE * 2 + FEED_TITLE_GAP
--- Slate: the room between one Activity card and the next (T3's cards stand
--- apart, each in a py-0.5 list item; measured off its sidebar, 8). A slim
--- shelf row keeps the list's own gap, as T3's slim rows have none.
-local FEED_ROW_GAP = 8
 local FEED_TALL = FEED_SHORT + FEED_GAP + FEED_FOOT
 -- Slate: an Activity card spans the row's whole width, edge to edge as
 -- every other row's highlight does (New chat's, a list's), its ring a
@@ -2078,7 +2074,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return nil
 				end
 				local from = if list_now then list_now() else list :: string
-				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek(), feed, slim) + (if feed and not slim then FEED_ROW_GAP else list_gap()) })
+				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek(), feed, slim) + list_gap() })
 				return { session = s.id }
 			end,
 			drag_preview = function()
@@ -3184,7 +3180,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					if SLIM[o.list] then
 						h = SLIM_H + list_gap()
 					elseif s then
-						h = session_h(s, "none", true) + FEED_ROW_GAP
+						h = session_h(s, "none", true) + list_gap()
 					end
 				end
 				table.insert(gaps, { list = o.list, index = o.index, h = h, a = anim(still(0), 1, DRAG_SLIDE.duration), closing = false })
@@ -3379,7 +3375,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					last = i == #sessions and not tail,
 					trunk = trunk,
 					base = function(): number
-						return session_h(s, row_by, feed, slim) + (if feed and not slim then FEED_ROW_GAP else gap_after)
+						return session_h(s, row_by, feed, slim) + gap_after
 					end,
 				})
 			end
