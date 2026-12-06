@@ -225,7 +225,7 @@ local function stat(added: () -> number, removed: () -> number): Node
 			function(): string
 				return `+{added()}`
 			end,
-			text_size = "$zeron.prose.size",
+			text_size = "$font.size.md", weight = "$font.weight.regular",
 			tabular = true,
 			color = "$zeron.diff.added",
 		},
@@ -233,7 +233,7 @@ local function stat(added: () -> number, removed: () -> number): Node
 			function(): string
 				return `-{removed()}`
 			end,
-			text_size = "$zeron.prose.size",
+			text_size = "$font.size.md", weight = "$font.weight.regular",
 			tabular = true,
 			color = "$zeron.diff.removed",
 		},
@@ -326,7 +326,7 @@ local function file_row(id: string, f: File, first: boolean, live: boolean, on_r
 			truncate = true,
 			shrink = 1,
 			min_w = 0,
-			text_size = "$zeron.prose.size",
+			text_size = "$font.size.md", weight = "$font.weight.regular",
 			color = "$text.primary",
 			tooltip = f.path,
 			-- (Underlined while its row is under the pointer, a pressable one.)
@@ -449,7 +449,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 							end,
 							class = "edited-files-count",
 							truncate = true,
-							text_size = "$zeron.prose.size",
+							text_size = "$font.size.md", weight = "$font.weight.regular",
 							color = "$text.primary",
 						},
 						ui.show(
@@ -502,7 +502,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 							focus = control.ring,
 							cursor = "pointer",
 							on_click = on_review,
-							ui.text { "Review", text_size = "$zeron.prose.size" },
+							ui.text { "Review", text_size = "$font.size.md", weight = "$font.weight.regular" },
 						}
 					),
 					ui.button {
@@ -591,7 +591,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 							git.chevron(function(): number
 								return if all() then 0 else -90
 							end, 14),
-							ui.text { more_words, text_size = "$zeron.prose.size" },
+							ui.text { more_words, text_size = "$font.size.md", weight = "$font.weight.regular" },
 						},
 					}
 				),

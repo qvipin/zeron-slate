@@ -114,12 +114,9 @@ function M.label(
 		grow = 1,
 		text_size = size or "$font.size.md",
 		line_height = line,
-		weight = function()
-			if weight then
-				return weight
-			end
-			return if strong and strong() then "$font.weight.medium" else "$font.weight.regular"
-		end,
+		-- (Slate: regular, strong or not, as Synara's rows are (font-normal):
+		-- a strong row stands out by its ink alone.)
+		weight = weight or "$font.weight.regular",
 		color = function()
 			return if strong == nil or strong() then "$text.primary" else ink or "$text.secondary"
 		end,
