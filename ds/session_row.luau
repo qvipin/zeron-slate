@@ -139,7 +139,9 @@ end
 
 -- Its harness's mark, faint unless the session asks to be seen; an agent
 -- from the ACP registry's, in its colours; none, a faint dot.
-function M.mark(cur: () -> Session, strong: () -> boolean): Node
+-- (Slate: `size`, its glyph's where a line's words are smaller or larger
+-- than a row's: 14 else.)
+function M.mark(cur: () -> Session, strong: () -> boolean, size: number?): Node
 	-- (Keyed by the agent and whether its icon is known: built again only
 	-- when either changes.)
 	local function registry(): string
@@ -163,7 +165,7 @@ function M.mark(cur: () -> Session, strong: () -> boolean): Node
 					return ui.div {}
 				end
 				local harness = string.match(key, "^[^%z]+") or key
-				return AgentMark { label = harness, seed = harness, icon = cur().agent_icon, size = 14, bare = true }
+				return AgentMark { label = harness, seed = harness, icon = cur().agent_icon, size = size or 14, bare = true }
 			end)
 		),
 		ui.show(
@@ -174,7 +176,7 @@ function M.mark(cur: () -> Session, strong: () -> boolean): Node
 				name = function(): Mark.Name
 					return (cur().agent or "claude") :: Mark.Name
 				end :: any,
-				size = 14,
+				size = size or 14,
 				bare = true,
 			},
 			ui.show(function(): boolean

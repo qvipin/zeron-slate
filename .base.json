@@ -16,6 +16,7 @@
   "screens/panel/browser.luau": "3f75db9f35627019",
   "screens/panel/home.luau": "e5b8549ae2c0ac49",
   "screens/panel/init.luau": "a0df0db6e977845f",
+  "screens/settings/prefs.luau": "58cb1be439015f9a",
   "screens/shell/init.luau": "a537b2952cca2cfb",
   "screens/shell/keys.luau": "d868ad12093e2d3e",
   "screens/shell/page.luau": "c60a2e8010d8068e",

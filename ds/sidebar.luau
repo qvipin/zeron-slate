@@ -1308,8 +1308,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- A session's agent: its mark, faint unless the session asks to be seen.
 	-- (`cur`: its row's own `now_of`, where the row has one: one computed a
 	-- row, not one for each of its parts, each woken by any session's change.)
-	local function agent(s: Session, strong: () -> boolean, cur: (() -> Session)?): Node
-		return SessionRow.mark(cur or now_of(s), strong)
+	local function agent(s: Session, strong: () -> boolean, cur: (() -> Session)?, size: number?): Node
+		return SessionRow.mark(cur or now_of(s), strong, size)
 	end
 	-- A session's slot: its agent; collapsed, its state (if it has one, its
 	-- corner unseen).
@@ -1772,9 +1772,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end, ui.div {
 					shrink = 0,
 					-- (On the title's line, centred on its capitals: as
-					-- measured, a point and a half below OPTICAL's.)
+					-- measured, a point and a half below OPTICAL's; 12, not
+					-- 14, so it stands no higher than the capitals beside it
+					-- by more than a point: Synara's meta glyph.)
 					y = OPTICAL + 1.5,
-					agent(s, strong, cur),
+					agent(s, strong, cur, 12),
 				}),
 			}
 			-- (Each text gives way as the line crowds, and keeps no more than it
