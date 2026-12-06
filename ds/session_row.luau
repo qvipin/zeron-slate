@@ -246,17 +246,30 @@ local function open_turn(id: string): number?
 	end
 	return nil
 end
+-- Slate: whether its turn's clock still runs: at work, asking, or its
+-- turn done with subagents still at work (T3's activity runs on while its
+-- background work does).
+local function busy(c: any): boolean
+	return c.status == "working" or c.status == "input"
+		or (c.subagents or c.running_subagents or 0) > 0
+end
 local function began(c: Session): number
 	local now = os.time()
 	local from = turn_from[c.id] or open_turn(c.id)
 	if type(from) == "number" then
-		return math.min(from, now)
+		local at = math.min(from, now)
+		-- (Kept, so the clock runs on from it once the turn's start is gone:
+		-- its subagents still at work.)
+		if busy(c) then
+			work_began[c.id] = at
+		end
+		return at
 	end
 	local at = work_began[c.id]
 	if at == nil then
 		at = now
-		-- (Stamped only working: a row on its way out reads it once more.)
-		if c.status == "working" then
+		-- (Stamped only busy: a row on its way out reads it once more.)
+		if busy(c) then
 			work_began[c.id] = at
 		end
 	end
@@ -296,12 +309,12 @@ function M.settle(by_id: { [string]: Session })
 	-- (Asking keeps its turn's stamp: an approval doesn't start it again.)
 	for id in work_began do
 		local c = all[id]
-		if not c or (c.status ~= "working" and c.status ~= "input") then
+		if not c or not busy(c) then
 			work_began[id] = nil
 		end
 	end
 	for _, c in by_id do
-		if c.status == "working" then
+		if c.status == "working" or busy(c) then
 			began(c)
 		end
 	end
@@ -381,9 +394,14 @@ end)
 function M.standing(cur: () -> Session, ink: string?, glyph_y: number?, size: string?, clock: boolean?): Node
 	return ui.presence(function(): string
 		local c = cur()
-		-- (Its turn over: its stamp let go.)
-		if c.status ~= "working" and c.status ~= "input" then
+		-- (Its turn over, its subagents too: its stamp let go.)
+		if not busy(c) then
 			work_began[c.id] = nil
+		end
+		-- (Slate: its turn done with subagents still at work, still at work:
+		-- its glyph and clock run on, as T3's activity does.)
+		if c.status ~= "input" and c.status ~= "working" and (c.subagents or 0) > 0 then
+			return "working"
 		end
 		return c.status or "time"
 	end, function(kind: string): Node
