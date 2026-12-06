@@ -1011,6 +1011,9 @@ local function locked_composer(view: any, parent: string?, dock_target: State<nu
 		class = "subagent-composer",
 		relative = true,
 		w_full = true,
+		-- (Slate: shut, but its words read: the composer's disabled fade at
+		-- 0.8 here, not 0.4 over a placeholder already in the tertiary ink.)
+		theme = { zeron = { disabled = 0.8 } },
 		ui.div {
 			w_full = true,
 			disabled = true,
