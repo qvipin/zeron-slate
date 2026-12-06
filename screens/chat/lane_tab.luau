@@ -969,20 +969,37 @@ end
 
 -- Slate: a native subagent's composer (the person's call): the side chat's
 -- (ds.Composer), where a side chat has its own, dimmed and shut. Its draft
--- is read-only and empty, its placeholder says why; nothing sends, and a
--- cover over it takes every press, so no picker opens and the draft never
--- takes the keys (nor ⌘L: its tab isn't one of `focusers`). Built bare,
--- not by `composer`: a subagent has no chat of its own to send to, pick
--- for or watch. Its model is its parent's, as the parent's chat has it.
-local function locked_composer(parent: string?, dock_target: State<number>): Node
+-- is read-only and empty, its placeholder says why; nothing sends. All of
+-- it is disabled (a disabled box disables what's in it: neither Tab nor ⌘L
+-- reaches its draft or its model, and ⌘L skips it anyway, its tab not one of
+-- `focusers`), and a cover over it takes every press. Built bare, not by
+-- `composer`: a subagent has no chat of its own to send to, pick for or
+-- watch. Its model is its own chat's when that's known, else its parent's
+-- (the parent's chat as it's open, else its row); with none known, the
+-- chip says it's a subagent rather than nothing. (ds.Composer always
+-- shows its model chip.)
+local function locked_composer(view: any, parent: string?, dock_target: State<number>): Node
 	local draft = ui.use_state("")
 	local model = ui.use_state(nil :: string?)
 	local effort = ui.use_state(nil :: string?)
 	ui.effect(function()
+		local m: string?, e: string? = nil, nil
+		local own = view.session:get()
 		local open = store.session:get()
-		local own = open ~= nil and parent ~= nil and open.id == parent
-		local m = if own then open.model else nil
-		local e = if own then open.effort else nil
+		if own and own.state ~= "missing" and own.model then
+			m, e = own.model, own.effort
+		elseif open and parent and open.id == parent and open.model then
+			m, e = open.model, open.effort
+		elseif parent then
+			for _, c in sessions.now:get().chats do
+				if c.id == parent and c.model then
+					m = c.model
+					if c.harness and not string.find(c.model, "/", 1, true) then
+						m = `{c.harness}/{c.model}`
+					end
+				end
+			end
+		end
 		if model:peek() ~= m then
 			model:set(m)
 		end
@@ -994,27 +1011,34 @@ local function locked_composer(parent: string?, dock_target: State<number>): Nod
 		class = "subagent-composer",
 		relative = true,
 		w_full = true,
-		ds.Composer {
-			value = draft,
-			placeholder = "Native subagent · you can't message it",
+		ui.div {
+			w_full = true,
 			disabled = true,
-			model = model,
-			effort = effort,
-			harnesses = function(): { any }
-				return store.catalog:get().harnesses
-			end,
-			models_loading = function(): boolean
-				return store.catalog:get().complete ~= true
-			end,
-			models = function(): { any }
-				return store.catalog:get().models
-			end,
-			drop_overlay = false,
-			on_sizes = function(sizes: ds.ComposerSizes)
-				if math.abs(dock_target:peek() - sizes.target) > 0.01 then
-					dock_target:set(sizes.target)
-				end
-			end,
+			ds.Composer {
+				value = draft,
+				placeholder = "Native subagent · you can't message it",
+				disabled = true,
+				model = model,
+				effort = effort,
+				model_label = function(): string?
+					return "Subagent"
+				end,
+				harnesses = function(): { any }
+					return store.catalog:get().harnesses
+				end,
+				models_loading = function(): boolean
+					return store.catalog:get().complete ~= true
+				end,
+				models = function(): { any }
+					return store.catalog:get().models
+				end,
+				drop_overlay = false,
+				on_sizes = function(sizes: ds.ComposerSizes)
+					if math.abs(dock_target:peek() - sizes.target) > 0.01 then
+						dock_target:set(sizes.target)
+					end
+				end,
+			},
 		},
 		-- (Every press stops here.)
 		ui.div {
@@ -1198,6 +1222,14 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 			end
 		end,
 		open_link = open_link,
+		-- Slate: a side chat's own folder, for its edited files' rows (a
+		-- subagent works in its parent's, the page's).
+		folder = if tab.kind == "subagent"
+			then nil
+			else function(): string?
+				local s = lane_session()
+				return if s then s.cwd else nil
+			end,
 		chat_of = Shared.chat_of,
 		-- (The chat this lane is beside is already on show: to it, as ever.)
 		open_sender = function(chat: string, title: string)
@@ -1239,7 +1271,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 					pb = Dock.page_pad(),
 					ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
 				},
-				Dock.Dock { height = dock_h, composer = locked_composer(data.parent, dock_target), id = `lane-subagent-composer-{slot}` },
+				Dock.Dock { height = dock_h, composer = locked_composer(view, data.parent, dock_target), id = `lane-subagent-composer-{slot}` },
 			},
 		}
 	end

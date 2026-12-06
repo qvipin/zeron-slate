@@ -7,7 +7,7 @@
 -- the panel's file viewer, on any reply. (Zeron has no way to undo a turn
 -- yet, so no Undo.)
 --
---   local edited = EditedFiles.context(messages, session, open_link)   -- once a transcript
+--   local edited = EditedFiles.context(messages, session, open_link, folder?)   -- once a transcript
 --   EditedFiles.Card(m, now, edited)                         -- in a reply, over its foot
 --
 -- What it lists comes from the reply's edit and write tools (ds/activity's
@@ -43,6 +43,9 @@ export type Context = {
 	-- The transcript's link opener (a file's opens in the panel's file
 	-- viewer): what a row opens its file with. Without one, rows are lines.
 	open: ((target: string) -> ())?,
+	-- Whether its rows' paths (from the page's chat's folder) are the
+	-- transcript's own: a side chat elsewhere opens none.
+	here: () -> boolean,
 }
 
 -- Folded cards, and cards showing all their files, by message id: one map
@@ -254,7 +257,7 @@ local function counted(f: File): boolean
 end
 
 -- What a transcript makes once for its replies' cards.
-function M.context(messages: State<{ any }>, session: State<string?>?, open: ((target: string) -> ())?): Context
+function M.context(messages: State<{ any }>, session: State<string?>?, open: ((target: string) -> ())?, folder: (() -> string?)?): Context
 	-- (The end alone: reading the whole list would copy every message.)
 	local latest = ui.computed(function(): string?
 		for i = messages:len(), 1, -1 do
@@ -281,6 +284,16 @@ function M.context(messages: State<{ any }>, session: State<string?>?, open: ((t
 			return cwd:get()
 		end,
 		open = open,
+		here = function(): boolean
+			if not folder then
+				return true
+			end
+			local mine, shown = folder(), cwd:get()
+			if type(mine) ~= "string" or type(shown) ~= "string" then
+				return false
+			end
+			return (string.gsub(normal(mine), "/+$", "")) == (string.gsub(normal(shown), "/+$", ""))
+		end,
 	}
 end
 
@@ -309,19 +322,31 @@ local function absolute(path: string): boolean
 	return string.sub(path, 1, 1) == "/" or string.match(path, "^%a:/") ~= nil
 end
 
+-- A path a `zeron-file:` link can't carry: one with a `:` in it
+-- (screens/chat/file_links' `resolve` takes none). Its row is only a line.
+local function unlinkable(path: string): boolean
+	return string.find(path, ":", 1, true) ~= nil
+end
+
 -- A path as a `zeron-file:` link (screens/chat/file_links' own encoding):
--- opened as it is, whatever its name (a Makefile, a `:` in it).
+-- opened as it is, whatever its name (a Makefile, say).
 local function file_link(path: string): string
 	return "zeron-file:" .. (string.gsub(path, "[^%w%-%._~/]", function(c: string): string
 		return string.format("%%%02X", string.byte(c))
 	end))
 end
 
+-- A file named alone, as found, by `<chat>|<message>|<name>`: a second
+-- press opens it without looking again.
+local FOUND: { [string]: string } = {}
+
 -- A row's file in the panel's file viewer, through the transcript's link
 -- opener. A file named by its name alone (Claude Code's and Codex's tools
 -- say no more yet) is looked for in the chat's folder first: the file of
--- that name at its top, else the first of that name the search finds.
-local function open_file(ctx: Context, path: string)
+-- that name at its top, else the first of that name the search finds, else
+-- (nothing found, or the search failed) the guess at its top. An answer that
+-- comes once another chat is shown opens nothing.
+local function open_file(ctx: Context, id: string, path: string)
 	local open = ctx.open
 	if not open then
 		return
@@ -336,7 +361,20 @@ local function open_file(ctx: Context, path: string)
 		open(file_link(path))
 		return
 	end
-	files.search({ chat = s.id, device = s.device }, path):after(function(found: any)
+	local chat = s.id
+	local key = `{chat}|{id}|{path}`
+	if FOUND[key] then
+		open(file_link(FOUND[key]))
+		return
+	end
+	local function still(): boolean
+		local now = SHOWN:peek()
+		return type(now) == "table" and now.id == chat
+	end
+	files.search({ chat = chat, device = s.device }, path):after(function(found: any)
+		if not still() then
+			return
+		end
 		local best: string? = nil
 		for _, f in found or {} do
 			if type(f) == "table" and not f.dir and type(f.path) == "string" then
@@ -350,14 +388,20 @@ local function open_file(ctx: Context, path: string)
 			end
 		end
 		if best then
-			open(file_link(best))
+			FOUND[key] = best
 		end
-	end, function() end)
+		open(file_link(best or path))
+	end, function()
+		if still() then
+			open(file_link(path))
+		end
+	end)
 end
 
 -- One file: its icon, its path, its counts. On any reply the row opens its
--- file in the panel's file viewer (one outside the chat's folder is only a
--- line, as is every row of a transcript that opens no links).
+-- file in the panel's file viewer (one outside the chat's folder, or with a
+-- `:` in its path, is only a line, as is every row of a transcript that
+-- opens no links, or whose chat works in another folder).
 -- The row under the pointer (`<message>|<path>`): its path underlined.
 local HOT = ui.state("slate_edited_files_hot", "")
 
@@ -607,19 +651,25 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 				class = "edited-files-rows",
 				w_full = true,
 				rule(),
-				ui.each(shown, function(f: File, i: number): Node
-					local live = ctx ~= nil and ctx.open ~= nil and not absolute(f.path)
-					return file_row(id, f, i == 1, live, function()
-						if ctx then
-							open_file(ctx, f.path)
-						end
-					end)
-				end, {
-					key = function(f: File): string
-						return `{f.path}|{f.added or ""}|{f.removed or ""}`
-					end,
-					w_full = true,
-				}),
+				-- (Pressable only where its paths are the transcript's own:
+				-- built again as that changes.)
+				ui.presence(function(): string
+					return if ctx ~= nil and ctx.open ~= nil and ctx.here() then "live" else "still"
+				end, function(kind: string): Node
+					return ui.each(shown, function(f: File, i: number): Node
+						local live = kind == "live" and not absolute(f.path) and not unlinkable(f.path)
+						return file_row(id, f, i == 1, live, function()
+							if ctx then
+								open_file(ctx, id, f.path)
+							end
+						end)
+					end, {
+						key = function(f: File): string
+							return `{f.path}|{f.added or ""}|{f.removed or ""}`
+						end,
+						w_full = true,
+					})
+				end, { w_full = true }),
 				ui.show(
 					function(): boolean
 						return #files:get() > MOST
