@@ -3146,7 +3146,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				keep.closing = false
 				keep.a = anim(keep.a, 1, DRAG_SLIDE.duration)
 			else
-				table.insert(gaps, { list = o.list, index = o.index, h = d.h, a = anim(still(0), 1, DRAG_SLIDE.duration), closing = false })
+				-- Slate: in Activity, as tall as the row will stand where it
+				-- lands: a quiet shelf's slim row, else its card (not the height
+				-- it had where it came from).
+				local h = d.h
+				if act_peek() and not railed() then
+					local s = index:peek().by_id[d.id] or index:peek().archived[d.id]
+					if SLIM[o.list] then
+						h = SLIM_H + list_gap()
+					elseif s then
+						h = session_h(s, "none", true) + list_gap()
+					end
+				end
+				table.insert(gaps, { list = o.list, index = o.index, h = h, a = anim(still(0), 1, DRAG_SLIDE.duration), closing = false })
 			end
 		end
 		leaving = anim(leaving, if o then 1 else 0, DRAG_SLIDE.duration)
@@ -3583,11 +3595,22 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- "Show N more" adding SHELF_MORE (N as T3 says it: the next page,
 			-- or what's left), the list scrolling on past them as it does for
 			-- everything else.
+			-- (The one open, further down than that, after them, one fewer
+			-- left to show: T3's `routeSettled`, deriveThreadListShelves.)
 			local function paged(key: string, all: { Session }, f: Fold, place: string)
 				local n = math.min(#all, shelf_shown[key]:get())
-				sessions_rows(key, { table.unpack(all, 1, n) }, "none", { f }, place)
-				if #all > n then
-					add({ kind = "more", key = `more:{key}`, place = place, chain = { f }, n = math.min(#all - n, SHELF_MORE), base = function(): number
+				local rows = { table.unpack(all, 1, n) }
+				if open_id then
+					for i = n + 1, #all do
+						if all[i].id == open_id then
+							table.insert(rows, all[i])
+							break
+						end
+					end
+				end
+				sessions_rows(key, rows, "none", { f }, place)
+				if #all > #rows then
+					add({ kind = "more", key = `more:{key}`, place = place, chain = { f }, n = math.min(#all - #rows, SHELF_MORE), base = function(): number
 						return (if feed then SLIM_H else SLOT) + gap_after
 					end })
 				end
@@ -5260,6 +5283,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 				local before = positions()
 				if top_y then
 					before[`s:{payload.session}`] = e.y - top_y + list_offset:peek() - grab_dy
+					-- (Slate: and as a slim row, landing on a quiet shelf.)
+					before[`slim:{payload.session}`] = before[`s:{payload.session}`]
 				end
 				end_drag()
 				if o and o.list == "archived" then
