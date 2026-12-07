@@ -15,6 +15,9 @@ local keys = require("@app/screens/shell/keys")
 local host = require("@app/screens/settings/host")
 local appearance = require("@app/screens/shell/appearance")
 local motion = require("@ds/motion")
+-- Slate: New chat in project… (⌘⇧O), the palette on your projects.
+local CommandPalette = require("@ds/command_palette")
+local locale = require("@ds/locale")
 
 local TITLE_H = 38
 
@@ -76,7 +79,143 @@ return function(): Node
 			shared.focus:add(1)
 		end
 	end
+	-- Slate: New chat in project… (⌘⇧O), T3 Code's "New thread in…": the
+	-- palette opened on your projects alone (the one shown first, then the
+	-- rest by their latest chat; typing narrows them by name or path), and
+	-- Enter starts a chat in the one picked, its composer with the keys.
+	local picking = ui.state("shell_new_chat_in_open", false)
+	-- (Its own recent picks, emptied as it opens: the palette's Recent
+	-- would lead with the last one picked, not the one shown now.)
+	local picked = ui.state("shell_new_chat_in_recent", {} :: { string })
+	-- (The order as it opened, so rows hold still while it's open.)
+	local rank: { [string]: number } = {}
+	local function start_in(project: string)
+		route.new_chat(project)
+		-- (After the palette lets go of the keys; also when the page shown
+		-- is that project's new chat already.)
+		ui.after(0, function()
+			local shared: any = boundary.load("@app/screens/chat/shared")
+			if shared and shared.focus then
+				shared.focus:add(1)
+			end
+		end)
+	end
+	local function rank_projects()
+		local here = route.project:peek()
+		-- (A live chat's time; an archived one doesn't count.)
+		local latest: { [string]: number } = {}
+		for _, c in sessions.now:peek().chats do
+			if c.project and c.updated > (latest[c.project] or 0) then
+				latest[c.project] = c.updated
+			end
+		end
+		local list = table.clone(sessions.projects:peek())
+		local placed: { [string]: number } = {}
+		for i, p in list do
+			placed[p.id] = i
+		end
+		table.sort(list, function(a, b): boolean
+			local ah, bh = here ~= nil and a.id == here.id, here ~= nil and b.id == here.id
+			if ah ~= bh then
+				return ah
+			end
+			local ta, tb = latest[a.id] or 0, latest[b.id] or 0
+			if ta ~= tb then
+				return ta > tb
+			end
+			return placed[a.id] < placed[b.id]
+		end)
+		rank = {}
+		for i, p in list do
+			rank[p.id] = i
+		end
+	end
+	local function project_items(): { any }
+		local list = table.clone(sessions.projects:get())
+		local placed: { [string]: number } = {}
+		for i, p in list do
+			placed[p.id] = i
+		end
+		-- (One added while it's open goes last.)
+		table.sort(list, function(a, b): boolean
+			local ra, rb = rank[a.id] or math.huge, rank[b.id] or math.huge
+			if ra ~= rb then
+				return ra < rb
+			end
+			return placed[a.id] < placed[b.id]
+		end)
+		-- (Each row as the palette's own New chat in… has it.)
+		local out: { any } = {}
+		for _, p in list do
+			local id = p.id
+			table.insert(out, {
+				id = `project:{id}`,
+				label = p.name,
+				section = locale.s("shell.palette.projects"),
+				project = id,
+				hue = (route.look(id) or { hue = route.hue(id) }).hue,
+				src = (route.look(id) or {}).src,
+				emoji = (route.look(id) or {}).emoji,
+				keywords = p.path,
+				verb = locale.s("shell.palette.start"),
+				run = function()
+					start_in(id)
+				end,
+			})
+		end
+		table.insert(out, {
+			id = "project:none",
+			label = locale.s("shell.palette.no_project"),
+			section = locale.s("shell.palette.projects"),
+			icon = "chat-round-line",
+			verb = locale.s("shell.palette.start"),
+			run = function()
+				start_in("none")
+			end,
+		})
+		return out
+	end
+	local projects_page = setmetatable({ id = "new-chat-in", items = project_items }, {
+		__index = function(_, field: string): any
+			if field == "title" then
+				return locale.s("shell.palette.new_chat_in")
+			elseif field == "placeholder" then
+				return locale.s("shell.palette.search_projects")
+			elseif field == "empty" then
+				return { title = locale.s("shell.palette.no_projects") }
+			end
+			return nil
+		end,
+	}) :: any
+	runs["shell.new_chat_in_project"] = function()
+		-- (Open, it closes anywhere.)
+		if picking:peek() then
+			picking:set(false)
+			return
+		end
+		if route.current:peek().name == "settings" then
+			return
+		end
+		local add: any = boundary.load("@app/screens/shell/add_project")
+		if add and add.shown:peek() then
+			add.shown:set(false)
+		end
+		view.palette:set(false)
+		rank_projects()
+		picked:set({})
+		picking:set(true)
+	end
+	-- (New project opened from anywhere, the composer's menu or a lane's
+	-- too, closes it: one dialog at a time.)
+	ui.effect(function()
+		local add: any = boundary.load("@app/screens/shell/add_project")
+		if add and add.shown:get() then
+			picking:set(false)
+		end
+	end)
 	runs["shell.palette"] = function()
+		-- Slate: one palette at a time.
+		picking:set(false)
 		view.palette:set(not view.palette:peek())
 	end
 	runs["shell.settings"] = function()
@@ -185,7 +324,7 @@ return function(): Node
 			return true
 		end
 		local add: any = boundary.load("@app/screens/shell/add_project")
-		if view.palette:peek() or (add and add.shown:peek()) then
+		if view.palette:peek() or picking:peek() or (add and add.shown:peek()) then
 			return false
 		end
 		local panel: any = boundary.load("@app/screens/panel")
@@ -229,6 +368,8 @@ return function(): Node
 		if route.current:peek().name == "settings" then
 			return
 		end
+		-- Slate: New chat in project… closes first.
+		picking:set(false)
 		local add: any = boundary.load("@app/screens/shell/add_project")
 		if add then
 			if add.shown:peek() then
@@ -568,6 +709,11 @@ return function(): Node
 			boundary.screen(boundary.named("shell.boundary.screen.search"), "@app/screens/shell/palette", function(Palette): Node
 				return Palette()
 			end),
+			-- Slate: New chat in project…'s.
+			ui.div {
+				id = "shell-new-chat-in",
+				CommandPalette { open = picking, root = projects_page, recent = picked },
+			},
 			boundary.screen(boundary.named("shell.boundary.screen.new_project"), "@app/screens/shell/add_project", function(AddProject): Node
 				return AddProject()
 			end),

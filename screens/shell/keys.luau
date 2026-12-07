@@ -34,6 +34,10 @@ local M = {}
 
 M.LIST = {
 	{ id = "shell.new_chat", title = "New chat", key = "cmd+n", group = "Sessions", menu = "File", reserved = true },
+	-- Slate: a new chat in a project picked by its name, as T3 Code's ⌘⇧O
+	-- (its "New thread in…": screens/shell/init). Not ⌘⇧N, New project's
+	-- here.
+	{ id = "shell.new_chat_in_project", title = "New chat in project…", key = "cmd+shift+o", group = "Sessions", menu = "File", reserved = true },
 	{ id = "shell.new_project", title = "New project", key = "cmd+shift+n", group = "Sessions", menu = "File", reserved = true },
 	{ id = "shell.archive", title = "Archive session", key = "cmd+shift+a", group = "Sessions", menu = "File", reserved = true },
 	{ id = "shell.pin", title = "Pin or unpin this session", key = "cmd+shift+p", group = "Sessions", menu = "File", reserved = true },

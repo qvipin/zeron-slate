@@ -54,6 +54,7 @@ local icon_button = require("@self/icon_button")
 local motion = require("@self/motion")
 local ContextMenu = require("@self/context_menu")
 local locale = require("@self/locale")
+local Badge = require("@self/badge")
 
 local M = {}
 
@@ -77,6 +78,9 @@ export type Session = {
 	branch: string?,
 	subagents: number?,
 	pr: { number: number, state: string?, title: string? }?,
+	-- Slate: its turn's start, where the row knows it itself (a native
+	-- subagent's, from its transcript: unix seconds), for its clock.
+	turn_start: number?,
 }
 
 function M.line(text: Node, ...: Node?): Node
@@ -297,7 +301,7 @@ local function busy(c: any): boolean
 end
 local function began(c: Session): number
 	local now = os.time()
-	local from = turn_from[c.id] or open_turn(c.id)
+	local from = turn_from[c.id] or c.turn_start or open_turn(c.id)
 	if type(from) == "number" then
 		local at = math.min(from, now)
 		-- (Kept, so the clock runs on from it once the turn's start is gone:
@@ -346,11 +350,37 @@ function M.settle(by_id: { [string]: Session })
 					all[c.id] = c
 				end
 			end
+			-- Slate: and its child chats', as their own records.
+			for _, kids in now.children or {} do
+				for _, c in kids do
+					if work_began[c.id] ~= nil then
+						all[c.id] = c
+					end
+				end
+			end
+		end
+	end
+	-- Slate: the account's chats and children only are its to let go: a
+	-- stamp it knows nothing of (a native subagent's row's) is kept, its row
+	-- letting it go as its turn ends (`standing`).
+	local owned: { [string]: boolean }? = nil
+	if now then
+		owned = {}
+		for _, c in now.chats or {} do
+			owned[c.id] = true
+		end
+		for _, kids in now.children or {} do
+			for _, c in kids do
+				owned[c.id] = true
+			end
 		end
 	end
 	-- (Asking keeps its turn's stamp: an approval doesn't start it again.)
 	for id in work_began do
 		local c = all[id]
+		if owned and not owned[id] then
+			continue
+		end
 		if not c or not busy(c) then
 			work_began[id] = nil
 		end
@@ -571,50 +601,12 @@ function M.Corner(props: CornerProps): Node
 	}
 end
 
--- A pull request's badge, as Zeron's: its glyph and number in its state's
--- colour, on a wash of it; its state and title a tooltip. (Slate: `card`,
--- an Activity card's, as T3 Code's: no wash, no inset, a 12 glyph and its
--- number regular at 12, at full strength.)
-function M.pr_badge(pr: { number: number, state: string?, title: string? }, card: boolean?): Node
-	local state = pr.state or "open"
-	local hue = `$zeron.pr.{state}`
-	local known = state == "open" or state == "merged" or state == "closed" or state == "draft"
-	local named = locale.s(`ds.sidebar.pr.{if known then state else "open"}`)
-	if card then
-		return ui.row {
-			shrink = 0,
-			h = 16,
-			gap = 2,
-			items = "center",
-			color = hue,
-			tooltip = if pr.title
-				then locale.s("ds.sidebar.pr.tooltip", { state = named, title = pr.title })
-				else locale.s("ds.sidebar.pr.tooltip_untitled", { state = named }),
-			label = locale.t("ds.sidebar.pr.label", { n = tostring(pr.number), state = state }),
-			Icon { name = if state == "draft" then "pull-request-draft" else "pull-request", size = 12 },
-			ui.text { tostring(pr.number), text_size = "$font.size.sm", line_height = "$font.line.sm", weight = "$font.weight.regular", color = hue, tabular = true },
-		}
-	end
-	return ui.row {
-		shrink = 0,
-		relative = true,
-		h = 16,
-		px = "$space.1",
-		gap = "$zeron.space.hair",
-		items = "center",
-		rounded = "$radius.sm",
-		tooltip = if pr.title
-			then locale.s("ds.sidebar.pr.tooltip", { state = named, title = pr.title })
-			else locale.s("ds.sidebar.pr.tooltip_untitled", { state = named }),
-		label = locale.t("ds.sidebar.pr.label", { n = tostring(pr.number), state = state }),
-		ui.div { absolute = true, left = 0, right = 0, top = 0, bottom = 0, rounded = "$radius.sm", bg = hue, opacity = 0.1 },
-		ui.div {
-			color = hue,
-			opacity = 0.85,
-			Icon { name = if state == "draft" then "pull-request-draft" else "pull-request", size = 11 },
-		},
-		ui.text { tostring(pr.number), text_size = "$font.size.xs", weight = "$font.weight.medium", color = hue, tabular = true, opacity = 0.85 },
-	}
+-- A pull request's mark. (Slate: the one look every pull request has,
+-- ds/badge's PullRequest, Synara's PrStateChip: its state's glyph and its
+-- #N in its state's colour, no wash; its number, title and state a
+-- tooltip. A row's and an Activity card's alike.)
+function M.pr_badge(pr: { number: number, state: string?, title: string? }, _card: boolean?): Node
+	return Badge.PullRequest { state = (pr.state or "open") :: any, number = pr.number, title = pr.title, size = "sm" }
 end
 
 -- Subagents running under it (Zeron's running_pill.rs): its working dot

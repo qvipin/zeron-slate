@@ -1011,9 +1011,12 @@ local function locked_composer(view: any, parent: string?, dock_target: State<nu
 		class = "subagent-composer",
 		relative = true,
 		w_full = true,
-		-- (Slate: shut, but its words read: the composer's disabled fade at
-		-- 0.8 here, not 0.4 over a placeholder already in the tertiary ink.)
-		theme = { zeron = { disabled = 0.8 } },
+		-- (Slate: shut, but its words read: no disabled fade over a
+		-- placeholder already in the tertiary ink; the words say it's shut,
+		-- and the cover keeps it so.)
+		-- (Its placeholder, the composer's tertiary ink, a step brighter here:
+		-- the secondary, so the words read as a message, not a hint.)
+		theme = { zeron = { disabled = 1 }, text = { tertiary = "{text.secondary}" } },
 		ui.div {
 			w_full = true,
 			disabled = true,
