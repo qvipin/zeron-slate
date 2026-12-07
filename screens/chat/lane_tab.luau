@@ -1014,7 +1014,9 @@ local function locked_composer(view: any, parent: string?, dock_target: State<nu
 		-- (Slate: shut, but its words read: no disabled fade over a
 		-- placeholder already in the tertiary ink; the words say it's shut,
 		-- and the cover keeps it so.)
-		theme = { zeron = { disabled = 1 } },
+		-- (Its placeholder, the composer's tertiary ink, a step brighter here:
+		-- the secondary, so the words read as a message, not a hint.)
+		theme = { zeron = { disabled = 1 }, text = { tertiary = "{text.secondary}" } },
 		ui.div {
 			w_full = true,
 			disabled = true,
