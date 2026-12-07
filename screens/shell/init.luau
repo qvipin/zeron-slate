@@ -84,22 +84,32 @@ return function(): Node
 	-- rest by their latest chat; typing narrows them by name or path), and
 	-- Enter starts a chat in the one picked, its composer with the keys.
 	local picking = ui.state("shell_new_chat_in_open", false)
+	-- (Its own recent picks, emptied as it opens: the palette's Recent
+	-- would lead with the last one picked, not the one shown now.)
+	local picked = ui.state("shell_new_chat_in_recent", {} :: { string })
+	-- (The order as it opened, so rows hold still while it's open.)
+	local rank: { [string]: number } = {}
 	local function start_in(project: string)
 		route.new_chat(project)
-		local shared: any = boundary.load("@app/screens/chat/shared")
-		if shared and shared.focus then
-			shared.focus:add(1)
-		end
+		-- (After the palette lets go of the keys; also when the page shown
+		-- is that project's new chat already.)
+		ui.after(0, function()
+			local shared: any = boundary.load("@app/screens/chat/shared")
+			if shared and shared.focus then
+				shared.focus:add(1)
+			end
+		end)
 	end
-	local function project_items(): { any }
-		local here = route.project:get()
+	local function rank_projects()
+		local here = route.project:peek()
+		-- (A live chat's time; an archived one doesn't count.)
 		local latest: { [string]: number } = {}
-		for _, c in sessions.now:get().chats do
+		for _, c in sessions.now:peek().chats do
 			if c.project and c.updated > (latest[c.project] or 0) then
 				latest[c.project] = c.updated
 			end
 		end
-		local list = table.clone(sessions.projects:get())
+		local list = table.clone(sessions.projects:peek())
 		local placed: { [string]: number } = {}
 		for i, p in list do
 			placed[p.id] = i
@@ -112,6 +122,25 @@ return function(): Node
 			local ta, tb = latest[a.id] or 0, latest[b.id] or 0
 			if ta ~= tb then
 				return ta > tb
+			end
+			return placed[a.id] < placed[b.id]
+		end)
+		rank = {}
+		for i, p in list do
+			rank[p.id] = i
+		end
+	end
+	local function project_items(): { any }
+		local list = table.clone(sessions.projects:get())
+		local placed: { [string]: number } = {}
+		for i, p in list do
+			placed[p.id] = i
+		end
+		-- (One added while it's open goes last.)
+		table.sort(list, function(a, b): boolean
+			local ra, rb = rank[a.id] or math.huge, rank[b.id] or math.huge
+			if ra ~= rb then
+				return ra < rb
 			end
 			return placed[a.id] < placed[b.id]
 		end)
@@ -159,6 +188,11 @@ return function(): Node
 		end,
 	}) :: any
 	runs["shell.new_chat_in_project"] = function()
+		-- (Open, it closes anywhere.)
+		if picking:peek() then
+			picking:set(false)
+			return
+		end
 		if route.current:peek().name == "settings" then
 			return
 		end
@@ -167,8 +201,18 @@ return function(): Node
 			add.shown:set(false)
 		end
 		view.palette:set(false)
-		picking:set(not picking:peek())
+		rank_projects()
+		picked:set({})
+		picking:set(true)
 	end
+	-- (New project opened from anywhere, the composer's menu or a lane's
+	-- too, closes it: one dialog at a time.)
+	ui.effect(function()
+		local add: any = boundary.load("@app/screens/shell/add_project")
+		if add and add.shown:get() then
+			picking:set(false)
+		end
+	end)
 	runs["shell.palette"] = function()
 		-- Slate: one palette at a time.
 		picking:set(false)
@@ -324,6 +368,8 @@ return function(): Node
 		if route.current:peek().name == "settings" then
 			return
 		end
+		-- Slate: New chat in project… closes first.
+		picking:set(false)
 		local add: any = boundary.load("@app/screens/shell/add_project")
 		if add then
 			if add.shown:peek() then
@@ -666,7 +712,7 @@ return function(): Node
 			-- Slate: New chat in project…'s.
 			ui.div {
 				id = "shell-new-chat-in",
-				CommandPalette { open = picking, root = projects_page },
+				CommandPalette { open = picking, root = projects_page, recent = picked },
 			},
 			boundary.screen(boundary.named("shell.boundary.screen.new_project"), "@app/screens/shell/add_project", function(AddProject): Node
 				return AddProject()
