@@ -41,6 +41,9 @@ export type Menu = {
 	on_hover: ((inside: boolean) -> ())?,
 	on_pointer_move: ((ev: PointerEvent) -> ())?,
 	on_click: (() -> ())?,
+	-- Slate: the trigger's ref, for a trigger of its own to carry: Tab back
+	-- to it from the menu, and the menu put away as it goes.
+	ref: Ref?,
 }
 export type Action = { label: string | Message | () -> string, icon: Icon.Name, on_click: (() -> ())?, shown: (() -> boolean)? }
 export type Empty = { title: string | Message, hint: (string | Message)? }
@@ -76,7 +79,8 @@ export type Props = {
 	on_escape: (() -> boolean)?,
 	head: Node?,
 	extra: Node?,
-	width: number?,
+	-- (Slate: or a function, for a width that follows its trigger's.)
+	width: (number | () -> number)?,
 	trigger: ((menu: Menu) -> Node)?,
 	submenu: boolean?,
 	corridor: Menu.Corridor?,
@@ -85,6 +89,10 @@ export type Props = {
 	label: Label?,
 	placement: { side: string?, align: string?, offset: number? }?,
 	bottom_up: boolean?,
+	-- Slate: the chosen row marked by a check at its end, not the selected
+	-- fill (a scope's menu: the sidebar's project filter); its search's
+	-- glyph in a row's glyph box, so the query starts where the names do.
+	check: boolean?,
 }
 
 local ROW = 28
@@ -926,6 +934,7 @@ return ui.component(function(props: Props): Node
 	local trigger = if props.trigger then props.trigger({
 		open = open,
 		toggle = toggle,
+		ref = trigger_ref,
 		on_mount = if props.submenu and corridor and corridor_item
 			then function(el: Element)
 				corridor:mount_trigger(corridor_item :: Menu.CorridorItem, el)
@@ -1060,7 +1069,16 @@ return ui.component(function(props: Props): Node
 						gap = "$space.2",
 						items = "center",
 						color = "$text.tertiary",
-						Icon { name = "search", size = 14 },
+						if props.check
+							then ui.div {
+								w = "$zeron.menu.glyph.box",
+								h = "$zeron.menu.glyph.box",
+								shrink = 0,
+								items = "center",
+								justify = "center",
+								Icon { name = "search", size = 14 },
+							}
+							else Icon { name = "search", size = 14 },
 						ui.input(EditorMenu.on({
 							value = query,
 							label = if named or type(given) ~= "function" then search else locale.t("common.search"),
@@ -1130,7 +1148,7 @@ return ui.component(function(props: Props): Node
 							if props.expanded and not props.expanded() then
 								return if under:get() == item.value then "$hover" else "#00000000"
 							end
-							if value:get() == item.value then
+							if value:get() == item.value and not props.check then
 								return "$zeron.menu.selected"
 							end
 							return if hi:get() == item.value then "$hover" else "#00000000"
@@ -1215,6 +1233,16 @@ return ui.component(function(props: Props): Node
 							then ui.div { self = "center", shrink = 0, color = "$warning", Icon { name = "wifi-off", size = 12 } }
 							else nil,
 						trailing(item),
+						if props.check
+							then ui.show(function(): boolean
+								return value:get() == item.value
+							end, ui.div {
+								self = "center",
+								shrink = 0,
+								color = "$text.secondary",
+								Icon { name = "check", size = 14 },
+							})
+							else nil,
 						if props.expanded
 							then ui.show(function()
 								return value:get() == item.value and not (props.expanded :: () -> boolean)()

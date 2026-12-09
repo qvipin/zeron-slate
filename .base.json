@@ -25,6 +25,7 @@
   "screens/shell/keys.luau": "fbb4ef10f13fdd11",
   "screens/shell/page.luau": "250ea8524b593aeb",
   "screens/shell/plugin_links.luau": "dd47e3e5442501db",
+  "screens/shell/sidebar.luau": "b1d4e1be9a5fd348",
   "screens/shell/view.luau": "5ba596189716348f",
   "theme.luau": "eb566d70daeb2dd6"
 }

@@ -257,6 +257,10 @@ export type Props = {
 	-- A line between the top and the list (what the filter shows, and the
 	-- way back to all of it).
 	notice: Node?,
+	-- (Slate: what the list is scoped to, a row of the sidebar's own under
+	-- the top's: the project filter's. Unlike the notice, it runs edge to
+	-- edge, as the rows above it do.)
+	scope: Node?,
 	-- Over you at the foot, under the list (a banner of the app's).
 	tip: Node?,
 	-- A session's context menu (a secondary click on its row): its entries
@@ -6644,7 +6648,22 @@ fn layer(input:LayerInput)->vec4<f32> {
 		px = ui.raw(PAD, "its inset, counted in its rows' widths"),
 		pt = ui.raw((props.top or 0) + 4, "the title bar's strip over it, then its own inset"),
 		gap = "$space.2",
-		top,
+		-- (Slate: the scope a row under New chat and Search, a list's gap
+		-- after the last of them, the list its own room on. The pages' list,
+		-- empty, already ends the top a gap down.)
+		if props.scope
+			then ui.column {
+				w_full = true,
+				shrink = 0,
+				gap = function(): number
+					local pages = props.pages
+					local gap = ui.theme.get("zeron.list.gap")
+					return if pages and #pages:get() > 0 and type(gap) == "number" then gap else 0
+				end,
+				top,
+				props.scope,
+			}
+			else top,
 	}
 	if props.notice then
 		-- Slate: cards keep the old inset (the rows run edge to edge).
