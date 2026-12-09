@@ -1839,6 +1839,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end
 						return if worktree then "worktree" else "git-branch"
 					end)),
+					-- `.session-pr`: where a plugin's pull request badge goes on an
+					-- Activity card, right after the branch it was opened from
+					-- (Synara's: the branch and its pull request read as one).
+					ui.div { class = "session-pr", shrink = 0, items = "center", y = FIGURES_Y },
 					ui.div { grow = 1 },
 					-- (Slate: subagents of both kinds; side chats aren't counted.)
 					subagents_pill(function(): number
@@ -1857,10 +1861,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							return if pr then pr_badge(pr, true) else ui.div {}
 						end, { shrink = 0 })
 					end),
-					-- `.session-pr`: where a plugin's pull request badge goes on an
-					-- Activity card, the third line's end beside the agent (T3's
-					-- bottom line: subagents, pull request, agents).
-					ui.div { class = "session-pr", shrink = 0, items = "center", y = FIGURES_Y },
 					-- (Slate: beside the subagents' count, on its figures' line.)
 					ui.show(details.harness, ui.div { shrink = 0, y = FIGURES_Y, agent(s, strong, cur) }),
 				}
