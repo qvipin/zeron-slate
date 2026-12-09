@@ -673,7 +673,13 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	for _, t in state.of(k).tabs do
 		if t.kind == "plugin" and t.plugin == tab.plugin and t.plugin_kind == tab.kind then
 			local there = if type(t.data) == "table" then t.data else {}
-			local same = if key ~= nil then there.key == key elseif opened ~= nil then true else t.title == tab.title or (address ~= nil and there.url == address)
+			-- (Slate: by address when both have one, so #12 of one repository
+			-- isn't #12 of another.)
+			local same = if key ~= nil
+				then there.key == key
+				elseif opened ~= nil then true
+				elseif address ~= nil and there.url ~= nil then there.url == address
+				else t.title == tab.title or (address ~= nil and there.url == address)
 			if same then
 				found = t.id
 			end
