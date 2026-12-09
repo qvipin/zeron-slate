@@ -1671,6 +1671,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- badge after it stays in the row, outside the title's fade).
 		title = ui.row {
 			class = "session-title",
+			-- (Slate: an Activity card has its own place for a pull request,
+			-- `.session-pr` on its third line; a plugin that reads this puts
+			-- its badge there, not after the title.)
+			provide = if feed then { pr_below = true } else nil,
 			grow = 1,
 			min_w = 0,
 			items = "center",
@@ -1831,6 +1835,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- row was made shows, as the foot's height already counts it.)
 					-- (Slate: with the branch it came from, Synara's: the chip, then
 					-- the branch, not between the counts and the agent at the end.)
+					-- `.session-pr`: where a plugin's pull request badge goes on
+					-- an Activity card (GitHub (Slate)'s does).
+					ui.div { class = "session-pr", shrink = 0, items = "center" },
 					ui.show(function(): boolean
 						return details.pr:get() and cur().pr ~= nil
 					end, function(): Node
