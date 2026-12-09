@@ -845,8 +845,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local here_now = ui.computed(function(): string?
 		return index:get().here
 	end)
+	-- (Slate: where it runs while Location shows, this device's too: with
+	-- devices of your own and in the cloud, which one a chat is on matters.)
 	local function feed_device(s: Session): string?
-		if not details.location:get() or s.device == nil or s.device == here_now:get() then
+		if not details.location:get() or s.device == nil or s.device == "" then
 			return nil
 		end
 		return s.device
@@ -1825,7 +1827,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, quiet(function(): string
 						return feed_device(cur()) or ""
 					end, function(): string
-						return "remote-server"
+						return if cur().device == here_now:get() then "laptop" else "remote-server"
 					end)),
 					ui.show(function(): boolean
 						return feed_branch(cur()) ~= nil
@@ -1839,6 +1841,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end
 						return if worktree then "worktree" else "git-branch"
 					end)),
+					-- `.session-pr`: where a plugin's pull request badge goes on an
+					-- Activity card, right after the branch it was opened from
+					-- (Synara's: the branch and its pull request read as one).
+					ui.div { class = "session-pr", shrink = 0, items = "center", y = FIGURES_Y },
 					ui.div { grow = 1 },
 					-- (Slate: subagents of both kinds; side chats aren't counted.)
 					subagents_pill(function(): number
@@ -1917,7 +1923,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local body = row {
 			class = "session-row",
 			-- (Slate: and Show PR, for the GitHub plugin's badge: zeronsh/zeron#1721.)
-			provide = { session = s.id, sidebar_show_pr = details.pr },
+			-- (Slate: `pr_place`, where a plugin's pull request badge goes: on
+			-- an Activity card its third line, `.session-pr`, while the card
+			-- has one, else after its title; on a slim shelf row nowhere, as
+			-- T3's slim rows say nothing but their title and time.)
+			provide = {
+				session = s.id,
+				sidebar_show_pr = details.pr,
+				-- (A state, not a function: only values and states reach a
+				-- plugin's VM.)
+				pr_place = if slim then "none" elseif feed then ui.computed(function(): string
+					return if feed_foot(cur()) then "foot" else "title"
+				end) else nil,
+			},
 			ref = card_ref,
 			on_press = if in_flyout
 				then nil
