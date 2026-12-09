@@ -1923,9 +1923,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local body = row {
 			class = "session-row",
 			-- (Slate: and Show PR, for the GitHub plugin's badge: zeronsh/zeron#1721.)
-			-- (Slate: `pr_below`, an Activity card's: its pull request badge goes
-			-- on its third line, `.session-pr`, not after its title.)
-			provide = { session = s.id, sidebar_show_pr = details.pr, pr_below = feed or nil },
+			-- (Slate: `pr_place`, where a plugin's pull request badge goes: on
+			-- an Activity card its third line, `.session-pr`, while the card
+			-- has one, else after its title; on a slim shelf row nowhere, as
+			-- T3's slim rows say nothing but their title and time.)
+			provide = {
+				session = s.id,
+				sidebar_show_pr = details.pr,
+				pr_place = if slim then "none" elseif feed then function(): string
+					return if feed_foot(cur()) then "foot" else "title"
+				end else nil,
+			},
 			ref = card_ref,
 			on_press = if in_flyout
 				then nil
