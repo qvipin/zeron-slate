@@ -1671,10 +1671,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- badge after it stays in the row, outside the title's fade).
 		title = ui.row {
 			class = "session-title",
-			-- (Slate: an Activity card has its own place for a pull request,
-			-- `.session-pr` on its third line; a plugin that reads this puts
-			-- its badge there, not after the title.)
-			provide = if feed then { pr_below = true } else nil,
 			grow = 1,
 			min_w = 0,
 			items = "center",
@@ -1831,24 +1827,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, function(): string
 						return "remote-server"
 					end)),
-					-- (Its pull request as it stands now: one opened after the
-					-- row was made shows, as the foot's height already counts it.)
-					-- (Slate: with the branch it came from, Synara's: the chip, then
-					-- the branch, not between the counts and the agent at the end.)
-					-- `.session-pr`: where a plugin's pull request badge goes on
-					-- an Activity card (GitHub (Slate)'s does).
-					ui.div { class = "session-pr", shrink = 0, items = "center" },
-					ui.show(function(): boolean
-						return details.pr:get() and cur().pr ~= nil
-					end, function(): Node
-						return ui.presence(function(): string
-							local pr = cur().pr
-							return if pr then `{pr.number}:{pr.state or ""}` else ""
-						end, function(_: string): Node
-							local pr = cur().pr
-							return if pr then pr_badge(pr, true) else ui.div {}
-						end, { shrink = 0 })
-					end),
 					ui.show(function(): boolean
 						return feed_branch(cur()) ~= nil
 					end, quiet(function(): string
@@ -1866,6 +1844,23 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					subagents_pill(function(): number
 						return SessionRow.subagents_of(cur())
 					end, true),
+					-- (Its pull request as it stands now: one opened after the
+					-- row was made shows, as the foot's height already counts it.)
+					ui.show(function(): boolean
+						return details.pr:get() and cur().pr ~= nil
+					end, function(): Node
+						return ui.presence(function(): string
+							local pr = cur().pr
+							return if pr then `{pr.number}:{pr.state or ""}` else ""
+						end, function(_: string): Node
+							local pr = cur().pr
+							return if pr then pr_badge(pr, true) else ui.div {}
+						end, { shrink = 0 })
+					end),
+					-- `.session-pr`: where a plugin's pull request badge goes on an
+					-- Activity card, the third line's end beside the agent (T3's
+					-- bottom line: subagents, pull request, agents).
+					ui.div { class = "session-pr", shrink = 0, items = "center", y = FIGURES_Y },
 					-- (Slate: beside the subagents' count, on its figures' line.)
 					ui.show(details.harness, ui.div { shrink = 0, y = FIGURES_Y, agent(s, strong, cur) }),
 				}
@@ -1926,7 +1921,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local body = row {
 			class = "session-row",
 			-- (Slate: and Show PR, for the GitHub plugin's badge: zeronsh/zeron#1721.)
-			provide = { session = s.id, sidebar_show_pr = details.pr },
+			-- (Slate: `pr_below`, an Activity card's: its pull request badge goes
+			-- on its third line, `.session-pr`, not after its title.)
+			provide = { session = s.id, sidebar_show_pr = details.pr, pr_below = feed or nil },
 			ref = card_ref,
 			on_press = if in_flyout
 				then nil
