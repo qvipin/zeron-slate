@@ -833,7 +833,31 @@ M.Panel = ui.component(function(props: Props): Node
 	-- (The strip's rows, keyed by tab: each keeps its node as others come,
 	-- go and move.)
 	local tab_list = ui.computed(function(): { Tab }
-		return tabs()
+		local raw = tabs()
+		if #raw <= 1 then
+			return raw
+		end
+		local seen: { [string]: boolean } = {}
+		local dup = false
+		for _, t in raw do
+			if seen[t.id] then
+				dup = true
+				break
+			end
+			seen[t.id] = true
+		end
+		if not dup then
+			return raw
+		end
+		table.clear(seen)
+		local out: { Tab } = {}
+		for _, t in raw do
+			if not seen[t.id] then
+				seen[t.id] = true
+				table.insert(out, t)
+			end
+		end
+		return out
 	end)
 	local function active(): string?
 		local k = key:get()
@@ -1085,7 +1109,7 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		local function others(side: string?): { string }
 			local out: { string } = {}
-			local list = tabs()
+			local list = tab_list:get()
 			local me = 0
 			for i, t in list do
 				if t.id == id then
@@ -1323,7 +1347,7 @@ M.Panel = ui.component(function(props: Props): Node
 		key = "panel_tab",
 		items = function(): { string }
 			local out: { string } = {}
-			for _, t in tabs() do
+			for _, t in tab_list:get() do
 				table.insert(out, t.id)
 			end
 			return out
@@ -1365,7 +1389,7 @@ M.Panel = ui.component(function(props: Props): Node
 	end)
 	ui.effect(function()
 		local a = active()
-		local list = tabs()
+		local list = tab_list:get()
 		local _ = strip_content.width
 		local view = strip_ref.width or 0
 		if not a or view <= 0 then
@@ -1438,20 +1462,23 @@ M.Panel = ui.component(function(props: Props): Node
 	-- the row no longer holds "+", and the scroll has given up its room.
 	local pinned_now = false
 	local new_pinned = ui.computed(function(): boolean
-		if #tabs() == 0 then
+		local list = tab_list:get()
+		if #list == 0 then
 			pinned_now = false
 			return false
 		end
 		local view = strip_ref.width or 0
 		if view <= 0 then
-			return pinned_now
+			pinned_now = false
+			return false
 		end
 		local content = strip_content.width or 0
 		local hair = (ui.theme.get("zeron.space.hair") :: number?) or 2
 		local one = (ui.theme.get("space.1") :: number?) or 4
 		local needs = content + (if pinned_now then CHIP_H + hair else 0)
 		local room = view + (if pinned_now then CHIP_H + one else 0)
-		pinned_now = needs > room + 0.5
+		local threshold = if pinned_now then -2 else 0.5
+		pinned_now = needs > room + threshold
 		return pinned_now
 	end)
 	local strip_row = ui.row(strip.zone {
