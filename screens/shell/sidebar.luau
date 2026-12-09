@@ -458,6 +458,11 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
 		}) :: any)
 	end
+	-- (Slate: scoped to a project, the list is that project's alone: the
+	-- others aren't listed as empty groups under it.)
+	if just then
+		out = if just_group then { just_group } else {}
+	end
 	if #loose.sessions > 0 then
 		table.insert(out, loose)
 	end
