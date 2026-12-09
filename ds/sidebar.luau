@@ -845,8 +845,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local here_now = ui.computed(function(): string?
 		return index:get().here
 	end)
+	-- (Slate: where it runs while Location shows, this device's too: with
+	-- devices of your own and in the cloud, which one a chat is on matters.)
 	local function feed_device(s: Session): string?
-		if not details.location:get() or s.device == nil or s.device == here_now:get() then
+		if not details.location:get() or s.device == nil or s.device == "" then
 			return nil
 		end
 		return s.device
@@ -1825,7 +1827,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, quiet(function(): string
 						return feed_device(cur()) or ""
 					end, function(): string
-						return "remote-server"
+						return if cur().device == here_now:get() then "laptop" else "remote-server"
 					end)),
 					ui.show(function(): boolean
 						return feed_branch(cur()) ~= nil
