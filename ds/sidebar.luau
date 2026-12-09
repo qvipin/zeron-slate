@@ -1930,9 +1930,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			provide = {
 				session = s.id,
 				sidebar_show_pr = details.pr,
-				pr_place = if slim then "none" elseif feed then function(): string
+				-- (A state, not a function: only values and states reach a
+				-- plugin's VM.)
+				pr_place = if slim then "none" elseif feed then ui.computed(function(): string
 					return if feed_foot(cur()) then "foot" else "title"
-				end else nil,
+				end) else nil,
 			},
 			ref = card_ref,
 			on_press = if in_flyout
