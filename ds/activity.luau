@@ -1,8 +1,5 @@
--- Slate: Zeron's tool rows (ds/activity), a command shown as T3 Code and
--- Synara show one: its shell wrapper off the line, the whole of it in a
--- tooltip and an opened block when the line is cut off, Zeron's own CLI
--- calls as "Used Zeron", a glyph on every row, the group's header and a
--- thought, and a thought's fold button right under its faded line.
+-- Slate: Zeron 0.3.27's tool rows (ds/activity), with Slate's command labels,
+-- shell wrapper handling, and thought branch and fold below.
 local tree_line = require("@self/tree_line")
 local control = require("@self/control")
 local Icon = require("@self/icon")
@@ -14,7 +11,8 @@ local locale = require("@self/locale")
 local ReplyPicture = require("@self/reply_picture")
 local FoldButton = require("@self/fold_button")
 local Tooltip = require("@self/tooltip")
-local HoverCard = require("@self/hover_card") -- Slate: the cut-off command's tooltip
+local motion = require("@self/motion")
+local Syntax = require("@self/syntax")
 
 export type Kind = "exec" | "read" | "edit" | "write" | "search" | "glob" | "web" | "todo" | "agent" | "thought" | "cloud" | "git"
 export type Tool = {
@@ -24,6 +22,8 @@ export type Tool = {
 	subagent: { ref: string, title: string?, status: string? }?,
 	target: string?,
 	call: string?,
+	call_raw: string?,
+	copy_command: string?,
 	prose: boolean?,
 	live: boolean?,
 	added: number?,
@@ -355,121 +355,128 @@ local function one_line(text: string): string
 	return known
 end
 
--- Slate: a tooltip's words, 12 lines or 1,200 characters at most.
-local TIP_LINES = 12
-local TIP_CHARS = 1200
-local function tip_of(text: string): string
-	local cut = string.sub(text, 1, TIP_CHARS)
-	local at, lines = 0, 0
-	while true do
-		local nl = string.find(cut, "\n", at + 1, true)
-		if not nl then
-			break
-		end
-		lines += 1
-		if lines >= TIP_LINES then
-			return string.sub(cut, 1, nl - 1) .. "\n…"
-		end
-		at = nl
-	end
-	return if #text > TIP_CHARS then cut .. "…" else cut
-end
-
--- Slate: Zeron keeps its own CLI calls out of the transcript, their command
+-- Slate: older transcripts kept Zeron's own CLI calls private, their command
 -- `zeron [redacted]` or `zeron tool call <name> … [redacted]`.
 local OWN_CALL = "zeron [redacted]"
-local OWN_TOOL = "^zeron tool call (%S+).* %[redacted%]$"
+local OWN_TOOL = "^zeron tool call ([%w_.%-]+).* %[redacted%]$"
 local OWN_TIP = "Zeron keeps its own tool calls out of the transcript"
 -- Slate: a command's line while its call still streams.
 local PLACEHOLDER: { [string]: boolean } = { ["running…"] = true, ["running..."] = true, ["Running…"] = true, ["Running..."] = true }
 
+-- (Only a row with no output: a current call that merely ends `[redacted]`
+-- shows as itself.)
+local function withheld(t: Tool): boolean
+	return t.output == nil and t.output_ref == nil
+end
+
 local function own_call(t: Tool): boolean
-	return t.kind == "exec" and t.target == OWN_CALL
+	return t.kind == "exec" and t.target == OWN_CALL and withheld(t)
 end
 
 local function own_tool(t: Tool): string?
 	local target = t.target
-	if t.kind ~= "exec" or not target or string.sub(target, 1, 16) ~= "zeron tool call " or #target > PARSE_MOST then
+	if t.kind ~= "exec" or not target or not withheld(t) or string.sub(target, 1, 16) ~= "zeron tool call " or #target > PARSE_MOST then
 		return nil
 	end
 	return string.match(target, OWN_TOOL)
 end
 
--- Slate: a shell command's row (its verb "Ran"), not a tool's ("Used …").
-local function is_command(t: Tool): boolean
-	return t.kind == "exec" and t.verb == "Ran" and own_tool(t) == nil and not own_call(t)
+local function private_call(t: Tool): boolean
+	return own_call(t) or own_tool(t) ~= nil
 end
 
-local function line_of(t: Tool): string
-	-- Slate: Zeron's own calls, a streaming placeholder and a command's wrapper.
-	if t.kind == "exec" then
-		local target = t.target or ""
-		if target == OWN_CALL then
-			return "Zeron"
-		end
-		local tool = own_tool(t)
-		if tool then
-			return `zeron.{tool}`
-		end
-		if PLACEHOLDER[target] then
-			return ""
-		end
-		if is_command(t) then
-			return one_line(without_wrapper(target))
-		end
-	end
-	return one_line(t.target or "")
+-- Slate: a shell command's row (its verb "Ran"), not a tool's ("Used …").
+local function is_command(t: Tool): boolean
+	return t.kind == "exec" and t.verb == "Ran"
+end
+
+local function raw_command(t: Tool): string
+	return if type(t.call_raw) == "string" and t.call_raw ~= ""
+		then t.call_raw
+		elseif type(t.call) == "string" and t.call ~= "" then t.call
+		else (t.target or "")
 end
 
 -- Slate: the command an opened row shows, its wrapper off: its whole call
 -- when it has one (a command of many lines), else its target.
 local function command_of(t: Tool): string
-	local raw = t.call or t.target or ""
-	return if PLACEHOLDER[raw] then "" else without_wrapper(raw)
+	local raw = raw_command(t)
+	if PLACEHOLDER[raw] then
+		return ""
+	end
+	return if is_command(t) then without_wrapper(raw) else raw
+end
+
+-- Slate: name calls to a Zeron or MCP tool, with the actual shell command
+-- still available in the expanded card.
+local function named_call(command: string): string?
+	if string.sub(command, 1, 5) ~= "zeron" or #command > PARSE_MOST then
+		return nil
+	end
+	-- (A command substituted into it, `$(…)` or backticks, runs too.)
+	if string.find(command, "$(", 1, true) or string.find(command, "`", 1, true) then
+		return nil
+	end
+	-- (One plain invocation only, read as the shell reads it: anything past a
+	-- separator, `&&`, `;`, `|`, keeps the whole command on the line.)
+	local words = shell_words(command)
+	if not words or words[1] ~= "zeron" or words[3] ~= "call" then
+		return nil
+	end
+	local function ident(w: string?): boolean
+		return w ~= nil and string.match(w, "^[%w_.%-]+$") ~= nil
+	end
+	if words[2] == "tool" and ident(words[4]) then
+		return `zeron.{words[4]}`
+	elseif words[2] == "mcp" and ident(words[4]) and ident(words[5]) then
+		return `{words[4]}.{words[5]}`
+	end
+	return nil
+end
+
+local function line_of(t: Tool): string
+	-- Slate: Zeron's own calls, a streaming placeholder and a command's wrapper.
+	if own_call(t) then
+		return "Zeron"
+	end
+	local legacy = own_tool(t)
+	if legacy then
+		return `zeron.{legacy}`
+	end
+	if is_command(t) then
+		local command = command_of(t)
+		return named_call(command) or one_line(command)
+	end
+	local target = t.target or ""
+	return if t.kind == "exec" and PLACEHOLDER[target] then "" else one_line(target)
 end
 
 -- Slate: a row's verb. A command still running reads "Running" (T3 Code
 -- words a command in flight in the present), "Running…" before its words
 -- arrive; Zeron's own calls read "Used".
-local function verb_of(t: Tool, running: boolean): string
-	if own_call(t) or own_tool(t) ~= nil then
+local function verb_of(t: Tool, running: boolean, as_command: boolean?): string
+	if private_call(t) then
 		return "Used"
 	end
-	-- (Settled, a call that never got its words is plain "Ran", the
-	-- placeholder off its line: `line_of`.)
-	if t.kind == "exec" and t.verb == "Ran" and t.exit_code == nil and (t.live == true or running) then
-		local target = t.target or ""
-		return if target == "" or PLACEHOLDER[target] then "Running…" else "Running"
+	if is_command(t) then
+		local command = command_of(t)
+		-- (An opened card's header shows the real command, so it reads "Ran".)
+		if not as_command and named_call(command) then
+			return "Used"
+		end
+		-- (Settled, a call that never got its words is plain "Ran", the
+		-- placeholder off its line: `line_of`.)
+		if t.exit_code == nil and (t.live == true or running) then
+			return if command == "" then "Running…" else "Running"
+		end
 	end
-	return t.verb
+	return t.verb or ""
 end
 
 -- Slate: the row's whole line, for its label.
 local function label_of(t: Tool, running: boolean): string
 	local verb, line = verb_of(t, running), line_of(t)
-	return if line ~= "" then `{verb} {line}` else verb
-end
-
-local function call_block(now: () -> Tool): Node
-	return ui.div {
-		ml = ui.raw(GUTTER, "under the line's words, past the tree's gutter"),
-		mb = "$space.1",
-		px = "$space.3",
-		py = "$space.2",
-		rounded = "$radius.md",
-		bg = "$zeron.code.wash",
-		ui.text {
-			function(): string
-				return now().call or ""
-			end,
-			literal = true,
-			wrap = true,
-			font = if now().prose then nil else "$font.mono",
-			text_size = if now().prose then "$font.size.sm" else "$font.size.xs",
-			line_height = if now().prose then "$font.line.sm" else "$font.line.xs",
-			color = "$text.secondary",
-		},
-	}
+	return if verb == "" then line elseif line ~= "" then `{verb} {line}` else verb
 end
 
 local function tool_pictures(now: () -> Tool, shown: ReplyPicture.Pictures): Node
@@ -480,98 +487,155 @@ local function tool_pictures(now: () -> Tool, shown: ReplyPicture.Pictures): Nod
 		end
 		return out
 	end
-	return ReplyPicture.Thumbs { pictures = shown, items = entries, group = `tool:{now().id}`, set = entries }
+	local t = now()
+	local group_id = (t :: any)._list_key or t.id or ""
+	return ReplyPicture.Thumbs { pictures = shown, items = entries, group = `tool:{group_id}`, set = entries }
 end
 
--- Slate: a whole line in the call's block (`call_block`'s look), as T3 Code
--- opens a command (ShellCommandBlock): selectable, wrapped, and past 16
--- lines (T3's `max-h-64`) scrolling inside.
-local BLOCK_MOST = 256
-local function whole_block(words: () -> string, class: string): Node
-	return ui.div {
-		ml = ui.raw(GUTTER, "under the line's words, past the tree's gutter"),
-		mb = "$space.1",
-		rounded = "$radius.md",
-		bg = "$zeron.code.wash",
-		overflow = "hidden",
-		ui.scroll {
+-- Slate: an opened command's detail without its call: Slate draws the whole
+-- command itself (`full_command_block`), wrapped, instead of Zeron's call
+-- block, which scrolls sideways.
+local function detail_of(t: Tool): Tool
+	if not is_command(t) or t.prose or (t.call == nil and t.call_raw == nil) then
+		return t
+	end
+	local shown = table.clone(t)
+	shown.call = nil
+	shown.call_raw = nil
+	return shown
+end
+
+-- Slate: ToolDetail's output line, so the command reads as its output does.
+local COMMAND_LINE = 19
+-- Slate: a command this long may be cut off on its line, so its row opens.
+local LONG_COMMAND = 64
+
+-- Slate: the whole command, wrapped, shell-highlighted (Zeron's own syntax
+-- runs), under a faint `$`, as Slate's opened command showed before.
+local function full_command_block(command: () -> string): Node
+	return ui.column {
+		w_full = true,
+		min_w = 0,
+		ui.div { w_full = true, h = 1, bg = "$border.subtle", shrink = 0 },
+		ui.row {
 			w_full = true,
-			max_h = BLOCK_MOST,
+			min_w = 0,
+			px = "$space.3",
+			py = "$zeron.space.snug",
+			gap = "$space.2",
+			items = "start",
+			class = "tool-full-command",
 			ui.text {
-				words,
-				class = class,
-				w_full = true,
-				px = "$space.3",
-				py = "$space.2",
+				"$",
 				literal = true,
-				wrap = true,
+				shrink = 0,
+				selectable = false,
 				font = "$font.mono",
-				text_size = "$font.size.xs",
-				line_height = "$font.line.xs",
-				color = "$text.secondary",
+				text_size = "$font.size.sm",
+				line_height = ui.raw(COMMAND_LINE, "ToolDetail's output line"),
+				color = "$text.tertiary",
 			},
+			ui.presence(command, function(cmd: string): Node
+				local props: { [any]: any } = {
+					grow = 1,
+					min_w = 0,
+					wrap = true,
+					font = "$font.mono",
+					text_size = "$font.size.sm",
+					line_height = ui.raw(COMMAND_LINE, "ToolDetail's output line"),
+					color = "$text.primary",
+				}
+				if #cmd <= PARSE_MOST and Syntax.highlighter("shell") ~= nil then
+					for i, line in Syntax.lines(cmd, "shell") do
+						if i > 1 then
+							table.insert(props, ui.span { "\n", literal = true })
+						end
+						for _, run in line do
+							table.insert(props, ui.span { run.text, color = run.color, literal = true })
+						end
+					end
+				else
+					table.insert(props, ui.span { cmd, literal = true })
+				end
+				return ui.rich(props)
+			end),
 		},
 	}
 end
 
-local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPicture.Pictures?, cut: (() -> boolean)? }): Node
+local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPicture.Pictures?, command: (() -> string?)? }): Node
 	local now = props.now
 	local pictures = props.pictures
-	local cut = props.cut or function(): boolean
-		return false
-	end
+	local command = props.command
+	local detail_tool = ui.computed(function(): Tool
+		return detail_of(now())
+	end)
 	return ui.column {
 		w_full = true,
-		-- Slate: a command opens first to itself, `$ ` and its whole call (or
-		-- its line), its wrapper off; a cut-off line of any other kind, to the
-		-- whole of it.
-		ui.show(function(): boolean
-			local n = now()
-			return is_command(n) and command_of(n) ~= ""
-		end, whole_block(function(): string
-			return `$ {command_of(now())}`
-		end, "tool-command")),
-		ui.show(function(): boolean
-			local n = now()
-			return n.call ~= nil and not is_command(n)
-		end, call_block(now)),
-		ui.show(function(): boolean
-			local n = now()
-			return n.call == nil and not is_command(n) and cut()
-		end, whole_block(function(): string
-			return now().target or ""
-		end, "tool-line")),
+		min_w = 0,
+		if command
+			then ui.show(function(): boolean
+				return command() ~= nil
+			end, function(): Node
+				return full_command_block(function(): string
+					return command() or ""
+				end)
+			end)
+			else nil,
 		if pictures
 			then ui.show(
 				function(): boolean
 					local list = now().pictures
 					return list ~= nil and #list > 0
 				end,
-				ui.div {
-					ml = ui.raw(GUTTER, "under the line's words, past the tree's gutter"),
-					mt = "$space.1",
-					mb = "$space.1",
-					tool_pictures(now, pictures),
-				}
+				function(): Node
+					return ui.div {
+						px = "$space.3",
+						py = "$space.2",
+						tool_pictures(now, pictures),
+					}
+				end
 			)
 			else nil,
 		ui.show(
 			function(): boolean
-				return ToolDetail.has(now() :: any)
+				return ToolDetail.has(detail_tool:get() :: any)
 			end,
-			ui.div {
-				ml = ui.raw(GUTTER, "under the line's words, past the tree's gutter"),
-				mb = "$space.1",
-				ToolDetail.ToolDetail { tool = now :: any },
-			}
+			function(): Node
+				return ToolDetail.ToolDetail {
+					tool = function()
+						return detail_tool:get() :: any
+					end,
+					embedded = true,
+				}
+			end
 		),
 	}
 end)
 
+local function single_line_command(t: Tool): string
+	local command = command_of(t)
+	local nl = string.find(command, "\n", 1, true)
+	local first = if nl then string.sub(command, 1, nl - 1) else command
+	return (string.gsub(first, "%s+$", ""))
+end
+
+local function copy_command_text(t: Tool): string
+	-- (Exactly as given: a wrapper's options, `-o pipefail`, change what it does.)
+	if type(t.copy_command) == "string" and t.copy_command ~= "" then
+		return t.copy_command
+	end
+	return ""
+end
+
 -- Slate: `clip` and `text` are the row's, so it knows when its line is cut
--- off (`cut`): the line then fades out, opens, and shows whole in a tooltip
--- (Synara's command tooltip: monospace, xs, wrapped, 384 wide at most).
-local function target_line(now: () -> Tool, clip: any, text: any, cut: () -> boolean): Node
+-- off (`cut`): the line then fades out (the opened card shows it whole).
+local function target_line(now: () -> Tool, refs: { clip: any, text: any }?): Node
+	local clip = if refs then refs.clip else ui.ref()
+	local text = if refs then refs.text else ui.ref()
+	local function cut(): boolean
+		return (text.width or 0) > (clip.width or 0) + 0.5
+	end
 	return ui.row {
 		ref = clip,
 		shrink = 1,
@@ -593,34 +657,19 @@ local function target_line(now: () -> Tool, clip: any, text: any, cut: () -> boo
 			text_size = "$font.size.sm",
 			color = "$text.primary",
 		},
-		ui.show(
-			cut,
-			ui.div {
-				class = "tool-line-tip",
+		ui.show(function(): boolean
+			return private_call(now())
+		end, function(): Node
+			return ui.div {
+				class = "tool-own-call",
 				absolute = true,
 				left = 0,
 				top = 0,
 				right = 0,
 				bottom = 0,
-				tooltip = HoverCard.Tip {
-					px = "$space.2",
-					py = "$space.1",
-					max_w = 384,
-					ui.text {
-						function(): string
-							return tip_of(now().target or "")
-						end,
-						literal = true,
-						wrap = true,
-						font = "$font.mono",
-						text_size = "$font.size.xs",
-						line_height = "$font.line.xs",
-						color = "$text.primary",
-					},
-				},
-				tooltip_placement = { side = "top", align = "start", offset = 6 },
+				tooltip = Tooltip { OWN_TIP },
 			}
-		),
+		end),
 	}
 end
 
@@ -637,6 +686,7 @@ end
 
 local CALLS_OPEN = ui.state("activity_calls_open", {} :: { [string]: boolean })
 local GROUPS_CHOSEN = ui.state("activity_groups_chosen", {} :: { [string]: boolean })
+local anon_gen = 0
 
 local THOUGHT_LINES = 4
 -- Slate: the fade takes the last line, not a line and a half, and the
@@ -694,6 +744,55 @@ local function gap_counter(): (text: string) -> number
 	end
 end
 
+local function fallback_identity(t: any): string?
+	if type(t.execution_key) == "string" and t.execution_key ~= "" then
+		return `exec:{#t.execution_key}:{t.execution_key}`
+	end
+	if type(t.output_ref) == "string" and t.output_ref ~= "" then
+		return `out:{#t.output_ref}:{t.output_ref}`
+	end
+	if type(t.diff_ref) == "string" and t.diff_ref ~= "" then
+		return `diff:{#t.diff_ref}:{t.diff_ref}`
+	end
+	if type(t.subagent) == "table" and type(t.subagent.ref) == "string" and t.subagent.ref ~= "" then
+		return `sub:{#t.subagent.ref}:{t.subagent.ref}`
+	end
+	return nil
+end
+
+type DirtyEntry = {
+	ref: any,
+	id: any,
+	kind: any,
+	verb: any,
+	target: any,
+	call: any,
+	out: any,
+	diff: any,
+	stats: any,
+	pictures: any,
+	key: string,
+}
+
+local function same_row_snapshot(e: DirtyEntry, t: any): boolean
+	return e.id == t.id
+		and e.kind == t.kind
+		and e.verb == t.verb
+		and e.target == t.target
+		and e.call == t.call
+		and e.out == t.output
+		and e.diff == t.diff
+		and e.stats == t.stats
+		and e.pictures == t.pictures
+end
+
+local function key_of(t: any): string
+	if type(t) ~= "table" then
+		return ""
+	end
+	return (t._list_key or t.id or "") :: string
+end
+
 local function thought_row(
 	now: () -> Tool,
 	below: () -> boolean,
@@ -701,7 +800,7 @@ local function thought_row(
 	group: string?,
 	resized: ((size: { w: number, h: number }) -> ())?
 ): Node
-	local id = now().id
+	local id = key_of(now())
 	local line = ui.theme.get("zeron.prose.small.line") :: number
 	local folded_h = THOUGHT_LINES * line
 	local body = ui.ref()
@@ -837,7 +936,6 @@ local function thought_row(
 	}
 end
 
--- Slate: no `OPENS` by kind: a row opens by what it has (`openable`).
 local COUNTS: { [string]: boolean } = { edit = true, write = true }
 
 local REVIEW_TONE: { [string]: string } = {
@@ -898,37 +996,84 @@ local function row(
 	local function tint(): string
 		return if now().failed then "$danger" else "$text.secondary"
 	end
-	local id = t.id
+	local id = key_of(t)
 	local function has_call(): boolean
 		return now().call ~= nil
 	end
 	local function has_detail(): boolean
-		return ToolDetail.has(now() :: any)
+		return ToolDetail.has(detail_of(now()) :: any)
 	end
 	local function has_pictures(): boolean
 		local list = now().pictures
 		return pictures ~= nil and list ~= nil and #list > 0
 	end
-	-- Slate: whether its line is cut off (`target_line`'s measure).
-	local clip, text = ui.ref(), ui.ref()
-	local cut = ui.computed(function(): boolean
-		return (text.width or 0) > (clip.width or 0) + 0.5
-	end)
-	local function is_cut(): boolean
-		return cut:get()
+	-- Slate: the opened header's command, measured, so one it cuts off shows
+	-- whole under it. (Only the opened card measures: whether a row opens
+	-- never rests on a measure, or the header it swaps would move it.)
+	local head_refs = { clip = ui.ref(), text = ui.ref() }
+	local function head_cut(): boolean
+		return (head_refs.text.width or 0) > (head_refs.clip.width or 0) + 0.5
 	end
-	-- Slate: a row opens when there's more to it than its line: its call, its
-	-- detail, its pictures, or a line cut off (T3 Code's `labelCutOff`).
-	-- Zeron's own calls don't.
-	local function openable(): boolean
+	-- Slate: a command still running doesn't open until some of its output has
+	-- come (then it opens to it, live, as a settled one does).
+	local function in_flight(): boolean
 		local n = now()
-		if own_call(n) then
+		if not is_command(n) or n.exit_code ~= nil or not (n.live == true or running()) then
 			return false
 		end
-		return has_call() or has_detail() or has_pictures() or (n.target ~= nil and cut:get())
+		return type(n.output) ~= "string" or string.find(n.output, "%S") == nil
+	end
+	-- Slate: a command whose line may not show it all: one of many lines, a
+	-- named call (`Used zeron.…`), or a long one.
+	local function command_hidden(): string?
+		local n = now()
+		if not is_command(n) or n.prose or private_call(n) then
+			return nil
+		end
+		local c = command_of(n)
+		if c == "" then
+			return nil
+		end
+		if string.find(c, "\n", 1, true) or named_call(c) or #c > LONG_COMMAND then
+			return c
+		end
+		return nil
+	end
+	-- Slate: the whole command an opened row shows under its header, when the
+	-- header doesn't: of many lines, or cut off there (or long, with nothing
+	-- else to show). A named call's header already shows its real command.
+	local function full_command(): string?
+		local n = now()
+		if not is_command(n) or n.prose or private_call(n) then
+			return nil
+		end
+		local c = command_of(n)
+		if c == "" then
+			return nil
+		end
+		if string.find(c, "\n", 1, true) or head_cut() then
+			return c
+		end
+		if #c > LONG_COMMAND and not has_detail() and not has_pictures() then
+			return c
+		end
+		return nil
+	end
+	local function has_expandable(): boolean
+		local n = now()
+		if private_call(n) or in_flight() then
+			return false
+		end
+		if is_command(n) and not n.prose then
+			-- (Zeron's exact command or a copy of it: its line may not show it
+			-- as it is, whitespace folded or cut off, so it opens to it.)
+			local exact = (type(n.call) == "string" and n.call ~= "") or (type(n.copy_command) == "string" and n.copy_command ~= "")
+			return exact or command_hidden() ~= nil or has_detail() or has_pictures()
+		end
+		return has_call() or has_detail() or has_pictures()
 	end
 	local function showing(): boolean
-		if not openable() then
+		if not has_expandable() then
 			return false
 		end
 		return CALLS_OPEN:get()[id] == true
@@ -936,10 +1081,9 @@ local function row(
 	local function lane(): any
 		return if open_subagent then (now() :: any).subagent else nil
 	end
-	-- Slate: whether a press does something, live: a row whose line is
-	-- cut off opens as one with a call does (not by its kind).
-	local function opens(): boolean
-		return lane() ~= nil or openable()
+	-- Slate: a row reads as pressable only while pressing it does something.
+	local function can_open(): boolean
+		return lane() ~= nil or has_expandable()
 	end
 	-- Slate: its verb and label as `verb_of` and `line_of` read them, live.
 	local label: string | () -> string = function(): string
@@ -950,7 +1094,7 @@ local function row(
 	end
 	if t.kind == "cloud" or t.kind == "git" then
 		verb = function(): string
-			return now().verb
+			return now().verb or ""
 		end
 		label = verb
 	end
@@ -961,8 +1105,278 @@ local function row(
 				return locale.s("ds.activity.open_subagent", { title = sub.title or locale.s("ds.activity.subagent") })
 			end
 			local n = now()
-			return if n.target then `{n.verb} {line_of(n)}` else n.verb
+			local v = n.verb or ""
+			return if n.target then `{v} {line_of(n)}` else v
 		end
+	end
+	local function toggle()
+		local sub = lane()
+		if sub and open_subagent then
+			open_subagent(sub)
+			return
+		end
+		if has_expandable() then
+			CALLS_OPEN:set_key(id, if showing() then nil else true)
+		end
+	end
+	local function glyph_node(): Node
+		return ui.div {
+			w = GLYPH_SIZE,
+			h = GLYPH_SIZE,
+			shrink = 0,
+			items = "center",
+			justify = "center",
+			ui.show(
+				reviewed(now),
+				function(): Node
+					return review_glyph(now, GLYPH_SIZE)
+				end,
+				function(): Node
+					return ui.div {
+						color = tint,
+						if settled
+							then Icon { name = glyph_of(t.kind), size = GLYPH_SIZE }
+							else ui.show(
+								running,
+								function(): Node
+									return status.StatusIcon { kind = "working", size = GLYPH_SIZE }
+								end,
+								function(): Node
+									return Icon {
+										name = glyph_of(t.kind),
+										size = GLYPH_SIZE,
+									}
+								end
+							),
+					}
+				end
+			),
+		}
+	end
+	local function standard_header(opens: boolean): Node
+		return ui.button {
+			w_full = true,
+			min_w = 0,
+			h = ROW - 2,
+			pl = "$zeron.space.snug",
+			pr = "$space.2",
+			gap = "$space.2",
+			items = "center",
+			overflow = "hidden",
+			bg = function(): string
+				return if showing() then "$surface.base" else "#00000000"
+			end,
+			hover = if opens then { bg = "$hover" } else { bg = "#00000000" },
+			active = if opens then { bg = "$pressed" } else { bg = "#00000000" },
+			focusable = opens,
+			focus = if opens then control.ring else { border = 0 },
+			selectable = false,
+			label = label,
+			expanded = if opens then showing else nil,
+			cursor = if opens then "pointer" else nil,
+			on_click = if opens then toggle else nil,
+			glyph_node(),
+			ui.row {
+				grow = 1,
+				min_w = 0,
+				gap = "$space.1",
+				items = "center",
+				ui.text {
+					verb,
+					literal = true,
+					shrink = 0,
+					text_size = "$font.size.sm",
+					color = "$text.secondary",
+				},
+				ui.show(function(): boolean
+					return line_of(now()) ~= ""
+				end, function(): Node
+					return target_line(now)
+				end),
+				if COUNTS[t.kind] or t.added ~= nil
+					then ui.show(
+					function(): boolean
+						return now().added ~= nil
+					end,
+					function(): Node
+						return ui.text {
+							function(): string
+								return `+{now().added or 0}`
+							end,
+							shrink = 0,
+							tabular = true,
+							font = "$font.mono",
+							text_size = "$font.size.xs",
+							color = "$success",
+						}
+					end
+				)
+					else nil,
+				if COUNTS[t.kind] or t.removed ~= nil
+					then ui.show(
+					function(): boolean
+						local r = now().removed
+						return r ~= nil and r > 0
+					end,
+					function(): Node
+						return ui.text {
+							function(): string
+								return `−{now().removed or 0}`
+							end,
+							shrink = 0,
+							tabular = true,
+							font = "$font.mono",
+							text_size = "$font.size.xs",
+							color = "$danger",
+						}
+					end
+				)
+					else nil,
+			},
+			ui.show(
+				function(): boolean
+					return lane() == nil and has_expandable()
+				end,
+				function(): Node
+					return ui.div {
+						w = 14,
+						h = 14,
+						shrink = 0,
+						items = "center",
+						justify = "center",
+						color = function(): string
+							return if showing() then "$text.secondary" else "$text.tertiary"
+						end,
+						Icon {
+							name = function()
+								return if showing() then "alt-arrow-down" else "alt-arrow-right"
+							end,
+							size = 12,
+						},
+					}
+				end
+			),
+			ui.show(
+				function(): boolean
+					return lane() ~= nil
+				end,
+				function(): Node
+					return ui.div {
+						w = 14,
+						h = 14,
+						shrink = 0,
+						items = "center",
+						justify = "center",
+						color = "$text.tertiary",
+						Icon { name = "arrow-up-right", size = 12 },
+					}
+				end
+			),
+		}
+	end
+	local function expanded_exec_header(): Node
+		return ui.row {
+			w_full = true,
+			min_w = 0,
+			h = ROW - 2,
+			pl = "$zeron.space.snug",
+			pr = "$space.1",
+			gap = "$space.2",
+			items = "center",
+			bg = "$surface.base",
+			ui.row {
+				grow = 1,
+				min_w = 0,
+				gap = "$space.1",
+				items = "center",
+				ui.button {
+					h = 24,
+					p = 0,
+					gap = "$space.2",
+					shrink = 0,
+					items = "center",
+					rounded = "$radius.sm",
+					bg = "#00000000",
+					color = "$text.secondary",
+					hover = { bg = "#00000000", color = "$text.primary" },
+					active = { bg = "#00000000", color = "$text.primary" },
+					focus = control.ring,
+					selectable = false,
+					label = label,
+					expanded = true,
+					cursor = "pointer",
+					on_click = toggle,
+					glyph_node(),
+					ui.text {
+						function(): string
+							return verb_of(now(), running(), true)
+						end,
+						literal = true,
+						shrink = 0,
+						text_size = "$font.size.sm",
+					},
+				},
+				ui.scroll_x {
+					ref = head_refs.clip,
+					grow = 1,
+					min_w = 0,
+					fade_x = { 12, 24 },
+					fade_overflow = true,
+					class = "tool-command-scroll",
+					ui.row {
+						ref = head_refs.text,
+						shrink = 0,
+						ui.presence(function(): string
+							return single_line_command(now())
+						end, function(cmd: string): Node
+							return ToolDetail.highlighted_node(cmd, "shell", {
+								shrink = 0,
+								pr = "$space.2",
+								color = "$text.primary",
+							})
+						end),
+					},
+				},
+			},
+			ui.row {
+				shrink = 0,
+				gap = ui.raw(2, "tight icon pair"),
+				items = "center",
+				selectable = false,
+				ui.show(
+					function(): boolean
+						return copy_command_text(now()) ~= ""
+					end,
+					function(): Node
+						return ToolDetail.CopyButton {
+							text = function(): string
+								return copy_command_text(now())
+							end,
+							compact = true,
+						}
+					end
+				),
+				ui.button {
+					label = locale.t("common.close"),
+					w = 22,
+					h = 22,
+					p = 0,
+					shrink = 0,
+					items = "center",
+					justify = "center",
+					rounded = "$radius.sm",
+					bg = "#00000000",
+					color = "$text.tertiary",
+					hover = { bg = "$hover", color = "$text.primary" },
+					active = { bg = "$pressed" },
+					focus = control.ring,
+					cursor = "pointer",
+					selectable = false,
+					on_click = toggle,
+					Icon { name = "alt-arrow-down", size = 12 },
+				},
+			},
+		}
 	end
 	return ui.column {
 		w_full = true,
@@ -976,133 +1390,45 @@ local function row(
 			w = BRANCH_END + 1,
 			pointer_events = "none",
 			draw = function(c, _, h)
-				local mid = ROW / 2
 				c:fill(branch_of(h, below()), "$zeron.tree")
 			end,
 		},
-		ui.button {
+		ui.column {
 			w_full = true,
-			h = ROW,
-			p = 0,
-			items = "center",
-			relative = true,
-			overflow = "hidden",
-			bg = "#00000000",
-			hover = { bg = "#00000000" },
-			active = { bg = "#00000000" },
-			focusable = opens,
-			focus = control.ring,
-			selectable = false,
-			label = label,
-			expanded = if own_call(t) then nil else showing,
-			cursor = function(): string
-				return if opens() then "pointer" else "default"
+			pl = ui.raw(BRANCH_END, "past the tree's branch"),
+			pb = function(): string | number
+				return if showing() then "$zeron.space.tight" else 0
 			end,
-			on_click = function()
-				local sub = lane()
-				if sub and open_subagent then
-					open_subagent(sub)
-					return
-				end
-				if openable() then
-					local all = table.clone(CALLS_OPEN:peek())
-					all[id] = not showing()
-					CALLS_OPEN:set(all)
-				end
-			end,
-			ui.div {
-				absolute = true,
-				left = GLYPH_LEFT,
-				top = (ROW - GLYPH_SIZE) / 2,
-				w = GLYPH_SIZE,
-				h = GLYPH_SIZE,
-				ui.show(
-					reviewed(now),
-					review_glyph(now, GLYPH_SIZE),
-					ui.div {
-						color = tint,
-						if settled
-							then Icon { name = glyph_of(t.kind), size = GLYPH_SIZE }
-							else ui.show(running, status.StatusIcon { kind = "working", size = GLYPH_SIZE }, Icon {
-								name = glyph_of(t.kind),
-								size = GLYPH_SIZE,
-							}),
-					}
-				),
-			},
-			ui.row {
-				pl = ui.raw(GUTTER, "past the tree's gutter"),
-				grow = 1,
+			ui.column {
+				w_full = true,
 				min_w = 0,
-				gap = "$space.1",
-				items = "center",
-				ui.text {
-					verb,
-					literal = true,
-					shrink = 0,
-					text_size = "$font.size.sm",
-					color = "$text.secondary",
-				},
-				-- Slate: one line that measures itself whether its target came
-				-- with the row or later; Zeron's own call reads "Zeron", not as
-				-- code, and says why in a tooltip.
-				ui.show(
-					function(): boolean
-						return own_call(now())
-					end,
-					ui.div {
-						class = "tool-own-call",
-						shrink = 0,
-						tooltip = Tooltip { OWN_TIP },
-						ui.text {
-							"Zeron",
-							literal = true,
-							text_size = "$font.size.sm",
-							color = "$text.primary",
-						},
-					},
-					ui.show(function(): boolean
-						return now().target ~= nil
-					end, target_line(now, clip, text, is_cut))
-				),
-				if COUNTS[t.kind] or t.added ~= nil
-					then ui.show(
-					function(): boolean
-						return now().added ~= nil
-					end,
-					ui.text {
-						function(): string
-							return `+{now().added or 0}`
-						end,
-						shrink = 0,
-						tabular = true,
-						font = "$font.mono",
-						text_size = "$font.size.xs",
-						color = "$success",
-					}
-				)
-					else nil,
-				if COUNTS[t.kind] or t.removed ~= nil
-					then ui.show(
-					function(): boolean
-						local r = now().removed
-						return r ~= nil and r > 0
-					end,
-					ui.text {
-						function(): string
-							return `−{now().removed or 0}`
-						end,
-						shrink = 0,
-						tabular = true,
-						font = "$font.mono",
-						text_size = "$font.size.xs",
-						color = "$danger",
-					}
-				)
-					else nil,
+				rounded = ui.raw(10, "Synara's card corner (0.65rem), as the edited-files card"),
+				overflow = "hidden",
+				border = 1,
+				border_color = function(): string
+					return if showing() then "$zeron.prose.code.edge" else "#00000000"
+				end,
+				bg = function(): string
+					return if showing() then "$zeron.prose.code.bg" else "#00000000"
+				end,
+				if t.kind == "exec"
+					then ui.show(showing, expanded_exec_header, function(): Node
+						return ui.show(can_open, function(): Node
+							return standard_header(true)
+						end, function(): Node
+							return standard_header(false)
+						end)
+					end)
+					else ui.show(can_open, function(): Node
+						return standard_header(true)
+					end, function(): Node
+						return standard_header(false)
+					end),
+				ui.show(showing, function(): Node
+					return Opened { now = now, pictures = pictures, command = full_command }
+				end),
 			},
 		},
-		ui.show(showing, Opened { now = now, pictures = pictures, cut = is_cut }),
 	}
 end
 
@@ -1134,7 +1460,156 @@ return ui.component(function(props: Props): Node
 		return live()
 	end
 	local opened = ui.computed(open)
-	local tools = ui.computed(props.tools)
+	local group_key = key or tostring(own)
+	local prev_dirty: { DirtyEntry }? = nil
+	local tools = ui.computed(function(): { Tool }
+		local raw = props.tools()
+		if type(raw) ~= "table" then
+			prev_dirty = nil
+			return {}
+		end
+		local n_raw = #raw
+		if n_raw == 0 then
+			prev_dirty = nil
+			return raw
+		end
+		if n_raw == 1 then
+			local first = raw[1]
+			if type(first) == "table" and type(first.id) == "string" and first.id ~= "" then
+				prev_dirty = nil
+				return raw
+			end
+		end
+		local id_counts: { [string]: number } = {}
+		local dirty = false
+		for i = 1, n_raw do
+			local t = raw[i]
+			if type(t) ~= "table" or type(t.id) ~= "string" or t.id == "" or id_counts[t.id] ~= nil then
+				dirty = true
+				break
+			end
+			id_counts[t.id] = 1
+		end
+		if not dirty then
+			prev_dirty = nil
+			return raw
+		end
+		table.clear(id_counts)
+		local fb_counts: { [string]: number } = {}
+		local rows: { any } = {}
+		for i = 1, n_raw do
+			local t = raw[i]
+			if type(t) == "table" then
+				table.insert(rows, t)
+				if type(t.id) == "string" and t.id ~= "" then
+					id_counts[t.id] = (id_counts[t.id] or 0) + 1
+				end
+				local fb = fallback_identity(t)
+				if fb then
+					fb_counts[fb] = (fb_counts[fb] or 0) + 1
+				end
+			end
+		end
+		local used_keys: { [string]: boolean } = {}
+		local assigned: { [number]: string } = {}
+		local pending: { number } = {}
+		for i = 1, #rows do
+			local t = rows[i]
+			if type(t.id) == "string" and t.id ~= "" and id_counts[t.id] == 1 then
+				used_keys[t.id] = true
+			end
+		end
+		for i = 1, #rows do
+			local t = rows[i]
+			if type(t.id) == "string" and t.id ~= "" and id_counts[t.id] == 1 then
+				continue
+			end
+			local fb = fallback_identity(t)
+			if fb and fb_counts[fb] == 1 then
+				local k = `{group_key}\0fb\0{fb}`
+				if not used_keys[k] then
+					used_keys[k] = true
+					assigned[i] = k
+					continue
+				end
+			end
+			table.insert(pending, i)
+		end
+		local next_dirty: { DirtyEntry } = {}
+		if #pending > 0 then
+			local prev = prev_dirty
+			local prev_used: { [number]: boolean } = {}
+			if prev and #prev > 0 then
+				local by_ref: { [any]: { number } } = {}
+				for pi = 1, #prev do
+					local r = prev[pi].ref
+					local list = by_ref[r]
+					if not list then
+						list = {}
+						by_ref[r] = list
+					end
+					table.insert(list, pi)
+				end
+				local cur_ref_count: { [any]: number } = {}
+				for _, idx in pending do
+					local r = rows[idx]
+					cur_ref_count[r] = (cur_ref_count[r] or 0) + 1
+				end
+				for _, idx in pending do
+					local r = rows[idx]
+					local list = by_ref[r]
+					if list and #list == 1 and cur_ref_count[r] == 1 then
+						local pi = list[1]
+						local cand = prev[pi].key
+						if not prev_used[pi] and not used_keys[cand] and same_row_snapshot(prev[pi], r) then
+							prev_used[pi] = true
+							used_keys[cand] = true
+							assigned[idx] = cand
+						end
+					end
+				end
+			end
+			for _, idx in pending do
+				local r = rows[idx]
+				local k = assigned[idx]
+				if not k then
+					repeat
+						anon_gen += 1
+						k = `{group_key}\0__anon:{anon_gen}`
+					until not used_keys[k]
+					used_keys[k] = true
+					assigned[idx] = k
+				end
+				table.insert(next_dirty, {
+					ref = r,
+					id = r.id,
+					kind = r.kind,
+					verb = r.verb,
+					target = r.target,
+					call = r.call,
+					out = r.output,
+					diff = r.diff,
+					stats = r.stats,
+					pictures = r.pictures,
+					key = k,
+				})
+			end
+		end
+		prev_dirty = if #next_dirty > 0 then next_dirty else nil
+		local out: { Tool } = {}
+		for i = 1, #rows do
+			local t = rows[i]
+			local k = assigned[i]
+			if k then
+				local copy: any = table.clone(t)
+				copy._list_key = k
+				table.insert(out, copy)
+			else
+				table.insert(out, t)
+			end
+		end
+		return out
+	end)
 	local count = ui.computed(function(): number
 		return #tools:get()
 	end)
@@ -1153,11 +1628,13 @@ return ui.component(function(props: Props): Node
 		return s
 	end)
 	local mounted = ui.use_state(opened:peek())
+	local chevron_open = ui.use_state(opened:peek())
 	local tree_made = ui.use_state(opened:peek())
 	local unfolded = ui.use_state(opened:peek())
 	local folding: (() -> ())? = nil
 	ui.effect(function()
 		local on = opened:get()
+		chevron_open:set(on)
 		if folding then
 			folding()
 			folding = nil
@@ -1175,7 +1652,7 @@ return ui.component(function(props: Props): Node
 		end
 	end)
 	local Tree = ui.component(function(_: {}): Node
-		local own_key = key or tostring(own)
+		local own_key = group_key
 		local heights = ui.use_state({} :: { number })
 		local listed: { string } = {}
 		local arriving: { [string]: boolean } = {}
@@ -1183,8 +1660,8 @@ return ui.component(function(props: Props): Node
 		local line = ui.theme.get("zeron.prose.small.line") :: number
 		local first_folded = THOUGHT_LINES * line + (ROW - line)
 		local function height_of(t: Tool): number
-			local h = MEASURED[`{own_key}:{t.id}`]
-			local open = CALLS_OPEN:peek()[t.id] == true
+			local h = MEASURED[`{own_key}:{key_of(t)}`]
+			local open = CALLS_OPEN:peek()[key_of(t)] == true
 			if t.kind ~= "thought" then
 				return if open and h then h else ROW
 			end
@@ -1198,7 +1675,7 @@ return ui.component(function(props: Props): Node
 			local m = mounted:get()
 			local n = #list
 			local same = #listed <= n
-				and (#listed == 0 or (list[1].id == listed[1] and list[#listed].id == listed[#listed]))
+				and (#listed == 0 or (key_of(list[1]) == listed[1] and key_of(list[#listed]) == listed[#listed]))
 			ui.batch(function()
 				if not same then
 					heights:set({})
@@ -1206,34 +1683,44 @@ return ui.component(function(props: Props): Node
 				end
 				for i = #listed + 1, n do
 					local t = list[i]
-					listed[i] = t.id
+					local tk = key_of(t)
+					listed[i] = tk
 					if m and was_mounted then
-						arriving[t.id] = true
+						arriving[tk] = true
 					end
 					heights:push(height_of(t))
 				end
 			end)
 			was_mounted = m
 		end)
-		local function row_view(t: Tool, index: State<number>, item: State<Tool>): Node
-			local id = t.id
+		local function row_view(t: Tool?, index: State<number>, item: State<Tool>): Node
+			if type(t) ~= "table" then
+				return ui.div {}
+			end
+			local id = key_of(t)
 			local function place(): number
 				return index:get()
 			end
 			local function resized(size: { w: number, h: number })
 				local k = `{own_key}:{id}`
-				if MEASURED[k] ~= size.h then
+				local prev = MEASURED[k]
+				if prev == nil or math.abs(prev - size.h) >= 0.5 then
 					kept_set(MEASURED, k, size.h)
 				end
 				local i = index:peek()
 				local held = heights:peek()[i]
-				if held ~= nil and held ~= size.h then
+				if held ~= nil and math.abs(held - size.h) >= 0.5 then
 					heights:set_key(i, size.h)
 				end
 			end
+			local last: Tool = t
 			local function made(): Node
 				return row(function(): Tool
-					return item:get()
+					local cur = item:get()
+					if type(cur) == "table" then
+						last = cur
+					end
+					return last
 				end, function(): boolean
 					return place() < last_branch:get()
 				end, function(): boolean
@@ -1278,7 +1765,7 @@ return ui.component(function(props: Props): Node
 					w_full = true,
 					virtualize = "ancestor",
 					data = tools,
-					key = "id",
+					key = key_of,
 					heights = heights,
 					row = row_view,
 				}
@@ -1313,28 +1800,36 @@ return ui.component(function(props: Props): Node
 				end,
 				on_press = function() end,
 				on_release = function() end,
-				if working then ui.show(live, status.StatusIcon { kind = "working", size = LOADER }) else nil,
-				-- Slate: settled, the header has its group's glyph (T3 Code's: its
-				-- last tool's), where the loader stood.
-				ui.show(
-					function(): boolean
-						return not (working and live())
-					end,
-					ui.div {
-						class = "activity-glyph",
-						w = LOADER,
-						h = LOADER,
-						shrink = 0,
-						Icon {
-							name = function(): string
-								local list = tools:get()
-								local last = list[#list]
-								return glyph_of(if last then last.kind else "exec")
-							end :: any,
-							size = LOADER,
+				ui.div {
+					w = LOADER,
+					h = LOADER,
+					shrink = 0,
+					items = "center",
+					justify = "center",
+					if working
+						then ui.show(
+							live,
+							status.StatusIcon { kind = "working", size = LOADER },
+							ui.div {
+								w = 12,
+								h = 12,
+								items = "center",
+								justify = "center",
+								color = "$text.tertiary",
+								rotate = motion.spring(chevron_open, { from = 0, to = 90, stiffness = 380, damping = 30 }),
+								Icon { name = "alt-arrow-right", size = 12 },
+							}
+						)
+						else ui.div {
+							w = 12,
+							h = 12,
+							items = "center",
+							justify = "center",
+							color = "$text.tertiary",
+							rotate = motion.spring(chevron_open, { from = 0, to = 90, stiffness = 380, damping = 30 }),
+							Icon { name = "alt-arrow-right", size = 12 },
 						},
-					}
-				),
+				},
 				FadeText { title, roll = working, glide = false, grow = 1, text_size = "$font.size.sm" },
 			}
 		),
