@@ -793,6 +793,17 @@ local function key_of(t: any): string
 	return (t._list_key or t.id or "") :: string
 end
 
+-- Slate: where a tool row's glyph and words stand (Zeron 0.3.27's header:
+-- past the branch by its inset, `$zeron.space.snug`, then `$space.2` to its
+-- words), so a thought's glyph and words line up with them.
+local function tool_glyph_left(): number
+	-- (And the 1 of the header button's edge, its focus ring's room.)
+	return BRANCH_END + ((ui.theme.get("zeron.space.snug") :: number?) or 10) + 1
+end
+local function tool_glyph_gap(): number
+	return (ui.theme.get("space.2") :: number?) or 8
+end
+
 local function thought_row(
 	now: () -> Tool,
 	below: () -> boolean,
@@ -869,7 +880,7 @@ local function thought_row(
 		ui.div {
 			class = "thought-glyph",
 			absolute = true,
-			left = GLYPH_LEFT,
+			left = ui.raw(tool_glyph_left(), "where a tool row's glyph stands: past the branch, by its header's inset"),
 			top = (ROW - GLYPH_SIZE) / 2,
 			w = GLYPH_SIZE,
 			h = GLYPH_SIZE,
@@ -879,7 +890,7 @@ local function thought_row(
 		ui.div {
 			w_full = true,
 			min_w = 0,
-			pl = ui.raw(GUTTER, "where a tool's words start, past the tree's gutter"),
+			pl = ui.raw(tool_glyph_left() + GLYPH_SIZE + tool_glyph_gap(), "where a tool row's words start"),
 			py = ui.raw((ROW - line) / 2, "the first line's middle on the branch, as a tool's line is"),
 			ui.column {
 				relative = true,
