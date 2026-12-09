@@ -4,6 +4,8 @@
 -- tokens. Selection (`selected = true`, or a state or function choosing it)
 -- is its own fill, ring, highlight and lift; hover is a wash.
 
+local Tooltip = require("@self/tooltip")
+
 local recipe = ui.variants {
 	base = {
 		rounded = "$radius.lg",
@@ -95,5 +97,8 @@ return function(props: Props): Node
 		current = props.current :: any,
 	}
 	p.kind, p.depth, p.interactive, p.selected, p.current = nil, nil, nil, nil, nil
+	if props.tooltip ~= nil then
+		p.tooltip = Tooltip.of(props.tooltip)
+	end
 	return ui.column(p)
 end

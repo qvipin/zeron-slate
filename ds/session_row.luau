@@ -134,6 +134,7 @@ end
 function M.hint(text: string | () -> string, ink: string?, size: string?): Node
 	return ui.text {
 		text,
+		literal = true,
 		shrink = 0,
 		text_size = size or "$font.size.xs",
 		-- (Sized, on its own line: 12 on 16, centred on whole points.)
