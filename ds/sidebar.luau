@@ -1827,6 +1827,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, function(): string
 						return "remote-server"
 					end)),
+					-- (Its pull request as it stands now: one opened after the
+					-- row was made shows, as the foot's height already counts it.)
+					-- (Slate: with the branch it came from, Synara's: the chip, then
+					-- the branch, not between the counts and the agent at the end.)
+					ui.show(function(): boolean
+						return details.pr:get() and cur().pr ~= nil
+					end, function(): Node
+						return ui.presence(function(): string
+							local pr = cur().pr
+							return if pr then `{pr.number}:{pr.state or ""}` else ""
+						end, function(_: string): Node
+							local pr = cur().pr
+							return if pr then pr_badge(pr, true) else ui.div {}
+						end, { shrink = 0 })
+					end),
 					ui.show(function(): boolean
 						return feed_branch(cur()) ~= nil
 					end, quiet(function(): string
@@ -1844,19 +1859,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					subagents_pill(function(): number
 						return SessionRow.subagents_of(cur())
 					end, true),
-					-- (Its pull request as it stands now: one opened after the
-					-- row was made shows, as the foot's height already counts it.)
-					ui.show(function(): boolean
-						return details.pr:get() and cur().pr ~= nil
-					end, function(): Node
-						return ui.presence(function(): string
-							local pr = cur().pr
-							return if pr then `{pr.number}:{pr.state or ""}` else ""
-						end, function(_: string): Node
-							local pr = cur().pr
-							return if pr then pr_badge(pr, true) else ui.div {}
-						end, { shrink = 0 })
-					end),
 					-- (Slate: beside the subagents' count, on its figures' line.)
 					ui.show(details.harness, ui.div { shrink = 0, y = FIGURES_Y, agent(s, strong, cur) }),
 				}
