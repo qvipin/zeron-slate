@@ -493,8 +493,21 @@ local OPTICAL = ds_session_row.OPTICAL
 -- strokes, closer together.)
 local UP_DOWN = [==[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9.5 12 5.5 16 9.5"/><path d="M8 14.5 12 18.5 16 14.5"/></svg>]==]
 local function project_filter(): Node
+	-- (Slate: the chosen as the menu lists it: a repository's clones are one
+	-- choice, its oldest clone's, so a choice made on another clone (or an
+	-- older one synced since) still reads as that repository's.)
 	local chosen = ui.computed(function(): string
-		return only_project() or ALL
+		local id = only_project()
+		if not id then
+			return ALL
+		end
+		local all = sessions.projects:get()
+		for _, p in all do
+			if p.id == id then
+				return oldest_checkout(p, all).id
+			end
+		end
+		return id
 	end)
 	local value = {
 		get = function(_): string
@@ -541,7 +554,7 @@ local function project_filter(): Node
 	-- the folder, as New chat's and Search's glyphs (16, secondary).)
 	local function look(): string
 		local c = current()
-		return `{c.value}\0{c.hue or ""}\0{c.src or ""}\0{c.emoji or ""}`
+		return `{c.value}\0{c.label or ""}\0{c.hue or ""}\0{c.src or ""}\0{c.emoji or ""}`
 	end
 	local function lead(): Node
 		return ui.presence(look, function(_: string): Node
