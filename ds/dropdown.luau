@@ -213,7 +213,9 @@ local TRIGGER = {
 		gap = "$zeron.space.tight",
 		rounded = "$radius.lg",
 		text_size = "$font.size.sm",
-		lift = "$zeron.space.hair",
+		-- (Slate: no lift. Its words' caps centre on its glyphs' middle as
+		-- they stand; a lift set them a point above the chips' icons.)
+		lift = 0,
 		bg = "#00000000",
 		-- Slate: a step brighter all through (secondary, its detail tertiary),
 		-- so the chips read over the frosted tray on a bright wallpaper; the
