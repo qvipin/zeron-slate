@@ -302,6 +302,9 @@ local usage_on = ui.persist("slate_sidebar_usage", true)
 -- Zeron's own preference (Settings → Activity, and the view menu here),
 -- which Slate turns off once, as T3 Code keeps working chats in place.
 local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
+-- (Zeron's idle-archive interval, Settings → Activity's: its sweep runs only
+-- while Activity is on.)
+local archive_after: State<number>? = nil
 do
 	-- (Required as the module loads, never inside a build: a module first
 	-- required in a build has its states made there, and lost with it.)
@@ -313,6 +316,7 @@ do
 			moved:set(true)
 		end
 		working_shelf = activity.working_shelf
+		archive_after = activity.archive_after
 	end
 end
 local function working_pref(): State<boolean>
@@ -657,6 +661,12 @@ return ui.component(function(props: Props): Node
 		local on = props.activity
 		ui.effect(function()
 			if on:get() ~= true then
+				-- (Off, Zeron's idle-archive sweep was off with it: kept off as
+				-- Activity comes back on, not set archiving on its own.)
+				local after = archive_after
+				if after and after:peek() ~= 0 then
+					after:set(0)
+				end
 				on:set(true)
 			end
 		end)
@@ -825,6 +835,105 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		places:set({ pinned = p.pinned, sections = edit(copy) })
 	end
+	-- A section being renamed (just made, or "Rename" chosen).
+	local renaming = ui.use_state(nil :: string?)
+	-- Slate: T3 Code's group items on a chat's menu (threadActionMenu's
+	-- buildGroupMenuItems), Zeron's own "Move to" being off while Activity is
+	-- on: with no group yet, "Add to group" makes one (its name typed at its
+	-- heading); else "Add to group" / "Move to group" lists yours (less one
+	-- already holding them all), then "New group"; in one, "Remove from
+	-- group". Laid in before the menu's last block (Archive, Delete).
+	local function new_group(ids: { string })
+		local id = `section-{os.time()}-{math.random(1, 1e6)}`
+		sections_edit(function(all: { Section }): { Section }
+			table.insert(all, { id = id, name = "New group", sessions = {} })
+			return all
+		end)
+		for _, sid in ids do
+			place(sid, id)
+		end
+		-- (Once the menu that asked has closed and handed focus back: begun
+		-- under it, its field would lose focus at once, and the name with it.)
+		ui.after(0, function()
+			renaming:set(id)
+		end)
+	end
+	local function with_groups(entries: { any }?, ids: { string }): { any }?
+		if not entries or #ids == 0 then
+			return entries
+		end
+		local secs = places:peek().sections
+		local at: { [string]: string } = {}
+		for _, sec in secs do
+			for _, sid in sec.sessions do
+				at[sid] = sec.id
+			end
+		end
+		local grouped = false
+		local all_in: string? = at[ids[1]]
+		for _, sid in ids do
+			grouped = grouped or at[sid] ~= nil
+			if at[sid] ~= all_in then
+				all_in = nil
+			end
+		end
+		local ours: { any } = {}
+		local verb = if grouped then "Move to group" else "Add to group"
+		if #secs == 0 then
+			table.insert(ours, { label = verb, icon = "list", on_select = function()
+				new_group(ids)
+			end })
+		else
+			local into: { any } = {}
+			for _, sec in secs do
+				if sec.id ~= all_in then
+					local sid_of = sec.id
+					table.insert(into, { label = sec.name, icon = "list", on_select = function()
+						for _, sid in ids do
+							place(sid, sid_of)
+						end
+					end })
+				end
+			end
+			if #into > 0 then
+				table.insert(into, { separator = true })
+			end
+			table.insert(into, { label = "New group", icon = "plus", on_select = function()
+				new_group(ids)
+			end })
+			table.insert(ours, { label = verb, icon = "list", submenu = into })
+		end
+		if grouped then
+			table.insert(ours, { label = "Remove from group", icon = "close", on_select = function()
+				for _, sid in ids do
+					if at[sid] then
+						place(sid, nil)
+					end
+				end
+			end })
+		end
+		local out: { any } = {}
+		local last_rule = 0
+		for i, e in entries do
+			if type(e) == "table" and e.separator then
+				last_rule = i
+			end
+		end
+		for i, e in entries do
+			if i == last_rule then
+				for _, g in ours do
+					table.insert(out, g)
+				end
+			end
+			table.insert(out, e)
+		end
+		if last_rule == 0 then
+			for _, g in ours do
+				table.insert(out, g)
+			end
+		end
+		return out
+	end
 	-- A session being dragged: which, from which list and where in it, and
 	-- the room it takes (its row and the gap after it). Where it would land:
 	-- a list, and where among the rest there.
@@ -836,8 +945,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- that point under the pointer, and a drop lands the row where the
 	-- preview was.
 	local grab_dy = 0
-	-- A section being renamed (just made, or "Rename" chosen).
-	local renaming = ui.use_state(nil :: string?)
 	-- (The session being renamed in its row: the caller's, else its own.)
 	local session_renaming: State<string?> = props.renaming_session or ui.use_state(nil :: string?)
 	-- Each section's fold, by its id.
@@ -2066,13 +2173,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 								end
 							end
 							if #ids > 1 then
-								return menu_many(ids)
+								return if act_peek() then with_groups(menu_many(ids), ids) else menu_many(ids)
 							end
 						else
 							unmark_all()
 						end
 					end
-					return menu(s.id)
+					return if act_peek() then with_groups(menu(s.id), { s.id }) else menu(s.id)
 				end,
 				body,
 			}
@@ -3429,7 +3536,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local dragged = moving ~= nil and moving.id == s.id
 				if not dragged then
 					j += 1
-					gap_rows(list, j, chain, place)
+					-- (Slate: a group's chats stand by rank, not by where one
+					-- is let go: no gap opens among them.)
+					if not grouped then
+						gap_rows(list, j, chain, place)
+					end
 				end
 				add({
 					kind = "session",
@@ -3452,7 +3563,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end,
 				})
 			end
-			gap_rows(list, j + 1, chain, place)
+			if not grouped then
+				gap_rows(list, j + 1, chain, place)
+			end
 			counts[list] = j
 		end
 		local function title_h(): number
@@ -3729,8 +3842,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end })
 						-- (The one open shows though its group is folded, as T3's
 						-- reveals it, the fold kept as you left it.)
+						-- (Folded once its fold has played, the rest out of the list.)
 						sessions_rows(sec.id, own, "none", { lf, gf }, sec.id, nil, function(s: Session): { Fold }?
-							return if s.id == open_id then { lf } else { lf, gf }
+							if s.id == open_id then
+								return { lf }
+							end
+							return if gf.present then { lf, gf } else nil
 						end, nil, true)
 					end
 				end
@@ -4084,6 +4201,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local it = hit :: Item
+		-- Slate: below the list's last row, a group's or not, the list.
+		if (it.grouped or it.kind == "agroup") and cy >= top + hh then
+			set_over({ list = "regular", index = 0 })
+			return
+		end
 		if it.place == "archived" and (props.on_archive == nil or cy < top or cy >= top + hh) then
 			set_over(nil)
 			return
@@ -4260,7 +4382,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				sections_edit(function(all: { Section }): { Section }
 					for _, other in all do
 						if other.id == id then
-							other.name = string.sub(v, 1, 80)
+							-- (At most 120 characters, cut on a character's edge.)
+							local n = utf8.len(v)
+							if n and n > 120 then
+								v = string.sub(v, 1, (utf8.offset(v, 121) or (#v + 1)) - 1)
+							end
+							other.name = v
 						end
 					end
 					return all
@@ -4295,11 +4422,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						name:set(sec_now().name)
 						renaming:set(id)
 					end),
+					-- (The chats it shows, as its count says: not those pinned,
+					-- shelved or narrowed away.)
 					menu_item("archive-minimalistic", locale.s("ds.sidebar.archive_all"), function()
 						menu_open:set(false)
 						if props.on_archive then
-							for _, sid in sec_now().sessions do
-								props.on_archive(sid)
+							for _, chat in chats() do
+								props.on_archive(chat.id)
 							end
 						end
 					end),
@@ -4397,6 +4526,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end,
 						on_blur = function()
 							rename_done(true)
+						end,
+						on_mount = function(el)
+							ui.after(0, function()
+								el:focus()
+							end)
 						end,
 					}))
 				),
@@ -5709,6 +5843,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					before[`s:{payload.session}`] = e.y - top_y + list_offset:peek() - grab_dy
 					-- (Slate: and as a slim row, landing on a quiet shelf.)
 					before[`slim:{payload.session}`] = before[`s:{payload.session}`]
+					before[`g:{payload.session}`] = before[`s:{payload.session}`]
 				end
 				end_drag()
 				if o and o.list == "archived" then
@@ -6577,7 +6712,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 		gap = 0,
 		rounded = "$radius.lg",
 		build = function()
-			-- Slate: what a row shows, then how tight they sit.
+			-- Slate: what a row shows.
 			local show_rows: { Node } = { heading = locale.s("ds.sidebar.view.show") } :: any
 			-- (Activity keeps its own: the Archived shelf always, folded; no
 			-- groups to fold or empty projects to list.)
@@ -6598,26 +6733,14 @@ fn layer(input:LayerInput)->vec4<f32> {
 				)
 			end
 			-- Slate: Activity is the sidebar's one view (T3 Code's list), so the
-			-- menu says only what a row shows and how tight they sit: no view to
-			-- switch, nothing to organize or sort by, and Activity's own
-			-- settings are Settings → Activity's.
+			-- menu says only what a row shows: no view to switch, nothing to
+			-- organize or sort by, and Activity's own settings are Settings →
+			-- Activity's.
+			-- (Compact isn't offered: Activity's rows keep their own heights.)
 			return ui.column {
 				w_full = true,
 				gap = 0,
 				Menu.Group(show_rows :: any),
-				Menu.Rule(),
-				Menu.Group {
-					Menu.Row {
-						icon = "collapse-arrows",
-						label = locale.s("ds.sidebar.view.compact"),
-						checked = function(): boolean
-							return compact:get() == true
-						end,
-						on_click = function()
-							compact:set(not compact:peek())
-						end,
-					},
-				},
 			}
 		end,
 	}, "menu"))
