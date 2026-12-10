@@ -305,6 +305,8 @@ local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
 -- (Zeron's idle-archive interval, Settings → Activity's: its sweep runs only
 -- while Activity is on.)
 local archive_after: State<number>? = nil
+-- (The shell's own Activity state, which that sweep follows.)
+local shell_activity: State<boolean>? = nil
 do
 	-- (Required as the module loads, never inside a build: a module first
 	-- required in a build has its states made there, and lost with it.)
@@ -317,6 +319,7 @@ do
 		end
 		working_shelf = activity.working_shelf
 		archive_after = activity.archive_after
+		shell_activity = activity.on
 	end
 end
 local function working_pref(): State<boolean>
@@ -664,7 +667,7 @@ return ui.component(function(props: Props): Node
 				-- (Off, Zeron's idle-archive sweep was off with it: kept off as
 				-- Activity comes back on, not set archiving on its own.)
 				local after = archive_after
-				if after and after:peek() ~= 0 then
+				if after and on == shell_activity and after:peek() ~= 0 then
 					after:set(0)
 				end
 				on:set(true)
@@ -817,12 +820,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			into(pinned)
 		end
 		local sections: { Section } = {}
+		-- Slate: in Activity, a group left with no chats goes, as T3's do
+		-- (it exists only in its chats); none shows, and none clutters the
+		-- groups a chat's menu offers.
+		local prune = act_peek()
 		for _, sec in p.sections do
 			local ids = without(sec.sessions)
 			if list == sec.id then
 				into(ids)
 			end
-			table.insert(sections, { id = sec.id, name = sec.name, sessions = ids })
+			if #ids > 0 or not prune or #sec.sessions == 0 then
+				table.insert(sections, { id = sec.id, name = sec.name, sessions = ids })
+			end
 		end
 		places:set({ pinned = pinned, sections = sections })
 	end
@@ -843,6 +852,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- heading); else "Add to group" / "Move to group" lists yours (less one
 	-- already holding them all), then "New group"; in one, "Remove from
 	-- group". Laid in before the menu's last block (Archive, Delete).
+	-- (Its name is typed at its heading; if the heading doesn't come up in a
+	-- moment (its chats all on a shelf, say), the rename is let go rather
+	-- than left to take focus whenever it later does.)
+	local named_at: { [string]: boolean } = {}
 	local function new_group(ids: { string })
 		local id = `section-{os.time()}-{math.random(1, 1e6)}`
 		sections_edit(function(all: { Section }): { Section }
@@ -857,11 +870,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		ui.after(0, function()
 			renaming:set(id)
 		end)
+		ui.after(300, function()
+			if renaming:peek() == id and not named_at[id] then
+				renaming:set(nil)
+			end
+		end)
 	end
-	local function with_groups(entries: { any }?, ids: { string }): { any }?
-		if not entries or #ids == 0 then
-			return entries
-		end
+	-- (Each chat's group as it stands now: read again when an item is
+	-- chosen, not as the menu opened, another device having moved things.)
+	local function groups_now(): ({ Section }, { [string]: string })
 		local secs = places:peek().sections
 		local at: { [string]: string } = {}
 		for _, sec in secs do
@@ -869,6 +886,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				at[sid] = sec.id
 			end
 		end
+		return secs, at
+	end
+	local function with_groups(entries: { any }?, ids: { string }): { any }?
+		if not entries or #ids == 0 then
+			return entries
+		end
+		local secs, at = groups_now()
 		local grouped = false
 		local all_in: string? = at[ids[1]]
 		for _, sid in ids do
@@ -879,25 +903,31 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		local ours: { any } = {}
 		local verb = if grouped then "Move to group" else "Add to group"
-		if #secs == 0 then
+		local into: { any } = {}
+		for _, sec in secs do
+			if sec.id ~= all_in then
+				local dest = sec.id
+				table.insert(into, { label = sec.name, icon = "list", on_select = function()
+					-- (Gone since the menu opened: nothing moves.)
+					local now_secs = groups_now()
+					for _, other in now_secs do
+						if other.id == dest then
+							for _, sid in ids do
+								place(sid, dest)
+							end
+							return
+						end
+					end
+				end })
+			end
+		end
+		-- (With nowhere else to put them, it makes one, as T3's does.)
+		if #into == 0 then
 			table.insert(ours, { label = verb, icon = "list", on_select = function()
 				new_group(ids)
 			end })
 		else
-			local into: { any } = {}
-			for _, sec in secs do
-				if sec.id ~= all_in then
-					local sid_of = sec.id
-					table.insert(into, { label = sec.name, icon = "list", on_select = function()
-						for _, sid in ids do
-							place(sid, sid_of)
-						end
-					end })
-				end
-			end
-			if #into > 0 then
-				table.insert(into, { separator = true })
-			end
+			table.insert(into, { separator = true })
 			table.insert(into, { label = "New group", icon = "plus", on_select = function()
 				new_group(ids)
 			end })
@@ -905,29 +935,47 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		if grouped then
 			table.insert(ours, { label = "Remove from group", icon = "close", on_select = function()
+				-- (Only those in a group now: one pinned since stays pinned.)
+				local _, now_at = groups_now()
 				for _, sid in ids do
-					if at[sid] then
+					if now_at[sid] then
 						place(sid, nil)
 					end
 				end
 			end })
 		end
-		local out: { any } = {}
-		local last_rule = 0
+		-- Before the block Archive opens (the separator before it), however
+		-- many entries plugins add after it; else before the last separator.
+		local before = 0
 		for i, e in entries do
-			if type(e) == "table" and e.separator then
-				last_rule = i
+			if type(e) == "table" and e.icon == "archive-minimalistic" then
+				for k = i - 1, 1, -1 do
+					local prev = entries[k]
+					if type(prev) == "table" and prev.separator then
+						before = k
+						break
+					end
+				end
+				break
 			end
 		end
+		if before == 0 then
+			for i, e in entries do
+				if type(e) == "table" and e.separator then
+					before = i
+				end
+			end
+		end
+		local out: { any } = {}
 		for i, e in entries do
-			if i == last_rule then
+			if i == before then
 				for _, g in ours do
 					table.insert(out, g)
 				end
 			end
 			table.insert(out, e)
 		end
-		if last_rule == 0 then
+		if before == 0 then
 			for _, g in ours do
 				table.insert(out, g)
 			end
@@ -3607,6 +3655,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				if t < f.h.at + f.h.delay + f.h.dur then
 					local kept: { Item } = {}
 					local run, inside, rest, rest_chain, rest_place = 0, false, 0, nil :: { Fold }?, nil :: string?
+					-- (Slate: standing in for a group's chats, it's the group's.)
+					local rest_grouped: boolean? = nil
 					-- (A row not of `f` among them ends a run of them, and more
 					-- may follow it: a session in a state, kept as its place
 					-- folds. Each run stands in as a row of its own: its own
@@ -3617,10 +3667,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					local function stand_in()
 						spans += 1
 						local h = rest
-						table.insert(kept, { kind = "rest", key = if spans == 1 then `rest:{f.key}` else `rest:{spans}:{f.key}`, place = rest_place :: string, chain = rest_chain :: { Fold }, base = function(): number
+						table.insert(kept, { kind = "rest", key = if spans == 1 then `rest:{f.key}` else `rest:{spans}:{f.key}`, place = rest_place :: string, chain = rest_chain :: { Fold }, grouped = rest_grouped, base = function(): number
 							return h
 						end })
-						inside, rest, rest_chain, rest_place = false, 0, nil, nil
+						inside, rest, rest_chain, rest_place, rest_grouped = false, 0, nil, nil, nil
 					end
 					for _, it in items do
 						local holds = table.find(it.chain, f) ~= nil
@@ -3636,6 +3686,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 								end
 								rest_chain = upto
 								rest_place = it.place
+								rest_grouped = it.grouped
 							end
 							inside = true
 						else
@@ -4528,6 +4579,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							rename_done(true)
 						end,
 						on_mount = function(el)
+							named_at[id] = true
 							ui.after(0, function()
 								el:focus()
 							end)
