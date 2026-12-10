@@ -1161,14 +1161,29 @@ return ui.component(function(props: Props): Node
 	local burst_steps = 0
 	local burst_f = 0
 	local reset_pending = false
-	-- (Slate: the footer's sides, its chips' glyphs on the pill's controls'
-	-- line: the pill's controls' inset (on the tray its own) less a chip's
-	-- own. Its px and what its folds measure room by, one.)
-	local function footer_pad(): number
+	-- (Slate: the footer's sides, its first glyph centred under the pill's
+	-- +, its last (the context ring) under its send: each side the pill's
+	-- border, its controls' inset as the pill lays them out now (one line or
+	-- open), and half a control, less a chip's own inset and where its
+	-- glyph's middle stands in it. Its pl and pr, and what its folds
+	-- measure room by.)
+	-- (The + a 28 control, send a 32; the access glyph's ink centred 6 in
+	-- from its chip's edge, the ring's 5.5 (its chip pulled in a step):
+	-- measured.)
+	local PLUS_HALF, SEND_HALF = 14, 16
+	local GLYPH_IN, RING_IN = 6, 5.5
+	local function footer_sides(): (number, number)
+		local g = view_geometry:get()
 		local chip = (ui.theme.get("zeron.space.tight") :: number?) or 6
-		-- (The controls' inset as the pill measures it, on the tray or
-		-- under it alike: the footer stands as wide as the pill.)
-		return math.max(0, view_geometry:get().tray_inset - chip)
+		local lead = (g.controls and g.controls.leading and g.controls.leading.left) or 8
+		local trail = (g.controls and g.controls.trailing and g.controls.trailing.right) or 8
+		local l = Layout.BORDER + lead + PLUS_HALF - chip - GLYPH_IN
+		local r = Layout.BORDER + trail + SEND_HALF - chip - RING_IN
+		return math.max(0, l), math.max(0, r)
+	end
+	local function footer_pad(): number
+		local l, r = footer_sides()
+		return (l + r) / 2
 	end
 	local fold = ui.computed(function(): number
 		tried:get()
@@ -2254,8 +2269,13 @@ return ui.component(function(props: Props): Node
 			-- inset (tight) taken off, so at rest, no backing showing, its
 			-- first glyph starts where the + does and its last ends where
 			-- send does.)
-			px = function(): any
-				return ui.raw(footer_pad(), "the pill's controls' inset less a chip's own")
+			pl = function(): any
+				local l = footer_sides()
+				return ui.raw(l, "its first glyph under the pill's +")
+			end :: any,
+			pr = function(): any
+				local _, r = footer_sides()
+				return ui.raw(r, "its ring under the pill's send")
 			end :: any,
 			items = "center",
 			gap = "$space.1",
