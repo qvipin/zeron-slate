@@ -46,7 +46,6 @@ local TitleBar = require("@self/title_bar")
 local Tile = require("@self/tile")
 local Surface = require("@self/surface")
 local Avatar = require("@self/avatar")
-local Switch = require("@self/switch")
 local Glass = require("@self/glass")
 local Menu = require("@self/menu")
 local icon_button = require("@self/icon_button")
@@ -366,6 +365,14 @@ local SETTLE_AFTER = 7 * 86400
 -- sessions.
 -- Slate: titles as tall as a row (30), so their highlight has a row's padding.
 local TITLE = 30
+-- Slate: a group of yours in Activity's list, T3 Code's thread group
+-- (SidebarThreadGroup): its heading (h-9 pt-1: 32 under 4 of room), its
+-- chats a step in (ps-5) off a rail under its chevron (start-3, w-2: the
+-- rail 8 short of the card), each rail's elbow meeting its card's first
+-- line.
+local GROUP_HEAD, GROUP_ROOM = 32, 4
+local GROUP_RAIL, GROUP_INDENT = 14, 22
+local GROUP_ELBOW = 17
 -- Slate: the room above a group's header (Reason's groups stand apart).
 local GROUP_SPACE = 6
 -- How far an icon beside a name sits from its line's middle (down;
@@ -643,6 +650,17 @@ return ui.component(function(props: Props): Node
 		return SessionRow.organize_key(organize:peek())
 	end
 	-- The Activity view on (followed, or read).
+	-- Slate: Activity is the sidebar's one view, as T3 Code's sidebar is one
+	-- list; the project view is gone. Zeron's own preference is held on, so
+	-- an old "off" (or Settings → Activity's switch) never brings it back.
+	if props.activity then
+		local on = props.activity
+		ui.effect(function()
+			if on:get() ~= true then
+				on:set(true)
+			end
+		end)
+	end
 	local function act_now(): boolean
 		return props.activity ~= nil and props.activity:get() == true
 	end
@@ -1394,7 +1412,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- moves between lists, the row staying itself.)
 	-- (Slate: `feed`, a row of the Activity view's list, as T3 Code's;
 	-- `slim`, one of its quiet shelves', T3's slim row.)
-	type Place = { feed: boolean?, slim: boolean?, wide: boolean?, on_pick: (() -> ())?, list: string?, list_now: (() -> string)?, by_now: (() -> Organize)?, at: (() -> number)?, tree: Tree?, tree_of: (() -> Tree?)? }
+	type Place = { grouped: boolean?, feed: boolean?, slim: boolean?, wide: boolean?, on_pick: (() -> ())?, list: string?, list_now: (() -> string)?, by_now: (() -> Organize)?, at: (() -> number)?, tree: Tree?, tree_of: (() -> Tree?)? }
 	-- A row under its group's header (`tree_of`: its tree as it stands;
 	-- nil, out of any): a branch off the group's trunk (ds/session_row).
 	local function on_tree(body: Node, now_tree: () -> Tree?): Node
@@ -1964,6 +1982,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- (Slate: a slim row no card: the flat wash and corner (radius.sm)
 			-- every other row has.)
 			card = feed and not slim,
+			-- Slate: in one of your groups, a step narrower (its rail beside it).
+			less = if place and place.grouped then GROUP_INDENT else nil,
 			-- Slate: a project's chats stand a step in under it; every other
 			-- list's (Pinned, a section of yours, the one list, Activity)
 			-- start flush with its heading. A flyout's rows are its own list.
@@ -3320,6 +3340,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- Slate: a session on one of Activity's quiet shelves, T3 Code's slim
 		-- row (keyed `slim:`, not `s:`).
 		slim: boolean?,
+		-- Slate: a chat in one of your groups in Activity's list (its card a
+		-- step in, on its group's rail), and a group's heading's chats.
+		grouped: boolean?,
+		members: { Session }?,
 	}
 	type Shape = { items: { Item }, at: { [string]: number }, counts: { [string]: number } }
 	-- Slate: the rank a chat under way holds in Activity's list while it
@@ -3384,7 +3408,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			place: string,
 			trunk: (() -> number)?,
 			chain_of: ((s: Session) -> { Fold }?)?,
-			tail: boolean?
+			tail: boolean?,
+			grouped: boolean?
 		)
 			local sessions: { Session } = {}
 			local chains: { [string]: { Fold } } = {}
@@ -3411,8 +3436,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- (By the session alone: moved to another list, a row is the
 					-- same node, as it slides from where it was let go. Slate: a
 					-- slim row's its own, made again as a card becomes one.)
-					key = if slim then `slim:{s.id}` else `s:{s.id}`,
+					key = if slim then `slim:{s.id}` elseif grouped then `g:{s.id}` else `s:{s.id}`,
 					slim = slim,
+					grouped = grouped,
 					place = place,
 					chain = chains[s.id],
 					s = s,
@@ -3660,7 +3686,55 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end)
 			end
 			if lf.present then
-				sessions_rows("activity", ranked(list), "none", { lf }, "regular")
+				-- Slate: your sections, as T3 Code's thread groups: in the one
+				-- list, each a block where its newest chat would stand (its
+				-- heading, then its chats, newest first, a step in), folding
+				-- under its heading; the chats of none in runs between.
+				-- (Pinned, a group's chats are Pinned's; on a shelf, the
+				-- shelf's: the block holds the rest.)
+				local sec_by: { [string]: Section } = {}
+				for _, sec in p.sections do
+					sec_by[sec.id] = sec
+				end
+				local all = ranked(list)
+				local members: { [string]: { Session } } = {}
+				for _, s in all do
+					local sec = sec_by[placed[s.id] or ""]
+					if sec then
+						members[sec.id] = members[sec.id] or {}
+						table.insert(members[sec.id], s)
+					end
+				end
+				local run: { Session } = {}
+				local runs = 0
+				local function flush()
+					if #run > 0 then
+						runs += 1
+						sessions_rows(if runs == 1 then "activity" else `activity:{runs}`, run, "none", { lf }, "regular")
+						run = {}
+					end
+				end
+				local placed_group: { [string]: boolean } = {}
+				for _, s in all do
+					local sec = sec_by[placed[s.id] or ""]
+					if not sec then
+						table.insert(run, s)
+					elseif not placed_group[sec.id] then
+						placed_group[sec.id] = true
+						flush()
+						local own = members[sec.id]
+						local gf = section_fold(sec.id)
+						add({ kind = "agroup", key = `agroup:{sec.id}`, place = sec.id, chain = { lf }, sec = sec, n = #own, members = own, base = function(): number
+							return GROUP_ROOM + GROUP_HEAD
+						end })
+						-- (The one open shows though its group is folded, as T3's
+						-- reveals it, the fold kept as you left it.)
+						sessions_rows(sec.id, own, "none", { lf, gf }, sec.id, nil, function(s: Session): { Fold }?
+							return if s.id == open_id then { lf } else { lf, gf }
+						end, nil, true)
+					end
+				end
+				flush()
 			end
 			-- Slate: Earlier's and Archived's rows, the list's own (slim rows),
 			-- as T3 Code's Settled lists them: the first SHELF_FIRST, then a
@@ -4028,7 +4102,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 		elseif it.kind == "gap" then
 			index = (it.gap :: Gap).index
-		elseif it.kind == "title" or it.kind == "own" then
+		elseif it.kind == "title" or it.kind == "own" or it.kind == "agroup" then
 			index = 1
 		else
 			index = (sh.counts[list] or 0) + 1
@@ -4149,6 +4223,257 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- sessions go back to their groups). Folded, how many it holds.
 	-- (`now`: the section as it stands, and how many it holds; the row is
 	-- the section's for as long as it is there, renamed or refilled.)
+	-- Slate: a group of yours heading its chats in Activity's list, as T3
+	-- Code's thread group heading (SidebarThreadGroup): its chevron (on the
+	-- rail its chats hang off), its name, a dot for the most pressing of
+	-- them while it's folded, how many it holds; under the pointer its "…"
+	-- (rename, archive all, ungroup: its chats stay in the list). A click
+	-- folds it.
+	local function group_title(id: string, now: () -> (Section, { Session })): Node
+		local function sec_now(): Section
+			local sec = now()
+			return sec
+		end
+		local function chats(): { Session }
+			local _, own = now()
+			return own
+		end
+		local f = function(): Fold
+			return section_fold(id)
+		end
+		local function open(): boolean
+			return not folded:get()[id]
+		end
+		local hovered = ui.use_state(false)
+		local menu_open = ui.use_state(false)
+		local name = ui.use_state(sec_now().name)
+		local function editing(): boolean
+			return renaming:get() == id
+		end
+		local function rename_done(keep: boolean)
+			if renaming:peek() ~= id then
+				return
+			end
+			renaming:set(nil)
+			local v = string.match(name:peek(), "^%s*(.-)%s*$") or ""
+			if keep and v ~= "" and v ~= sec_now().name then
+				sections_edit(function(all: { Section }): { Section }
+					for _, other in all do
+						if other.id == id then
+							other.name = string.sub(v, 1, 80)
+						end
+					end
+					return all
+				end)
+			else
+				name:set(sec_now().name)
+			end
+		end
+		local dots = IconButton {
+			icon = "more-horizontal",
+			label = locale.t("ds.sidebar.section_options"),
+			tooltip = locale.s("ds.sidebar.section_options"),
+			size = "sm",
+			tone = "quiet",
+			lit = menu_open,
+			on_click = function()
+				menu_open:set(true)
+			end,
+		}
+		local menu = ui.popover(Glass.style({
+			open = menu_open,
+			anchor = dots,
+			placement = { side = "bottom", align = "end", offset = 4 },
+			w = 200,
+			p = 0,
+			gap = 0,
+			rounded = "$radius.lg",
+			build = function()
+				return Menu.Group {
+					menu_item("pen", locale.s("ds.sidebar.rename"), function()
+						menu_open:set(false)
+						name:set(sec_now().name)
+						renaming:set(id)
+					end),
+					menu_item("archive-minimalistic", locale.s("ds.sidebar.archive_all"), function()
+						menu_open:set(false)
+						if props.on_archive then
+							for _, sid in sec_now().sessions do
+								props.on_archive(sid)
+							end
+						end
+					end),
+					-- (T3's "Ungroup threads": the group goes, its chats stay.)
+					menu_item("close", "Ungroup", function()
+						menu_open:set(false)
+						sections_edit(function(all: { Section }): { Section }
+							local kept: { Section } = {}
+							for _, other in all do
+								if other.id ~= id then
+									table.insert(kept, other)
+								end
+							end
+							return kept
+						end)
+					end),
+				}
+			end,
+		}, "menu"))
+		local function dot(): string
+			if open() then
+				return ""
+			end
+			return pressing(chats()) or ""
+		end
+		return ui.column {
+			w_full = true,
+			h = GROUP_ROOM + GROUP_HEAD,
+			pt = ui.raw(GROUP_ROOM, "T3's pt-1 over a group's heading"),
+			shrink = 0,
+			ui.row {
+				class = "activity-group",
+				-- (A button, as T3's heading is: its name its label.)
+				role = "button",
+				label = function(): string
+					return sec_now().name
+				end,
+				w_full = true,
+				h = GROUP_HEAD,
+				-- (Its chevron centred on the rail, GROUP_RAIL in.)
+				pl = ui.raw(GROUP_RAIL - 6, "the chevron's middle on the rail"),
+				pr = ui.raw(EDGE, "its menu at the row's end"),
+				gap = "$space.2",
+				items = "center",
+				rounded = "$radius.sm",
+				cursor = "pointer",
+				hover = { bg = "$hover" },
+				on_hover = function(inside: boolean)
+					hovered:set(inside)
+				end,
+				on_click = function()
+					if editing() then
+						return
+					end
+					fold_set(f(), not open())
+				end,
+				ui.div {
+					w = 12,
+					h = 12,
+					shrink = 0,
+					items = "center",
+					justify = "center",
+					color = "$text.tertiary",
+					ui.presence(function(): string
+						return if open() then "alt-arrow-down" else "alt-arrow-right"
+					end, function(icon: string): Node
+						return Icon { name = icon :: Icon.Name, size = 12 }
+					end),
+				},
+				ui.show(
+					editing,
+					ui.input(EditorMenu.on({
+						value = name,
+						label = locale.t("ds.sidebar.section_name"),
+						placeholder = locale.t("ds.sidebar.section_name"),
+						grow = 1,
+						h = 20,
+						px = 0,
+						border = 0,
+						bg = "#00000000",
+						focus = { border = 0, outline = 0 },
+						text_size = "$font.size.md",
+						weight = "$font.weight.medium",
+						color = "$text.primary",
+						select_on_focus = true,
+						on_key = function(e): boolean
+							if e.key == "Enter" then
+								rename_done(true)
+								return true
+							elseif e.key == "Escape" then
+								rename_done(false)
+								return true
+							end
+							return false
+						end,
+						on_blur = function()
+							rename_done(true)
+						end,
+					}))
+				),
+				ui.show(function(): boolean
+					return not editing()
+				end, ui.row {
+					grow = 1,
+					min_w = 0,
+					gap = "$space.2",
+					items = "center",
+					FadeText {
+						function(): string
+							return sec_now().name
+						end,
+						literal = true,
+						shrink = 1,
+						min_w = 0,
+						text_size = "$font.size.md",
+						weight = "$font.weight.medium",
+						color = "$text.primary",
+					},
+					ui.presence(dot, function(kind: string): Node
+						if kind == "" then
+							return ui.div {}
+						end
+						return ui.div { shrink = 0, status.StatusDot { kind = kind :: status.Kind, size = 6 } }
+					end),
+					ui.text {
+						function(): string
+							return tostring(#chats())
+						end,
+						shrink = 0,
+						text_size = "$font.size.xs",
+						color = "$text.tertiary",
+						tabular = true,
+					},
+					ui.div { grow = 1 },
+				}),
+				-- (Its "…", the popover's own anchor, under the pointer or while
+				-- its menu is open.)
+				ui.show(function(): boolean
+					return (hovered:get() or menu_open:get()) and not editing()
+				end, menu),
+			},
+		}
+	end
+	-- Slate: a chat in one of your groups in Activity's list: its card a
+	-- step in, a hairline rail down from its group's chevron and, at the
+	-- card, a rounded elbow off it to the card's first line, as T3 Code's
+	-- grouped rows hang (SidebarThreadRow's connector: the rail left out
+	-- past the last one).
+	local function on_rail(card: Node, last: () -> boolean): Node
+		return ui.row {
+			w_full = true,
+			relative = true,
+			pl = ui.raw(GROUP_INDENT, "a grouped chat a step in, T3's ps-5"),
+			ui.canvas {
+				absolute = true,
+				left = 0,
+				top = 0,
+				bottom = 0,
+				w = GROUP_INDENT,
+				pointer_events = "none",
+				aria_hidden = true,
+				draw = function(c, w, h)
+					local x, r = GROUP_RAIL + 0.5, 5
+					local y = GROUP_ELBOW + 0.5
+					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w - 3, y)
+					if not last() then
+						path = path:move(x, y - r):line(x, h)
+					end
+					c:stroke(path, "$border.strong", 1, { cap = "round", join = "round" })
+				end,
+			},
+			card,
+		}
+	end
 	local function own_title(id: string, now: () -> (Section, number)): Node
 		local function sec_now(): Section
 			return (now())
@@ -5086,6 +5411,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 					local cur = now()
 					return cur.sec :: Section, cur.n or 0
 				end)
+			elseif it.kind == "agroup" then
+				node = group_title((it.sec :: Section).id, function(): (Section, { Session })
+					local cur = now()
+					return cur.sec :: Section, cur.members or {}
+				end)
 			elseif it.kind == "group" then
 				-- (An inner group's header hangs off its outer group's trunk.)
 				node = group_head(it.g :: Group, function(): Group
@@ -5114,7 +5444,15 @@ fn layer(input:LayerInput)->vec4<f32> {
 					at = at,
 					-- Its trunk while it sits in a group that draws one.
 					tree_of = tree_at(),
+					grouped = it.grouped,
 				})
+				-- Slate: in one of your groups in Activity's list, on its rail.
+				if it.grouped then
+					node = on_rail(node, function(): boolean
+						local cur = item_of(key)
+						return cur ~= nil and cur.last == true
+					end)
+				end
 			elseif it.kind == "drop" then
 				node = drop_here(it.text :: string)
 			elseif it.kind == "pager" then
@@ -6196,27 +6534,18 @@ fn layer(input:LayerInput)->vec4<f32> {
 	local function menu_row(icon: Icon.Name, name: string, on: () -> boolean, pick: () -> (), off: boolean?): Node
 		return Menu.Row { icon = icon, label = name, checked = on, on_click = pick, disabled = off }
 	end
-	local ORGANIZE: { { value: Organize, label: string, icon: Icon.Name } } = {
-		{ value = "project", label = "ds.sidebar.view.by_project", icon = "folder" },
-		{ value = "device", label = "ds.sidebar.view.by_device", icon = "laptop" },
-		{ value = "none", label = "ds.sidebar.view.none", icon = "list" },
-	}
-	local SORT: { { value: Sort, label: string, icon: Icon.Name } } = {
-		{ value = "updated", label = "ds.sidebar.view.last_updated", icon = "clock-circle" },
-		{ value = "created", label = "ds.sidebar.view.created", icon = "calendar" },
-	}
 	local SHOW: { { key: string, label: string, icon: Icon.Name } } = {
 		{ key = "branch", label = "ds.sidebar.view.branch", icon = "git-branch" },
 		{ key = "pr", label = "ds.sidebar.view.pr", icon = "pull-request" },
 		{ key = "harness", label = "ds.sidebar.view.harness", icon = "bot" },
-		{ key = "project_icon", label = "ds.sidebar.view.project_icon", icon = "project-default" },
-		{ key = "location", label = "ds.sidebar.view.location", icon = "remote-server" },
+		{ key = "project_icon", label = "ds.sidebar.view.project_icon", icon = "widget" },
+		{ key = "location", label = "ds.sidebar.view.location", icon = "global" },
 	}
 	if (details :: any).keep_active then
 		table.insert(SHOW, { key = "keep_active", label = "ds.sidebar.view.keep_active", icon = "bell" })
 	end
 	if (details :: any).project_filter then
-		table.insert(SHOW, { key = "project_filter", label = "ds.sidebar.view.project_filter", icon = "folder" })
+		table.insert(SHOW, { key = "project_filter", label = "ds.sidebar.view.project_filter", icon = "tuning" })
 	end
 	if (details :: any).archived then
 		table.insert(SHOW, { key = "archived", label = "ds.sidebar.view.archived", icon = "archive-minimalistic" })
@@ -6248,320 +6577,44 @@ fn layer(input:LayerInput)->vec4<f32> {
 		gap = 0,
 		rounded = "$radius.lg",
 		build = function()
-			-- Its groups: how it groups, how it sorts, what shows, then compact
-			-- and a new section, rules between.
-			-- How it groups: by project, by device, both (a tree, its levels
-			-- as the rows stand: the upper one outermost), or neither
-			-- ("None"). The two rows are toggles (the menu stays open for the
-			-- next), each led by a handle: dragged past the other's middle,
-			-- or moved with ⌥↑ ⌥↓, it takes its place, and the tree with it.
-			local function levels(): { string }
-				return SessionRow.levels(organize:get())
-			end
-			-- The rows' order (both levels, on or not), and Organize as it
-			-- follows: those on, in that order.
-			local function order_now(): { string }
-				return full_order(organize_order:peek())
-			end
-			local function apply(order: { string }, on: { [string]: boolean })
-				organize_order:set(order)
-				local next: { string } = {}
-				for _, l in order do
-					if on[l] then
-						table.insert(next, l)
-					end
-				end
-				organize:set(next)
-			end
-			local function on_set(): { [string]: boolean }
-				local on: { [string]: boolean } = {}
-				for _, l in SessionRow.levels(organize:peek()) do
-					on[l] = true
-				end
-				return on
-			end
-			local function toggle(level: string)
-				local on = on_set()
-				on[level] = not on[level] or nil
-				apply(order_now(), on)
-			end
-			-- `level` to place `to` among the rows (1, 2).
-			local function move(level: string, to: number)
-				local order = order_now()
-				local from = table.find(order, level)
-				if not from or from == to or to < 1 or to > #order then
-					return
-				end
-				table.remove(order, from)
-				table.insert(order, to, level)
-				apply(order, on_set())
-			end
-			local LABEL: { [string]: string } = { project = "ds.sidebar.view.by_project", device = "ds.sidebar.view.by_device" }
-			local dragging = ui.use_state(nil :: string?)
-			local function level_row(level: string): Node
-				local function name(): string
-					return locale.s(LABEL[level])
-				end
-				-- Its grip stands where the menu's rows have their glyphs, at
-				-- their size: quiet at rest, brighter under the pointer and
-				-- while it's held.
-				local hovered = ui.use_state(false)
-				local function held(): boolean
-					return dragging:get() == level
-				end
-				local function grip(lit: () -> boolean): Node
-					return ui.div {
-						w = "$zeron.menu.glyph.box",
-						h = "$zeron.menu.glyph.box",
-						shrink = 0,
-						items = "center",
-						justify = "center",
-						color = function(): string
-							return if lit() then "$text.secondary" else "$text.tertiary"
-						end,
-						cursor = function(): string
-							return if held() then "grabbing" else "grab"
-						end,
-						Icon { name = "grip", size = (ui.theme.get("zeron.menu.glyph.size") :: number?) or 16 },
-					}
-				end
-				return Menu.Row {
-					class = "organize-level",
-					lead = grip(function(): boolean
-						return hovered:get() or held()
-					end),
-					on_hover = function(inside: boolean)
-						hovered:set(inside)
-					end,
-					label = name(),
-					checked = function(): boolean
-						return table.find(levels(), level) ~= nil
-					end,
-					-- (Held: faint where it was, its lifted copy under the pointer.)
-					opacity = function(): number
-						return if held() then 0.35 else 1
-					end,
-					on_click = function()
-						toggle(level)
-					end,
-					-- Dragged: it takes the other's place as the pointer crosses
-					-- the other's middle (as the panel's tabs do); where it shows
-					-- is where it lands.
-					on_drag = function(): any
-						dragging:set(level)
-						return { organize_level = level }
-					end,
-					-- The row lifted: as it stands in the menu (its grip, its name,
-					-- its check), its height, its width and its corner the menu
-					-- row's (concentric with the menu's), on the menu's glass and
-					-- shadow.
-					drag_preview = function()
-						local inset = (ui.theme.get("space.1") :: number?) or 4
-						local menu_w = (ui.theme.get("zeron.menu.width") :: number?) or 232
-						local card: { [any]: any } = {
-							w = menu_w - inset * 2,
-							h = "$zeron.menu.row",
-							px = "$space.2",
-							gap = "$space.2",
-							items = "center",
-							rounded = "$zeron.menu.row_radius",
-							color = "$text.primary",
-							grip(function(): boolean
-								return true
-							end),
-							ui.text { name(), literal = true, grow = 1, text_size = "$font.size.md" },
-							-- (The menu's own check.)
-							Menu.check(function(): boolean
-								return table.find(levels(), level) ~= nil
-							end),
-						}
-						Glass.style(card, "menu")
-						return ui.row(card)
-					end,
-					on_drag_end = function()
-						dragging:set(nil)
-					end,
-					drop_when = function(payload: any): boolean
-						return type(payload) == "table" and payload.organize_level ~= nil and payload.organize_level ~= level
-					end,
-					on_drag_over = function(payload: any, e)
-						local order = order_now()
-						local from, here = table.find(order, payload.organize_level), table.find(order, level)
-						if not from or not here then
-							return
-						end
-						local past_middle = e.local_y > e.h / 2
-						if (from < here and past_middle) or (from > here and not past_middle) then
-							move(payload.organize_level, here)
-						end
-					end,
-					on_drop = function(_payload: any) end,
-					-- ⌥↑ ⌥↓: up or down a place.
-					on_key = function(e: any): boolean?
-						if e.alt and (e.key == "ArrowUp" or e.key == "ArrowDown") then
-							local here = table.find(order_now(), level) or 1
-							move(level, if e.key == "ArrowUp" then here - 1 else here + 1)
-							return true
-						end
-						return nil
-					end,
-				}
-			end
-			-- (The rows' list as a state, as ui.each takes one.)
-			local rows_order = ui.use_state(full_order(organize_order:peek()))
-			ui.effect(function()
-				local now = full_order(organize_order:get())
-				local was = rows_order:peek()
-				if was[1] ~= now[1] or was[2] ~= now[2] then
-					rows_order:set(now)
-				end
-			end)
-			-- (Read as it opens: Activity turned on or off closes it.)
-			local act = act_peek()
-			local organize_rows: { Node } = { heading = locale.s("ds.sidebar.view.organize") } :: any
-			if act then
-				for _, level in order_now() do
-					table.insert(
-						organize_rows,
-						menu_row(if level == "project" then "folder" else "laptop", locale.s(LABEL[level]), function(): boolean
-							return table.find(levels(), level) ~= nil
-						end, function() end, true)
-					)
-				end
-			end
-			if not act then table.insert(
-				organize_rows,
-				ui.each(
-					rows_order,
-					level_row,
-					{
-						key = function(level: string): string
-							return level
-						end,
-						w_full = true,
-						gap = "$zeron.list.gap",
-						-- (Rows taking new places slide there.)
-						animate = motion.layout({ duration = motion.BASE, ease = motion.EASE }),
-					}
-				)
-			) end
-			for _, o in ORGANIZE do
-				if o.value == "none" then
-					table.insert(
-						organize_rows,
-						menu_row(o.icon, locale.s(o.label), function(): boolean
-							return #levels() == 0
-						end, function()
-							organize:set({})
-						end, act)
-					)
-				end
-			end
-			local sort_rows: { Node } = { heading = locale.s("ds.sidebar.view.sort") } :: any
-			for _, o in SORT do
-				table.insert(
-					sort_rows,
-					menu_row(o.icon, locale.s(o.label), function(): boolean
-						return sort:get() == o.value
-					end, function()
-						sort:set(o.value)
-						view_open:set(false)
-					end, act)
-				)
-			end
+			-- Slate: what a row shows, then how tight they sit.
 			local show_rows: { Node } = { heading = locale.s("ds.sidebar.view.show") } :: any
 			-- (Activity keeps its own: the Archived shelf always, folded; no
 			-- groups to fold or empty projects to list.)
 			local ACTIVITY_OWNS: { [string]: boolean } = { keep_active = true, empty_projects = true, archived = true }
 			for _, d in SHOW do
+				-- (What Activity keeps itself isn't listed.)
+				if ACTIVITY_OWNS[d.key] then
+					continue
+				end
 				local st = (details :: any)[d.key] :: State<boolean>
-				local owned = act and ACTIVITY_OWNS[d.key] == true
 				table.insert(
 					show_rows,
 					menu_row(d.icon, locale.s(d.label), function(): boolean
-						return if owned and d.key == "archived" then true else st:get()
+						return st:get()
 					end, function()
 						st:set(not st:peek())
-					end, owned)
+					end)
 				)
 			end
-			-- Activity: the view itself (a choice: the menu closes on it), and the
-			-- way to its settings.
-			local activity_rows: Node? = nil
-			if props.activity then
-				local on = props.activity
-				activity_rows = Menu.Group {
-					Menu.Row {
-						icon = "inbox",
-						label = locale.s("ds.sidebar.view.activity"),
-						checked = function(): boolean
-							return on:get() == true
-						end,
-						on_click = function()
-							on:set(not on:peek())
-							view_open:set(false)
-						end,
-					},
-					-- Slate: beside it, whether its chats under way fold into
-					-- Working (checked) or stay where they stand in the list,
-					-- their corner saying so (unchecked, the default). Named as
-					-- the shelf is (Zeron's own word, so it reads in every
-					-- language, and fits the menu); Activity off, nothing to fold.
-					Menu.Row {
-						icon = "status-working",
-						label = locale.s("ds.sidebar.working"),
-						disabled = not act,
-						checked = function(): boolean
-							return working_pref():get() == true
-						end,
-						on_click = function()
-							local pref = working_pref()
-							pref:set(not pref:peek())
-							view_open:set(false)
-						end,
-					},
-					if props.on_activity_settings
-						then Menu.Row {
-							icon = "settings",
-							label = locale.s("ds.sidebar.view.activity_settings"),
-							on_click = function()
-								local open_settings = props.on_activity_settings :: () -> ()
-								view_open:set(false)
-								open_settings()
-							end,
-						}
-						else nil,
-				}
-			end
+			-- Slate: Activity is the sidebar's one view (T3 Code's list), so the
+			-- menu says only what a row shows and how tight they sit: no view to
+			-- switch, nothing to organize or sort by, and Activity's own
+			-- settings are Settings → Activity's.
 			return ui.column {
 				w_full = true,
 				gap = 0,
-				activity_rows,
-				if activity_rows then Menu.Rule() else nil,
-				Menu.Group(organize_rows :: any),
-				Menu.Rule(),
-				Menu.Group(sort_rows :: any),
-				Menu.Rule(),
 				Menu.Group(show_rows :: any),
 				Menu.Rule(),
 				Menu.Group {
-					-- Compact: its switch says; the row itself takes no click.
 					Menu.Row {
+						icon = "collapse-arrows",
 						label = locale.s("ds.sidebar.view.compact"),
-						cursor = "default",
-						hover = {},
-						active = {},
-						trail = { Switch { value = compact, label = locale.s("ds.sidebar.view.compact") } },
-					},
-					Menu.Row {
-						icon = "plus",
-						label = locale.s("ds.sidebar.view.create_section"),
-						role = "menuitem",
-						-- (Activity lists no sections.)
-						disabled = act,
+						checked = function(): boolean
+							return compact:get() == true
+						end,
 						on_click = function()
-							view_open:set(false)
-							new_section()
+							compact:set(not compact:peek())
 						end,
 					},
 				},
