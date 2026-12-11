@@ -19,6 +19,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `ds/activity.luau` | A reply's tool rows: a command without its shell wrapper, whole in a tooltip and opened when cut off; Zeron's own calls as "Used Zeron"; a glyph on every row. |
 | `ds/effects.luau` | The new-chat wallpaper's layer effects. |
 | `ds/tokens.luau` | The sidebar's Activity card and shelf tokens. |
+| `screens/shell/plugin_links.luau`, `screens/chat/pr_activity.luau`, `screens/chat/link_menu.luau` | Per-chat GitHub references, command detection and transcript link actions. |
 | `screens/chat/composer.luau` | The new-chat composer and the Zeron mark over it. |
 | `screens/chat/lane_tab.luau` | A side chat's project tile in its panel tab. |
 | `screens/shell/page.luau` | The default wallpaper. |
@@ -70,7 +71,7 @@ To test Usage display, copy `scripts/slate_usage.test.luau` into the `tests/` di
 
 To check permission prompts, copy `scripts/slate_permission_fixture.luau` to the root of the temporary UI and `scripts/slate_approval.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "Slate permissions"`. The fixture captures responses locally.
 
-To test pull request mentions, copy `scripts/slate_pr_*.luau` to the root of the temporary UI and `scripts/slate_pr.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "PR refs"`. The fixtures simulate GitHub replies, including delayed and missing results.
+To test pull request links, copy the four `scripts/slate_pr_*.luau` fixture files without `.test.` in their names to the root of the temporary UI. Copy `scripts/slate_pr.test.luau` and `scripts/slate_pr_progress.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "PR refs"` and `zgx test <ui-directory> "Thread PRs"`. The fixtures simulate GitHub replies, including delayed and missing results.
 
 CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
 

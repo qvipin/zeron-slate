@@ -1073,6 +1073,10 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 	local slot, chat = tab.id, tab.chat
 	local data = tab.data or {}
 	local view = lanes.view(slot)
+	require("@app/screens/chat/pr_activity").observe(function()
+		local s = view.session:get()
+		return if s and s.id == chat then s else nil
+	end, view.messages)
 	-- Files, and the files pane's, carried over it, dropped anywhere on it, as
 	-- on the chat page: chips on its own draft (a sidebar chat, mentioned), its
 	-- composer taking the keys.

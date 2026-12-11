@@ -578,6 +578,7 @@ local function Composer(): Node
 		end
 	end)
 
+	require("@app/screens/chat/pr_activity").observe(open, store.messages)
 	local running = ui.computed(function(): boolean
 		local s = open()
 		return s ~= nil and s.running == true

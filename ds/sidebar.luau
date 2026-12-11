@@ -82,6 +82,8 @@ export type Session = {
 	pr: PullRequest?,
 	-- Linking a reference does not settle the chat when that PR merges.
 	linked_pr: { url: string, number: number, title: string?, state: string? }?,
+	other_prs: number?,
+	hide_auto_pr: boolean?,
 	-- When it was made (as `time`), for sorting by it.
 	created: (number | string)?,
 	-- The Activity view's (`activity` on): the shelf it's on ("working",
@@ -207,6 +209,7 @@ export type Props = {
 	on_page: ((page: any) -> ())?,
 	on_archive: ((id: string) -> ())?,
 	on_pr: ((id: string) -> ())?,
+	pr_choices: ((id: string) -> { ContextMenu.Entry })?,
 	-- The Activity view: on, one list of what needs you (each session by its
 	-- `rank`, those on a `shelf` left out), pinned above it, and at its foot
 	-- its shelves, folded until opened: Working, Asleep (as the sessions say)
@@ -2221,7 +2224,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- `.session-pr`: where a plugin's pull request badge goes on an
 					-- Activity card, right after the branch it was opened from
 					-- (Synara's: the branch and its pull request read as one).
-					ui.div { class = "session-pr", shrink = 0, items = "center", y = FIGURES_Y },
+					-- Keep the branch watcher mounted even while a manual link
+					-- or a dismissal takes precedence over its badge.
+					ui.row {
+						hidden = function(): boolean return cur().hide_auto_pr == true end,
+						shrink = 0,
+						items = "center",
+						y = FIGURES_Y,
+						ui.div { class = "session-pr" },
+					},
 					ui.show(function(): boolean
 						return details.pr:get() and cur().linked_pr ~= nil
 					end, function(): Node
@@ -2252,6 +2263,29 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 								if not pr.state then ui.text { `#{pr.number}`, text_size = "$font.size.sm" } else nil,
 							}
 						end, { shrink = 0 })
+					end),
+					ui.show(function(): boolean
+						return details.pr:get() and (cur().other_prs or 0) > 0
+					end, function(): Node
+						local anchor = ui.ref()
+						return ui.button {
+							ref = anchor,
+							label = "Show linked pull requests",
+							h = FEED_FOOT, shrink = 0, y = FIGURES_Y,
+							px = "$zeron.space.hair", rounded = "$radius.sm",
+							hover = { bg = "$hover" },
+							focus = require("@self/control").ring,
+							on_click = function()
+								local el = anchor:peek()
+								if el and props.pr_choices then
+									require("@ds/menu_at").show({ x = el.x, y = el.y + el.height } :: any, props.pr_choices(s.id))
+								end
+							end,
+							ui.text {
+								function(): string return `+{cur().other_prs or 0}` end,
+								text_size = "$font.size.xs", color = "$text.secondary", tabular = true,
+							},
+						}
 					end),
 					ui.div { grow = 1 },
 					-- (Slate: subagents of both kinds; side chats aren't counted.)
@@ -2343,7 +2377,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- (A state, not a function: only values and states reach a
 				-- plugin's VM.)
 				pr_place = if slim then "none" elseif feed then ui.computed(function(): string
-					return if cur().linked_pr then "none" elseif feed_foot(cur()) then "foot" else "title"
+					return if cur().hide_auto_pr or feed_foot(cur()) then "foot" else "title"
 				end) else nil,
 			},
 			ref = card_ref,

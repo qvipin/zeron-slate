@@ -15,11 +15,16 @@ Slate's colours apply unless you've picked a theme of your own. To switch to the
 
 Zeron checks the link for new versions and asks before updating.
 
-## Link a pull request to a chat
+## Pull requests in a chat
 
-In a GitHub project, type `#43` in the composer. Once GitHub confirms the PR, Slate shows its title and status. Choose it with Tab, Enter, or a click. If the number is an issue, missing, or unavailable, it stays plain text. Send the message to share the GitHub URL and link the chat. Press Escape to keep a plain number. If you pick multiple PRs, the first chip in the message becomes the chat’s link.
+Slate keeps pull request links on this device across branch changes and merges. The sidebar shows the current PR. Click **+N** to open the others, or use the chat’s details panel to open or unlink individual PRs. Open and draft PRs take priority over completed work.
 
-To attach a PR without sending a message, right-click the chat, choose **Link pull request…**, and enter a number or a GitHub PR URL. Use the same menu to change or unlink it. The link is saved locally. It takes priority over automatic branch matching in the sidebar and leaves the checkout unchanged.
+- When the agent runs `gh pr create`, Slate checks the returned GitHub URL and links the verified PR to the chat that ran the command. This works across worktrees. The template reads completed commands in the active chat and its open side chats, and checks recent replies when you return.
+- Type `#43` in a GitHub project and choose the verified suggestion. Sending the message links all selected PRs and shares their URLs with the agent. Press Escape to keep plain text.
+- Right-click a PR link in the transcript to link or unlink it. You can also right-click the chat and choose **Link pull request…** to enter a number or URL directly.
+- Unlinking removes just that association. The same branch or replayed command cannot add it back. You can link it again explicitly.
+
+The GitHub integration supplies branch matches and PR status. A missing result or failed lookup leaves existing links intact. Linking never changes your checkout or closes a PR.
 
 ## Contributing
 

@@ -26,6 +26,7 @@
   "screens/chat/completions.luau": "bec4e870265079e6",
   "screens/chat/composer.luau": "8deb7de1a2391a66",
   "screens/chat/lane_tab.luau": "015a1a59bde42d5d",
+  "screens/chat/link_menu.luau": "eb5a753720128855",
   "screens/chat/shared.luau": "3c96fe311d928a37",
   "screens/files/init.luau": "ed2d69933d371860",
   "screens/panel/browser.luau": "93bca20b9739bf6e",

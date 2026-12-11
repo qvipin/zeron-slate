@@ -65,13 +65,197 @@ function M.take(session: any, url: string): boolean
 	return true
 end
 
--- Slate: a user-selected PR belongs to the thread, even after its branch
--- changes. Keep only the link and a small display summary on this device.
-export type Pull = { url: string, number: number, title: string?, state: string? }
-local linked = ui.persist("slate_thread_prs", {} :: { [string]: Pull })
+-- A chat can own more than one PR. An explicit unlink must survive
+-- replaying the same tool result and the GitHub plugin's branch watch.
+export type Pull = {
+	url: string, number: number, title: string?, state: string?,
+	head: string?, base: string?, order: number?, changed: number?, source: string?,
+}
+type Record = { items: { Pull }, hidden: { [string]: boolean } }
+local linked = ui.persist("slate_thread_prs", {} :: { [string]: any })
+local watches = {
+	["github-slate"] = ui.shared("plugin.github-slate.github", {} :: any),
+	github = ui.shared("plugin.github.github", {} :: any),
+}
+
+local function key(pr: Pull): string
+	return string.lower(pr.url)
+end
+
+local function repository(pr: Pull): string
+	return string.match(key(pr), "^https://github%.com/([^/]+/[^/]+)/") or ""
+end
+
+local function read(id: string, track: boolean): Record
+	local row = (if track then linked:get() else linked:peek())[id]
+	if row and row.items then
+		return row
+	end
+	-- The first version stored just one summary per chat.
+	return { items = if row and row.url then { row } else {}, hidden = {} }
+end
+
+local function save(id: string, row: Record)
+	local all = table.clone(linked:peek())
+	all[id] = row
+	linked:set(all)
+end
+
+local function find(list: { Pull }, url: string): number?
+	local k = string.lower(url)
+	for i, pr in list do
+		if key(pr) == k then
+			return i
+		end
+	end
+	return nil
+end
+
+-- An engine watch can briefly contain the previous checkout after a
+-- branch switch. Reject it until the new branch has its own response.
+local expected: { [string]: string } = {}
+local function branch(id: string): Pull?
+	for _, plugin in PLUGINS do
+		local candidate = (watches[plugin]:get() or {})[id]
+		if type(candidate) == "table" and type(candidate.url) == "string" then
+			if expected[id] and candidate.head and candidate.head ~= "" and candidate.head ~= expected[id] then
+				continue
+			end
+			local url, number = M.pull_request(candidate.url)
+			if url and number and number == candidate.number then
+				return {
+					url = url, number = number, title = candidate.title, state = candidate.state,
+					head = candidate.head, base = candidate.base, source = "branch",
+				}
+			end
+		end
+	end
+	return nil
+end
+
+local function active(pr: Pull): boolean
+	return pr.state ~= "closed" and pr.state ~= "merged"
+end
+
+-- Prefer live work. Within a chain of linked branches prefer its tip;
+-- otherwise use the most recently linked open PR, or last changed history.
+local function ordered(items: { Pull }): { Pull }
+	if #items < 2 then
+		return items
+	end
+	local parents: { [string]: boolean } = {}
+	for _, pr in items do
+		if active(pr) and pr.base and pr.base ~= "" then
+			parents[repository(pr) .. ":" .. pr.base] = true
+		end
+	end
+	local function priority(pr: Pull): number
+		if not active(pr) then
+			return 0
+		end
+		return if pr.head and parents[repository(pr) .. ":" .. pr.head] then 1 else 2
+	end
+	local list = table.clone(items)
+	table.sort(list, function(a: Pull, b: Pull): boolean
+		local x, y = priority(a), priority(b)
+		if x ~= y then
+			return x > y
+		end
+		if x == 0 and a.changed ~= b.changed then
+			return (a.changed or 0) > (b.changed or 0)
+		end
+		if a.order ~= b.order then
+			return (a.order or 0) > (b.order or 0)
+		end
+		return key(a) < key(b)
+	end)
+	return list
+end
+
+function M.list(id: string): { Pull }
+	local row = read(id, true)
+	if #row.items > 0 then
+		return ordered(row.items)
+	end
+	local pr = branch(id)
+	return if pr and not row.hidden[key(pr)] then { pr } else {}
+end
 
 function M.linked(id: string): Pull?
-	return linked:get()[id]
+	return M.list(id)[1]
+end
+
+function M.contains(id: string, url: string): boolean
+	return find(M.list(id), url) ~= nil
+end
+
+-- The plugin still watches the checkout. Hide its copy while Slate is
+-- showing explicit links, or when that particular branch PR was removed.
+function M.suppress(id: string): boolean
+	local row = read(id, true)
+	if #row.items > 0 then
+		return true
+	end
+	if not next(row.hidden) then
+		return false
+	end
+	local pr = branch(id)
+	return pr == nil or row.hidden[key(pr)] == true
+end
+
+local clock = 0
+local function stamp(): number
+	clock = math.max(clock + 1, os.time() * 1000)
+	return clock
+end
+
+local revision: { [string]: number } = {}
+local function identity(id: string, pr: Pull): string
+	return id .. "|" .. key(pr)
+end
+
+local function invalidate(id: string, pr: Pull)
+	local k = identity(id, pr)
+	revision[k] = (revision[k] or 0) + 1
+end
+
+local function attach(id: string, pr: Pull, source: string, order: number)
+	local row = read(id, false)
+	local k = key(pr)
+	if row.hidden[k] and source ~= "manual" then
+		return
+	end
+	local items, hidden = table.clone(row.items), table.clone(row.hidden)
+	local old = find(items, k)
+	if old and source ~= "manual" then
+		return
+	end
+	if #items == 0 then
+		local auto = branch(id)
+		if auto and key(auto) ~= k and not hidden[key(auto)] and (source == "manual" or repository(auto) ~= repository(pr)) then
+			table.insert(items, auto)
+		end
+	end
+	invalidate(id, pr)
+	hidden[k] = nil
+	local entry = table.clone(pr)
+	entry.source = if old then items[old].source or source else source
+	entry.order = if old then items[old].order else order
+	entry.changed = if old and items[old].state == pr.state then items[old].changed else order
+	items[old or (#items + 1)] = entry
+	save(id, { items = items, hidden = hidden })
+end
+
+function M.unlink(id: string, pr: Pull)
+	local row = read(id, false)
+	local items, hidden = table.clone(row.items), table.clone(row.hidden)
+	local at = find(items, pr.url)
+	if at then
+		table.remove(items, at)
+	end
+	invalidate(id, pr)
+	hidden[key(pr)] = true
+	save(id, { items = items, hidden = hidden })
 end
 
 function M.repository(project: string?): string?
@@ -99,12 +283,6 @@ function M.reference(input: string, repo: string?): Pull?
 	return { url = url, number = n }
 end
 
-local function save(id: string, pr: Pull?)
-	local all = table.clone(linked:peek())
-	all[id] = pr
-	linked:set(all)
-end
-
 -- Only the exact repository and PR number can satisfy a lookup. A plugin's
 -- link-opening preference is independent of whether it can read GitHub.
 local function summary(pr: Pull, d: any): Pull?
@@ -120,12 +298,14 @@ local function summary(pr: Pull, d: any): Pull?
 	return {
 		url = pr.url,
 		number = pr.number,
+		head = d.headRefName or d.head,
+		base = d.baseRefName or d.base,
 		title = string.gsub(d.title, "[\r\n]+", " "),
 		state = if state == "open" and d.isDraft then "draft" else state,
 	}
 end
 
-function M.fetch(pr: Pull, session: string?, project: string?, done: (any) -> ())
+function M.fetch(pr: Pull, session: string?, project: string?, done: (any) -> (), refresh: boolean?)
 	local plugin = owner(true)
 	if not plugin then
 		done(nil)
@@ -133,6 +313,7 @@ function M.fetch(pr: Pull, session: string?, project: string?, done: (any) -> ()
 	end
 	local ok, req = pcall(ui.call, `plugin.{plugin}.github_call`, {
 		op = "pr",
+		refresh = refresh == true,
 		session = session,
 		project = if not session then project else nil,
 		url = pr.url,
@@ -194,47 +375,101 @@ function M.search(read: () -> (Pull?, string?, string?)): () -> (Pull?, boolean)
 end
 
 local checked: { [string]: number } = {}
-function M.refresh(id: string)
-	local pr = linked:peek()[id]
-	if not pr or os.time() - (checked[id] or 0) < 300 then
+local pending: { [string]: number } = {}
+local function update(id: string, pr: Pull, force: boolean)
+	local k = identity(id, pr)
+	local now = os.time()
+	if not force and (pending[k] or now - (checked[k] or 0) < 300) then
 		return
 	end
-	checked[id] = os.time()
+	invalidate(id, pr)
+	local version = revision[k]
+	pending[k], checked[k] = version, now
+	M.fetch(pr, id, nil, function(d: any)
+		if pending[k] == version then
+			pending[k] = nil
+		end
+		if revision[k] ~= version then
+			return
+		end
+		local found = summary(pr, d)
+		local row = read(id, false)
+		local at = find(row.items, pr.url)
+		if not found or not at then
+			return
+		end
+		local old = row.items[at]
+		if old.title == found.title and old.state == found.state and old.head == found.head and old.base == found.base then
+			return
+		end
+		found.order, found.source = old.order, old.source
+		found.changed = if old.state == found.state then old.changed else stamp()
+		local items = table.clone(row.items)
+		items[at] = found
+		save(id, { items = items, hidden = row.hidden })
+	end, force)
+end
+
+function M.refresh(id: string, force: boolean?)
+	for _, pr in read(id, false).items do
+		if pr.state ~= "merged" and (pr.state ~= "closed" or force or os.time() * 1000 - (pr.changed or 0) < 86400000) then
+			update(id, pr, force == true)
+		end
+	end
+end
+
+function M.link(id: string, pr: Pull)
+	checked[identity(id, pr)] = os.time()
+	attach(id, pr, "manual", stamp())
+end
+
+-- Always verify an automatic candidate or a transcript URL with GitHub.
+-- Only an explicit action may restore a dismissed link.
+function M.resolve(id: string, pr: Pull, manual: boolean, failed: (() -> ())?)
+	local row = read(id, false)
+	local k = identity(id, pr)
+	if not manual and (find(row.items, pr.url) or row.hidden[key(pr)] or pending[k]) then
+		return
+	end
+	invalidate(id, pr)
+	local version, order = revision[k], stamp()
+	pending[k] = version
 	lookup(pr, id, nil, function(found: Pull?)
-		local current = linked:peek()[id]
-		if found and current and current.url == found.url then
-			save(id, found)
+		if pending[k] == version then
+			pending[k] = nil
+		end
+		if revision[k] ~= version then
+			return
+		end
+		if found then
+			checked[k] = os.time()
+			attach(id, found, if manual then "manual" else "created", order)
+		elseif failed then
+			failed()
 		end
 	end)
 end
 
-function M.link(id: string, pr: Pull?)
-	checked[id] = if pr then os.time() else nil
-	save(id, pr)
-end
-
--- A draft can mention several PRs. Send all the links, and use the first
--- chip still in the message as the thread's primary reference.
+-- Only selected, verified chips in a successful send link the thread.
 function M.sent(id: string, atoms: { any })
-	local first: any = nil
+	local picks = {}
 	for _, a in atoms do
-		if a.data and a.data.kind == "pull_request" and (not first or a.from < first.from) then
-			first = a
+		if a.data and a.data.kind == "pull_request" and a.data.pull then
+			table.insert(picks, a)
 		end
 	end
-	if first then
-		local pr = M.reference(first.data.link, nil)
-		if pr and first.data.pull then
-			local verified = summary(pr, first.data.pull)
-			if verified then
-				M.link(id, verified)
-			end
+	table.sort(picks, function(a, b) return a.from < b.from end)
+	for _, a in picks do
+		local pr = M.reference(a.data.link, nil)
+		local verified = if pr then summary(pr, a.data.pull) else nil
+		if verified then
+			M.link(id, verified)
 		end
 	end
 end
 
-function M.open(id: string)
-	local pr = linked:peek()[id]
+function M.open(id: string, wanted: Pull?)
+	local pr = wanted or M.linked(id)
 	if not pr then
 		return
 	end
@@ -243,7 +478,70 @@ function M.open(id: string)
 	if not M.take({ id = id }, pr.url) then
 		require("@ds/links").outside(pr.url)
 	end
-	M.refresh(id)
+	if find(read(id, false).items, pr.url) then
+		update(id, pr, false)
+	end
+end
+
+-- A background chat has no mounted transcript. Follow its run status and
+-- the branch summaries already watched by the GitHub plugin. Do not attach
+-- a historical branch PR just because the sidebar mounted.
+function M.follow(sessions: any)
+	local prior: { [string]: any } = {}
+	local function sync()
+		local all = sessions:get()
+		if all.state ~= "ready" then
+			return
+		end
+		local next_state = {}
+		expected = {}
+		for _, chat in all.chats do
+			expected[chat.id] = chat.source_branch or chat.branch
+		end
+		for _, chat in all.chats do
+			local id = chat.id
+			local b = branch(id)
+			local running = chat.status == "working" or chat.status == "waiting" or chat.status == "connecting"
+			local last = prior[id]
+			local name = expected[id]
+			local fresh = b and active(b) and b.head and b.head == name
+			local current = if fresh and b then key(b) else nil
+			next_state[id] = { running = running, branch = name, open = current }
+			if last then
+				local ended = last.running and not running
+				local row = read(id, false)
+				if current and b and current ~= last.open and (running or ended or last.branch ~= name)
+					and #row.items > 0 and not row.hidden[current] and not find(row.items, b.url) then
+					attach(id, b, "created", stamp())
+				end
+				if ended and #row.items > 0 then
+					M.refresh(id, true)
+				end
+			end
+		end
+		prior = next_state
+	end
+	ui.effect(sync)
+	-- Limit background work even with a large collection of old chats.
+	ui.every(60000, function()
+		local now = sessions:peek()
+		if now.state ~= "ready" then
+			return
+		end
+		local budget = 3
+		for _, chat in now.chats do
+			for _, pr in read(chat.id, false).items do
+				local k = identity(chat.id, pr)
+				if active(pr) and not pending[k] and os.time() - (checked[k] or 0) >= 300 then
+					update(chat.id, pr, false)
+					budget -= 1
+					if budget == 0 then
+						return
+					end
+				end
+			end
+		end
+	end)
 end
 
 return M

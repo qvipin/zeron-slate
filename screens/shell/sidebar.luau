@@ -20,6 +20,7 @@ local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
 local Pulls = require("@app/screens/shell/plugin_links")
+Pulls.follow(sessions.now)
 
 export type Props = {
 	collapsed: State<boolean>,
@@ -444,12 +445,15 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			continue
 		end
 		local on_shelf = activity.shelf(c, status)
+		local prs = Pulls.list(c.id)
 		local rank = if act then activity.rank(c, on_shelf) else nil
 		table.insert(group.sessions, kept({
 			id = c.id,
 			title = c.title,
 			status = status :: any,
-			linked_pr = Pulls.linked(c.id),
+			linked_pr = prs[1],
+			other_prs = math.max(0, #prs - 1),
+			hide_auto_pr = #prs > 0 or Pulls.suppress(c.id),
 			-- A child asking for input can mask its parent's running status.
 			busy = c.status == "working" or c.status == "waiting" or c.status == "connecting",
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
@@ -1284,7 +1288,21 @@ local function menu_of(wanted: { string }): { any }?
 	end
 	local one = if #ids == 1 then chats[1] else nil
 	local side = one ~= nil and is_side(one.id)
-	local linked = if one then Pulls.linked(one.id) else nil
+	local links = if one then Pulls.list(one.id) else {}
+	local related = {}
+	if #links > 1 then
+		for _, pr in links do
+			local repo = string.match(pr.url, "github%.com/([^/]+/[^/]+)/") or ""
+			table.insert(related, {
+				label = `{repo}#{pr.number}`,
+				icon = "pull-request",
+				submenu = {
+					{ label = `Open PR #{pr.number}`, icon = "arrow-up-right", on_select = function() Pulls.open(ids[1], pr) end },
+					{ label = `Unlink PR #{pr.number}`, icon = "close", on_select = function() Pulls.unlink(ids[1], pr) end },
+				},
+			})
+		end
+	end
 	local pinned = all_in(ids, shared.places:peek().pinned)
 	local all: { any } = {
 		one ~= nil and {
@@ -1307,27 +1325,32 @@ local function menu_of(wanted: { string }): { any }?
 			icon = "copy",
 			submenu = copies_menu(one),
 		},
-		one ~= nil and linked ~= nil and {
-			label = `Open PR #{linked.number}`,
+		one ~= nil and #links == 1 and {
+			label = `Open PR #{links[1].number}`,
 			icon = "pull-request",
 			on_select = function()
-				Pulls.open(ids[1])
+				Pulls.open(ids[1], links[1])
 			end,
 		},
-		one ~= nil and {
-			label = if linked then "Change pull request…" else "Link pull request…",
+		one ~= nil and #links > 1 and {
+			label = `Pull requests ({#links})`,
 			icon = "pull-request",
+			submenu = related,
+		},
+		one ~= nil and {
+			label = if #links > 0 then "Link another pull request…" else "Link pull request…",
+			icon = if #links > 0 then "plus" else "pull-request",
 			on_select = function()
 				pr_chat:set(ids[1])
-				pr_input:set(if linked then linked.url else "")
+				pr_input:set("")
 				pr_open:set(true)
 			end,
 		},
-		one ~= nil and linked ~= nil and {
-			label = `Unlink PR #{linked.number}`,
+		one ~= nil and #links == 1 and {
+			label = `Unlink PR #{links[1].number}`,
 			icon = "close",
 			on_select = function()
-				Pulls.link(ids[1], nil)
+				Pulls.unlink(ids[1], links[1])
 			end,
 		},
 		not side and not activity.on:peek() and {
@@ -1703,6 +1726,17 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end,
 		on_archive = M.archive,
 		on_pr = Pulls.open,
+		pr_choices = function(id: string): { any }
+			local entries = {}
+			for _, pr in Pulls.list(id) do
+				table.insert(entries, {
+					label = `#{pr.number}  {pr.title or pr.url}`,
+					icon = if pr.state == "merged" then "git-merge" elseif pr.state == "closed" then "pull-request-closed" elseif pr.state == "draft" then "pull-request-draft" else "pull-request",
+					on_select = function() Pulls.open(id, pr) end,
+				})
+			end
+			return entries
+		end,
 		archived = shelf,
 		known = function(): { ds.SidebarProject }
 			return groups:get().list

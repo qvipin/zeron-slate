@@ -2,6 +2,7 @@
 -- debounces the input and decides when the match is safe to display.
 local pulls = require("@app/screens/shell/plugin_links") :: any
 local asked = ui.state("test_pr_asked", 0)
+local observed = ui.state("pr_test_states", {} :: { [string]: string })
 local pending: (() -> ())? = nil
 ui.command {
 	id = "deliver_pr",
@@ -25,7 +26,7 @@ pulls.fetch = function(pr: any, session: string?, project: string?, done: (any) 
 		elseif n == 406 then
 			done({ url = pr.url:gsub("/pull/", "/issues/"), number = n, title = "Issue only", state = "OPEN" })
 		else
-			done({ url = pr.url, number = n, title = `Change {n}`, state = if n == 43 then "MERGED" else "OPEN", isDraft = n == 42 })
+			done({ url = pr.url, number = n, title = `Change {n}`, state = observed:peek()[tostring(n)] or (if n == 43 then "MERGED" else "OPEN"), isDraft = n == 42, headRefName = `work-{n}`, baseRefName = "main" })
 		end
 	end
 	if n == 77 then
