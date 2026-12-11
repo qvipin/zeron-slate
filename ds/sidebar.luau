@@ -2397,7 +2397,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			shrink = 0,
 			opacity = function(): number
 				-- (Slate: a chat of a group being dragged, as its heading.)
-				return if dragged() then 0 elseif hold.gdrag:get() == list then GROUP_LIFTED else 1
+				return if dragged() then 0 elseif hold.gdrag:get() == (if list_now then list_now() else list) then GROUP_LIFTED else 1
 			end,
 			on_press = function(e)
 				grab_dy = e.local_y
@@ -3581,12 +3581,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return true
 				end,
 				write = function() end,
-				h = still(0),
-				o = still(0),
+				-- (Slate: in Activity shut till the drag nears the list's top;
+				-- elsewhere open as it starts, as Zeron's.)
+				h = if act_peek() then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
+				o = if act_peek() then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
 				present = true,
 				together = true,
 			};
-			(drag_zone :: any).opened = false
+			(drag_zone :: any).opened = not act_peek()
 			hold.frozen = table.clone(hold.grank)
 			drag:set(d)
 			gaps_changed()
@@ -3622,12 +3624,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return true
 				end,
 				write = function() end,
-				h = still(0),
-				o = still(0),
+				-- (Slate: in Activity shut till the drag nears the list's top;
+				-- elsewhere open as it starts, as Zeron's.)
+				h = if act_peek() then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
+				o = if act_peek() then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
 				present = true,
 				together = true,
 			};
-			(drag_zone :: any).opened = false
+			(drag_zone :: any).opened = not act_peek()
 			hold.frozen = table.clone(hold.grank)
 			hold.gdrag:set(id)
 			gaps_changed()
@@ -4210,6 +4214,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				return r
 			end
 			local ranks: { [string]: number } = {}
+			-- (Slate: a chat pinned or grouped since, from its menu or a key,
+			-- its old place in the list let go, after the build.)
+			local stale: { string } = {}
+			for cid in CHAT_AT:get() do
+				if placed[cid] ~= nil then
+					table.insert(stale, cid)
+				end
+			end
+			if #stale > 0 then
+				ui.after(0, function()
+					for _, cid in stale do
+						chat_at_set(cid, nil)
+					end
+				end)
+			end
 			for _, s in index:get().everything do
 				ranks[s.id] = rank_of(s)
 				if placed[s.id] == "pinned" or pinned_sec[placed[s.id] or ""] then
@@ -4278,9 +4297,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				type Block = { rank: number, n: number, s: Session?, sec: Section? }
 				local blocks: { Block } = {}
 				local placed_group: { [string]: boolean } = {}
-				-- (Each rank a hair under the one before it, so chats of the
-				-- same second still have a rank between them for a group let
-				-- go there.)
+				-- (Each rank a millisecond under the one before it, so chats of
+				-- the same second still have room between them for one let go
+				-- there, room enough to halve again and again.)
 				for i, s in all do
 					local sec = sec_by[placed[s.id] or ""]
 					local raw = ranks[s.id] or 0
@@ -4289,14 +4308,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						-- (Slate: with Order Custom, a chat moved where it was put;
 						-- while a drag is held, where it stood as it began.)
 						local held = if GROUP_ORDER:get() == "custom" then CHAT_AT:get()[s.id] else nil
-						local r = held or (raw - i * 1e-6)
+						local r = held or (raw - i * 1e-3)
 						if frozen and frozen[`s:{s.id}`] then
 							r = frozen[`s:{s.id}`]
 						end
 						table.insert(blocks, { rank = r, n = i, s = s })
 					elseif not placed_group[sec.id] then
 						placed_group[sec.id] = true
-						local r = raw - i * 1e-6
+						local r = raw - i * 1e-3
 						local m = gm[sec.id]
 						-- (With Order Custom, a group moved where it was put.)
 						if m and m.at and GROUP_ORDER:get() == "custom" then
@@ -5435,7 +5454,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- card, a rounded elbow off it to the card's first line, as T3 Code's
 	-- grouped rows hang (SidebarThreadRow's connector: the rail left out
 	-- past the last one).
-	local function on_rail(card: Node, last: () -> boolean, group: string?): Node
+	local function on_rail(card: Node, last: () -> boolean, group: () -> string?): Node
 		-- (Whether it's the group's last, kept as a plain value by an effect:
 		-- read in the drawing it would have the list's whole shape worked
 		-- out again mid-paint, every frame of a drag.)
@@ -5472,7 +5491,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					if not is_last:get() then
 						path = path:move(x, y - r):line(x, h)
 					end
-					c:stroke(path, hold.rail_ink(group), 1, { cap = "round", join = "round" })
+					c:stroke(path, hold.rail_ink(group()), 1, { cap = "round", join = "round" })
 				end,
 			},
 			card,
@@ -6455,7 +6474,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 					node = on_rail(node, function(): boolean
 						local cur = item_of(key)
 						return cur ~= nil and cur.last == true
-					end, it.place)
+					end, function(): string?
+						-- (Its group as it stands: moved to another, that one's.)
+						local cur = item_of(key)
+						return if cur then cur.place else nil
+					end)
 				end
 			elseif it.kind == "drop" then
 				node = drop_here(it.text :: string)
@@ -6731,6 +6754,13 @@ fn layer(input:LayerInput)->vec4<f32> {
 				end
 			end,
 			on_drag_leave = function(payload: any)
+				-- (Slate: gone from the list, nothing scrolls it or draws where
+				-- a drop would go.)
+				drag_y = nil
+				hold.chat_at = nil
+				if hold.gline:peek() ~= nil then
+					hold.gline:set(nil)
+				end
 				if payload.session then
 					set_over(nil)
 				elseif payload.group then
