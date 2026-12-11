@@ -830,6 +830,7 @@ local lightboxes = 0
 
 return ui.component(function(props: Props): Node
 	local TRAY_GAP, TRAY_TUCK = "zeron.space.tight", 40
+	local TRAY_LIFT = 0.5
 	local function tray_gap(): number
 		local _ = ui.theme.current:get()
 		return (ui.theme.get(TRAY_GAP) :: number?) or 6
@@ -2263,11 +2264,22 @@ return ui.component(function(props: Props): Node
 			on_resize = measure(footer_w, "w"),
 			relative = true,
 			h = 24,
+			-- (Slate: on the tray, its words' caps centred in the band between
+			-- the pill's drawn edge and the tray's (that edge stands a little
+			-- over the pill's box): the row half a point up, the band's height
+			-- kept. Measured over art, the room over the words and under them
+			-- alike.)
 			mt = function(): any
-				return if on_tray() then `${TRAY_GAP}` else "$space.2"
+				if on_tray() then
+					return ui.raw(((ui.theme.get(TRAY_GAP) :: number?) or 6) - TRAY_LIFT, "the words centred in the tray's band")
+				end
+				return "$space.2"
 			end :: any,
 			mb = function(): any
-				return if on_tray() then `${TRAY_GAP}` else 0
+				if on_tray() then
+					return ui.raw(((ui.theme.get(TRAY_GAP) :: number?) or 6) + TRAY_LIFT, "the band's height kept")
+				end
+				return 0
 			end :: any,
 			-- (Slate: its chips' glyphs and words on the line the pill's
 			-- controls stand on (its + and send, snug in): the chips' own
