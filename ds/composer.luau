@@ -829,19 +829,13 @@ fn fill(input: FillInput) -> vec4<f32> {
 local lightboxes = 0
 
 return ui.component(function(props: Props): Node
-	local TRAY_GAP = "zeron.space.tight"
-	-- (Slate: over art, the tray wraps the whole composer, the pill and the
-	-- footer under it, a step out from the pill on every side and its corner
-	-- the pill's own grown by that step, so their outlines follow each other
-	-- (Synara's frame) rather than the pill's round corners standing inside a
-	-- slab with a corner of its own. Its fill and blur are as they were.)
-	local function tray_out(): number
+	local TRAY_GAP, TRAY_TUCK = "zeron.space.tight", 40
+	local function tray_gap(): number
 		local _ = ui.theme.current:get()
-		return (ui.theme.get("space.1") :: number?) or 4
+		return (ui.theme.get(TRAY_GAP) :: number?) or 6
 	end
-	local function tray_radius(): number
-		local _ = ui.theme.current:get()
-		return control.nest("$zeron.composer.radius", -tray_out(), -1)
+	local function tray_h(): number
+		return CHIP_H + tray_gap() * 2 + TRAY_TUCK
 	end
 	local value = props.value
 	local running = props.running
@@ -2422,10 +2416,12 @@ return ui.component(function(props: Props): Node
 				absolute = true,
 				left = 0,
 				right = 0,
-				top = 0,
 				bottom = 0,
+				h = tray_h,
 				pointer_events = "none",
-				rounded = tray_radius,
+				rounded = "$zeron.composer.tray.radius",
+				rounded_tl = 0,
+				rounded_tr = 0,
 				bg = function(): string
 					return if material.see_through() then "$zeron.composer.tint" else "$zeron.composer.solid"
 				end,
@@ -2435,16 +2431,10 @@ return ui.component(function(props: Props): Node
 			}
 		end, {
 			absolute = true,
-			left = function(): any
-				return ui.raw(-tray_out(), "the tray's step out from the pill")
-			end :: any,
-			right = function(): any
-				return ui.raw(-tray_out(), "the tray's step out from the pill")
-			end :: any,
-			top = function(): any
-				return ui.raw(-tray_out(), "the tray's step out from the pill")
-			end :: any,
+			left = 0,
+			right = 0,
 			bottom = 0,
+			h = tray_h,
 			pointer_events = "none",
 			enter = { opacity = { 0, 1 }, duration = 220, ease = "out(3)" },
 			exit = { opacity = 0, duration = 160 },
