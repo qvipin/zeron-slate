@@ -93,3 +93,30 @@ test("Slate sections use the same settings in Activity and sidebar view options"
 	expect(app:has('#settings-search-results >> "Show archived chats"')).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
+
+test("Slate sections show aligned icons while folded and open", function()
+	local app = open()
+	app:set_state("activity_working_shelf", true)
+	app:command("sleep_a3")
+	app:frames(30)
+	local state = table.clone(app:state("sessions") :: any)
+	state.chats = table.clone(state.chats)
+	for i, c in state.chats do
+		if c.id == "b2" then
+			local earlier = table.clone(c)
+			earlier.updated = os.time() - 9 * 86400
+			state.chats[i] = earlier
+		end
+	end
+	app:set_state("sessions", state)
+	app:frames(40)
+	for _, title in { "Working", "Asleep", "Earlier", "Archived" } do
+		local header = `{SIDE} >> role:button "{title} 1"`
+		local icon = `{header} >> .section-icon`
+		expect(app:has(icon)).to_be(true)
+		expect(app:tree(icon)).to_contain("16x16")
+		click(app, header)
+		expect(app:has(`{SIDE} >> role:button "{title}" >> .section-icon`)).to_be(true)
+	end
+	expect(app:error()).to_be(nil)
+end)

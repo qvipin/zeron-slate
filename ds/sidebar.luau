@@ -370,6 +370,13 @@ local FEED_GLYPH = 16
 -- 36 tall, its project's icon, its title and its corner, nothing else.
 -- Working's stay cards (T3's isCard: active, pinned, working).
 local SLIM_H = 36
+-- Keep the same symbols in the list and its view menu.
+local SHELF_ICONS: { [string]: Icon.Name } = {
+	["ds.sidebar.working"] = "status-working",
+	["ds.sidebar.asleep"] = "moon",
+	["settings.archived.group.earlier"] = "clock-circle",
+	["ds.sidebar.archived"] = "archive-minimalistic",
+}
 local SLIM: { [string]: boolean } = { asleep = true, settled = true, archived = true }
 -- Slate: Activity's list motion, T3 Code's (Sidebar.motion.ts, motionTiming):
 -- 150 ms on CSS `ease-out`, a shelf's fold (its height and its ink together)
@@ -2731,7 +2738,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- A section's title (wide).
 	-- `open`: the section folds (a click on its title; folded, how many it
 	-- holds at its end). Its title brightens under the pointer, no caret.
-	local function section(title: Message, open: State<boolean>?, count: (() -> number)?, card: boolean?): Node
+	local function section(title: string, open: State<boolean>?, count: (() -> number)?, card: boolean?): Node
 		local foldable = open ~= nil
 		-- Collapsed, no title: a little space between its group and the last.
 		return ui.div(folds({
@@ -2741,7 +2748,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- (The shared section title, ds/session_row: on the sidebar's own
 			-- inset, fading with its rail.)
 			SessionRow.Section {
-				title = title,
+				title = locale.t(title),
+				icon = SHELF_ICONS[title],
 				open = if foldable then function(): boolean
 					return (open :: State<boolean>):get()
 				end else nil,
@@ -6620,7 +6628,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			end
 			if it.kind == "title" then
 				-- (Its title its message's key: the items are data.)
-				node = section(locale.t(it.title :: string), fold_switch(it.fold :: () -> Fold, it.open :: State<boolean>), function(): number
+				node = section(it.title :: string, fold_switch(it.fold :: () -> Fold, it.open :: State<boolean>), function(): number
 					return now().n or 0
 				end, act == true)
 			elseif it.kind == "own" then
@@ -7869,8 +7877,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- Keep both switches available even when a section is empty.
 			local sections = Menu.Group {
 				heading = "Sections",
-				toggle_row("status-working", locale.s("ds.sidebar.working"), working_pref()),
-				if details.archived then toggle_row("archive-minimalistic", locale.s("ds.sidebar.archived"), details.archived) else nil,
+				toggle_row(SHELF_ICONS["ds.sidebar.working"], locale.s("ds.sidebar.working"), working_pref()),
+				if details.archived then toggle_row(SHELF_ICONS["ds.sidebar.archived"], locale.s("ds.sidebar.archived"), details.archived) else nil,
 			}
 			-- Slate: how full a card is: all of it, compact (two lines) in your
 			-- folders, or compact everywhere.
