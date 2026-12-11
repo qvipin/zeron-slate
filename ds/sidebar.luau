@@ -7249,20 +7249,17 @@ fn layer(input:LayerInput)->vec4<f32> {
 		-- Each plan's share of the strip's width (the sidebar's, less its
 		-- insets and the gaps between), one line's worth: past what fits at
 		-- the narrowest that keeps its pill (a mark, the shortest pill and
-		-- "100%"), the rest go to the next line.
-		-- (Widths as drawn: the mark and its gap, "57%", " wk" (a week's
-		-- only), the shortest pill worth drawing and its gap, the gap between
-		-- plans.)
-		local MARK_W, WK_W, PILL_MIN, GAP_W = 14 + 6, 3 + 16, 10 + 6, 10
-		-- The percent's room: "100%" whole, "42.37%" with decimals (as any
-		-- plan shown needs, so their shares stay alike).
-		local function pct_w(): number
+		-- "100% used"), the rest go to the next line.
+		-- Keep the reading visible even when the bar has to shrink. Reserve
+		-- room for the longer suffix so switching modes keeps the same columns.
+		local MARK_W, PILL_MIN, GAP_W = 14 + 6, 10 + 6, 10
+		local function reading_w(): number
 			for _, u in uses() do
 				if string.find(usage_display.percent(u.used), ".", 1, true) then
-					return 40
+					return 76 -- 42.37% used
 				end
 			end
-			return 28
+			return 62 -- 100% used
 		end
 		local function share(): number
 			local n = #uses()
@@ -7273,20 +7270,12 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- (As many to a line as each keeps its pill: past that, the next
 			-- line, in the same columns. Too many and they'd fit only as a
 			-- mark and a percent, pills gone.)
-			local per_line = math.max(1, math.floor((room + GAP_W) / (MARK_W + pct_w() + PILL_MIN + GAP_W)))
-			local k = math.min(n, per_line)
+			local per_line = math.max(1, math.floor((room + GAP_W) / (MARK_W + reading_w() + PILL_MIN + GAP_W)))
+			local k = math.max(1, math.min(n, per_line))
 			return (room - GAP_W * (k - 1)) / k
 		end
-		-- The pill: what's left of a share after the mark and the words, up to
-		-- 96; none at all under 10 (the percent alone then).
-		-- Narrowing, "wk" goes first (a week's: no other window has one), then
-		-- the pill: the mark and percent stay.
-		local function bar_w(): number
-			local left = share() - MARK_W - pct_w() - 6
-			return if left >= 10 then math.min(left, 96) else 0
-		end
-		local function with_wk(): boolean
-			return share() >= MARK_W + pct_w() + PILL_MIN + WK_W
+		local function has_bar(): boolean
+			return share() >= MARK_W + reading_w() + PILL_MIN
 		end
 		usage = ui.show(function(): boolean
 			return usage_on:get() and #uses() > 0
@@ -7319,7 +7308,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 				-- (Its pill gone, too narrow: spread as the pills spread them, the
 				-- first on the left, the last on the right, the rest between.)
 				justify = function(): any
-					if bar_w() > 0 then
+					if has_bar() then
 						return "start"
 					end
 					local i, n = place()
@@ -7348,7 +7337,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					-- (Out of the row, gap and all, when too narrow. Not ui.show:
 					-- its wrapper doesn't grow, and the pill would get no width.)
 					hidden = function(): boolean
-						return bar_w() <= 0
+						return not has_bar()
 					end,
 					-- (The pill takes what the share leaves, up to 96: the fewer
 					-- plans, the longer; its percent right after it.)
@@ -7370,16 +7359,13 @@ fn layer(input:LayerInput)->vec4<f32> {
 						end,
 					},
 				},
-				ui.row {
+				ui.text {
+					function(): string
+						return usage_display.summary(week())
+					end,
 					shrink = 0,
-					gap = 3,
-					items = "center",
-					ui.text { function(): string
-						return usage_display.percent(week())
-					end, text_size = "$font.size.xs", color = "$text.secondary" },
-					ui.show(function(): boolean
-						return now:get().wk and with_wk()
-					end, ui.text { "wk", text_size = "$font.size.xs", color = "$text.tertiary" }),
+					text_size = "$font.size.xs",
+					color = "$text.secondary",
 				},
 			}
 		end, {
