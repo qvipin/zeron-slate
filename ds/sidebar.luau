@@ -5115,12 +5115,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- sessions go back to their groups). Folded, how many it holds.
 	-- (`now`: the section as it stands, and how many it holds; the row is
 	-- the section's for as long as it is there, renamed or refilled.)
-	-- Slate: a group of yours heading its chats in Activity's list, as T3
-	-- Code's thread group heading (SidebarThreadGroup): its chevron (on the
-	-- rail its chats hang off), its name, a dot for the most pressing of
-	-- them while it's folded, how many it holds; under the pointer its "…"
-	-- (rename, archive all, ungroup: its chats stay in the list). A click
-	-- folds it.
+	-- Slate: a group of yours heading its chats in Activity's list: its
+	-- folder (its chevron under the pointer; the rail its chats hang off
+	-- coming down from it), its name, its pin if pinned; under the pointer
+	-- its "…" (rename, pin, archive all, ungroup: its chats stay in the
+	-- list). A click folds it.
 	local function group_title(id: string, now: () -> (Section, { Session })): Node
 		local function sec_now(): Section
 			local sec = now()
@@ -5240,12 +5239,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				}
 			end,
 		}, "menu"))
-		local function dot(): string
-			if open() then
-				return ""
-			end
-			return pressing(chats()) or ""
-		end
 		return ui.column {
 			w_full = true,
 			h = GROUP_ROOM + GROUP_HEAD,
@@ -5442,12 +5435,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						weight = "$font.weight.medium",
 						color = "$text.primary",
 					},
-					ui.presence(dot, function(kind: string): Node
-						if kind == "" then
-							return ui.div {}
-						end
-						return ui.div { shrink = 0, status.StatusDot { kind = kind :: status.Kind, size = 6 } }
-					end),
 					ui.div { grow = 1 },
 				}),
 				-- Slate: pinned, its pin at the row's end (under the pointer, its
