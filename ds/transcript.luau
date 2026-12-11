@@ -826,10 +826,12 @@ end
 -- each a text and a tool (ademark's A11 thread), otherwise built all its
 -- blocks' rows, texts and tools, every time it opened, though its end alone
 -- shows. Only a reply of more than LONG_REPLY blocks, or one being written.
-local RUN = 32
-local RUN_MOST = 64
-local RUN_OVERSCAN = 600
-local LONG_REPLY = 48
+-- (Zeron 0.3.30: smaller runs, a wider reach, and windowing from a dozen
+-- blocks, for 120 Hz scrolling with no dropped frames.)
+local RUN = 8
+local RUN_MOST = 8
+local RUN_OVERSCAN = 800
+local LONG_REPLY = 12
 -- How much of a long reply's end is built as it's first made, before the
 -- view has said what's near it (its runs' heights, kept or guessed, from its
 -- end): the view a transcript opens on, at its end, and RUN_OVERSCAN past
@@ -929,8 +931,10 @@ local function aside_blocks(id: string): { Block }
 	return if ok and type(list) == "table" then list else {}
 end
 
--- (`aside`: the reply's blocks are the host's, its runs said by its row.)
-local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?): Node
+-- (`aside`: the reply's blocks are the host's, its runs said by its row.
+-- `sub_key`: a run's own blocks, windowed in turn, keyed under the run
+-- (Zeron 0.3.30).)
+local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?, sub_key: string?): Node
 	local function block(b: Block, brow: State<Block>): Node
 		if b.kind == "tools" or b.kind == "work" then
 			return Activity {
@@ -1062,7 +1066,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 			return aside_blocks(m.id)
 		end
 	end
-	if not view or (not aside and #(m.blocks or {}) <= LONG_REPLY and not m.streaming) then
+	if not view or (not aside and not sub_key and #(m.blocks or {}) <= LONG_REPLY and not m.streaming) then
 		return ui.each(ui.computed(list), function(b: Block, _i: number, brow: State<Block>): Node
 			return block(b, brow)
 		end, { key = key, w_full = true, gap = "$space.3" })
@@ -1153,15 +1157,19 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		end
 		made = now_made
 		reach = {}
-		local list_el = w.view:peek()
-		local opening = (if list_el and list_el.height and list_el.height > 0 then list_el.height else OPENING_VIEW) + RUN_OVERSCAN
-		local h = 0
-		for i = #out, 1, -1 do
-			if h > opening then
-				break
+		local fill_end = not sub_key or (w.at_end ~= nil and w.at_end:peek() == true)
+		if fill_end then
+			local list_el = w.view:peek()
+			local opening = (if list_el and list_el.height and list_el.height > 0 then list_el.height else OPENING_VIEW) + RUN_OVERSCAN
+			local h = 0
+			for i = #out, 1, -1 do
+				if h > opening then
+					break
+				end
+				reach[out[i].key] = true
+				local rk = if sub_key then `{m.id}:sub:{out[i].key}` else `{m.id}:{out[i].key}`
+				h += RUN_HEIGHTS.get(rk) or guess_of(out[i])
 			end
-			reach[out[i].key] = true
-			h += RUN_HEIGHTS.get(`{m.id}:{out[i].key}`) or guess_of(out[i])
 		end
 		return out
 	end)
@@ -1183,7 +1191,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		end
 	end)
 	return ui.each(runs, function(run: Run, _i: number, row: State<any>): Node
-		local k = `{m.id}:{run.key}`
+		local k = if sub_key then `{m.id}:sub:{run.key}` else `{m.id}:{run.key}`
 		local was_near = RUN_NEAR.get(k)
 		-- Built if it was when last judged (a reply opened again where it was
 		-- read), and if it's near the reply's end (where a transcript opens,
@@ -1295,9 +1303,13 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		-- (Its blocks, made only once it's near: a component's body runs as it
 		-- mounts, so a run held away from the view asks for none of them.)
 		local Blocks = ui.component(function(_: {}): Node
+			if aside then
+				return blocks_of(function(): { Block }
+					return blocks_in(row:get())
+				end, m, now, draft, view, false, run.key)
+			end
 			return ui.each(ui.computed(function(): { Block }
-				local r = row:get()
-				return if aside then blocks_in(r) else r.blocks
+				return row:get().blocks
 			end), function(b: Block, _j: number, brow: State<Block>): Node
 				return block(b, brow)
 			end, { key = key, w_full = true, gap = "$space.3" })
@@ -1336,7 +1348,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 					return
 				end
 				held:set(size.h)
-				if not back or (w.at_end and w.at_end:peek()) then
+				if aside or not back or (w.at_end and w.at_end:peek()) then
 					return
 				end
 				-- Above the view's top (it came in from there): the view moves
