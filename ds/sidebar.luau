@@ -416,8 +416,11 @@ local LINE_INSET, LINE_RING = 4, 8
 -- Slate: how far under a group heading's middle its rail starts (its
 -- folder's foot and a little room).
 local RAIL_UNDER = 10
--- Slate: a group heading's folder, a tile wide.
+-- Slate: a group heading's folder, a tile wide; and how far in a grouped
+-- card its words start (its tile on its group's name's line, the loose
+-- cards' words': GROUP_INDENT + GROUPED_TOP, as TOP + a tile + its gap).
 local GROUP_GLYPH = 16
+local GROUPED_TOP = 8
 -- Slate: Activity's place to pin while a chat or group is dragged and none
 -- is pinned: a card's width at the list's top, this tall.
 local PIN_DROP = 40
@@ -2292,7 +2295,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				elseif feed then
 					-- (Slate: Activity's words on the top level's line, past
 					-- its card's inset and ring, no slot before them.)
-					return TOP - (CARD_INSET + CARD_RING) - EDGE - words_inset()
+					-- (In one of your groups, a step less inside its card: its
+					-- tile on its group's name's line, the loose cards' words'.)
+					return (if place and place.grouped then GROUPED_TOP else TOP) - (CARD_INSET + CARD_RING) - EDGE - words_inset()
 				elseif string.sub(list, 1, 8) == "project:" then
 					return chat_indent() + NUDGE
 				end
@@ -5280,7 +5285,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							w = GROUP_GLYPH,
 							h = GROUP_GLYPH,
 							shrink = 0,
-							mr = ui.raw(GROUP_INDENT - GROUP_GLYPH - 8, "the name on its chats' tiles' line"),
+							mr = ui.raw(GROUP_INDENT + GROUPED_TOP - TOP - GROUP_GLYPH - 8, "the name on the loose cards' words' line, its chats' tiles'"),
 							items = "center",
 							justify = "center",
 							color = "$text.tertiary",
@@ -5364,7 +5369,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					shrink = 0,
 					-- (Its name on its chats' tiles' line, GROUP_INDENT + TOP in,
 					-- the row's gap counted.)
-					mr = ui.raw(GROUP_INDENT - GROUP_GLYPH - 8, "the name on its chats' tiles' line"),
+					mr = ui.raw(GROUP_INDENT + GROUPED_TOP - TOP - GROUP_GLYPH - 8, "the name on the loose cards' words' line, its chats' tiles'"),
 					items = "center",
 					justify = "center",
 					color = function(): string
