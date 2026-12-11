@@ -853,6 +853,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			if #ids > 0 or not prune or #sec.sessions == 0 then
 				table.insert(sections, { id = sec.id, name = sec.name, sessions = ids })
+			elseif GROUP_META:peek()[sec.id] then
+				-- (Its own place in the list goes with it.)
+				meta_set(sec.id, nil)
 			end
 		end
 		places:set({ pinned = pinned, sections = sections })
@@ -1121,7 +1124,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- and the drag begun and ended (where the place to pin is to hand).
 		gdrag: State<string?>,
 		gline: State<number?>,
-		land: { pin: number?, at: number? }?,
+		land: { pin: boolean?, before: string?, after: string?, at: number? }?,
 		grank: { [string]: number },
 		gpend: string?,
 		gstart: (id: string) -> (),
@@ -4066,16 +4069,32 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				type Block = { rank: number, n: number, s: Session?, sec: Section? }
 				local blocks: { Block } = {}
 				local placed_group: { [string]: boolean } = {}
+				-- (Each rank a hair under the one before it, so chats of the
+				-- same second still have a rank between them for a group let
+				-- go there.)
 				for i, s in all do
 					local sec = sec_by[placed[s.id] or ""]
+					local raw = ranks[s.id] or 0
 					if not sec then
-						table.insert(blocks, { rank = ranks[s.id] or 0, n = i, s = s })
+						table.insert(blocks, { rank = raw - i * 1e-6, n = i, s = s })
 					elseif not placed_group[sec.id] then
 						placed_group[sec.id] = true
-						local r = ranks[s.id] or 0
+						local r = raw - i * 1e-6
 						local m = gm[sec.id]
-						if m and m.at and m.since and r <= m.since then
-							r = m.at
+						if m and m.at and m.since then
+							if raw <= m.since then
+								r = m.at
+							else
+								-- (A chat of it moved since: it rides with its newest
+								-- from now on, its held place let go, after the build.)
+								local id, since = sec.id, m.since
+								ui.after(0, function()
+									local now = GROUP_META:peek()[id]
+									if now and now.since == since then
+										meta_set(id, nil)
+									end
+								end)
+							end
 						end
 						table.insert(blocks, { rank = r, n = i, sec = sec })
 					end
@@ -4515,8 +4534,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local pins: { B } = {}
 		local list: { B } = {}
 		local pinned_chats: B? = nil
-		-- (The place to pin's foot, while it shows.)
+		-- (The place to pin's foot, while it shows; its own block.)
 		local zone_to: number? = nil
+		local own: B? = nil
 		local cur: B? = nil
 		local top = 0
 		for i, it in sh.items do
@@ -4528,6 +4548,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				cur = b
 				if sid ~= moving then
 					table.insert(if b.pin then pins else list, b)
+				else
+					own = b
 				end
 			elseif it.grouped and cur and it.place == cur.id then
 				(cur :: B).to = top + h;
@@ -4538,7 +4560,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			elseif it.place == "pinned" then
 				pinned_chats = { pin = true, from = zone_to or 0, to = top + h, head = 0, tail = tail }
 				cur = nil
-			elseif it.kind == "session" and it.place == "regular" then
+			elseif it.kind == "session" and it.place == "regular" and hold.grank[it.key] ~= nil then
+				-- (The list's own chats; a shelf's, though theirs say
+				-- "regular" too, aren't where a group goes.)
 				local b: B = { pin = false, from = top, to = top + h, rank = hold.grank[it.key], head = 0, tail = tail }
 				cur = b
 				table.insert(list, b)
@@ -4558,19 +4582,25 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return nil
 		end
 		local line: number? = nil
-		local land: { pin: number?, at: number? }? = nil
+		local land: { pin: boolean?, before: string?, after: string?, at: number? }? = nil
 		local pin_to = if pinned_chats then pinned_chats.to else nil
-		if zone_to and cy < zone_to then
-			-- (The place to pin shows where it goes.)
-			land = { pin = 1 }
+		if own and cy >= (own :: B).from and cy < (own :: B).to then
+			-- (Over its own place: let go there, nothing moves.)
+			land = nil
+		elseif zone_to and cy < zone_to then
+			-- (The place to pin shows where it goes: the first pinned.)
+			land = { pin = true }
 		elseif pin_to and cy < pin_to then
-			land, line = { pin = 1 }, between(pinned_chats, pins[1] or list[1])
+			land, line = { pin = true }, between(pinned_chats, pins[1] or list[1])
 		elseif #pins > 0 and cy < pins[#pins].to then
 			for k, b in pins do
 				if cy < b.to then
+					-- (By the pinned group it goes before or after: those a
+					-- filter hides keep their places round it.)
 					local at = if cy < (b.from + b.to) / 2 then k else k + 1
-					land = { pin = at }
-					line = between(pins[at - 1] or pinned_chats, pins[at] or list[1])
+					local after, before = pins[at - 1], pins[at]
+					land = { pin = true, before = if before then before.id else nil, after = if before == nil and after then after.id else nil }
+					line = between(after or pinned_chats, before or list[1])
 					break
 				end
 			end
@@ -4615,7 +4645,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			table.sort(order, function(a: string, b: string): boolean
 				return (gm[a].pin :: number) < (gm[b].pin :: number)
 			end)
-			table.insert(order, math.clamp(land.pin :: number, 1, #order + 1), id)
+			local at = 1
+			if land.before then
+				at = table.find(order, land.before) or 1
+			elseif land.after then
+				at = (table.find(order, land.after) or #order) + 1
+			end
+			table.insert(order, at, id)
 			local all = table.clone(gm)
 			for k, sid in order do
 				all[sid] = { pin = k }
@@ -4846,9 +4882,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							end
 						end)
 					end)(),
-					-- (T3's "Ungroup threads": the group goes, its chats stay.)
+					-- (T3's "Ungroup threads": the group goes, its chats stay;
+					-- its place in the list with it.)
 					menu_item("close", "Ungroup", function()
 						menu_open:set(false)
+						meta_set(id, nil)
 						sections_edit(function(all: { Section }): { Section }
 							local kept: { Section } = {}
 							for _, other in all do
@@ -6348,6 +6386,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 				elseif payload.group then
 					hold.land = nil
 					hold.gline:set(nil)
+					set_over(nil)
 				end
 			end,
 			on_drop = function(payload: any, e)
@@ -7315,7 +7354,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 	-- it.
 	local SCROLL_BAND, SCROLL_MAX = 48, 12
 	local function step_scroll(): boolean
-		if drag:peek() == nil and not held:peek() then
+		if drag:peek() == nil and not held:peek() and hold.gdrag:peek() == nil then
 			return false
 		end
 		local view = list_view:peek()
@@ -7342,13 +7381,15 @@ fn layer(input:LayerInput)->vec4<f32> {
 			list_offset:set(to)
 			if drag:peek() and live.shape then
 				hover_at(live.shape :: Shape, live.heights, view_y, y)
+			elseif hold.gdrag:peek() and live.shape then
+				hold.gover(live.shape :: Shape, live.heights, view_y, y)
 			end
 		end
 		return true
 	end
 	-- (A timer while something is dragged; it stops itself as the drag ends.)
 	ui.effect(function()
-		if drag:get() ~= nil or held:get() then
+		if drag:get() ~= nil or held:get() or hold.gdrag:get() ~= nil then
 			ui.every(16, step_scroll)
 		end
 	end)
