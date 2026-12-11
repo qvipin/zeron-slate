@@ -440,6 +440,11 @@ local GROUP_META = ui.persist("slate_group_meta", {} :: { [string]: GroupMeta })
 -- till a chat of it moves again); "custom", a chat or group moved staying
 -- where it was put (the rest by activity round them).
 local GROUP_ORDER = ui.persist("slate_group_order", "recent")
+-- Slate: Activity's cards compact (the view menu's Compact): two lines, its
+-- project's tile and its title, then where it runs and its marks, as a
+-- chat's row in Zeron's own list.
+local ACT_COMPACT = ui.persist("slate_activity_compact", false)
+local FEED_COMPACT = FEED_PAD * 2 + FEED_LINE
 -- Slate: with Order Custom, where each chat moved in Activity's list was
 -- put (the rank it was let go at, by its id).
 local CHAT_AT = ui.persist("slate_chat_at", {} :: { [string]: number })
@@ -1111,6 +1116,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		if feed and slim then
 			return SLIM_H
 		elseif feed then
+			if ACT_COMPACT:get() then
+				return FEED_COMPACT + (if feed_foot(s) then FEED_GAP + FEED_FOOT else 0)
+			end
 			return if feed_foot(s) then FEED_TALL else FEED_SHORT
 		end
 		if compact:get() or detail(s, by) == "" then
@@ -2087,13 +2095,27 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					corner_of("$text.secondary", true),
 				},
 			}
+			-- Slate: compact, its title on its first line, after its project's
+			-- tile, its pin and its corner at its end (the meta line's own,
+			-- kept its gap to its action as there).
+			local head_corner_w = ui.use_state(0)
 			local head = ui.row {
 				w_full = true,
 				h = FEED_LINE,
-				mt = ui.raw(FEED_TITLE_GAP, "T3's room above a card's title"),
+				mt = function(): any
+					return if ACT_COMPACT:get() then 0 else ui.raw(FEED_TITLE_GAP, "T3's room above a card's title")
+				end :: any,
 				pr = "$space.2",
 				gap = "$zeron.space.tight",
 				items = "center",
+				ui.show(function(): boolean
+					return ACT_COMPACT:get() and details.project_icon:get() and project_of(s.id) ~= nil
+				end, function(): Node
+					return ui.presence(function(): string
+						local p = project_of(s.id)
+						return if p then p.id else ""
+					end, tile_now, { shrink = 0, y = OPTICAL })
+				end),
 				title,
 				-- Slate: the harness's mark, at the title's end while the card has
 				-- no third line to hold it (the title gives way before it), where
@@ -2106,6 +2128,31 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- nudge.)
 					y = 0,
 					agent(s, strong, cur),
+				}),
+				ui.show(function(): boolean
+					return ACT_COMPACT:get() and pinned()
+				end, ui.div {
+					shrink = 0,
+					y = FIGURES_Y,
+					x = function(): number
+						if not (hovered:get() and jump() == nil) then
+							return 0
+						end
+						return head_corner_w:get() - ((ui.theme.get("zeron.icon_button.glyph.sm") :: number?) or 14)
+					end,
+					color = "$text.tertiary",
+					Icon { name = "pin", size = 12 },
+				}),
+				ui.show(function(): boolean
+					return ACT_COMPACT:get()
+				end, ui.div {
+					shrink = 0,
+					on_resize = function(size: { w: number, h: number })
+						if math.abs(size.w - head_corner_w:peek()) >= 0.25 then
+							head_corner_w:set(size.w)
+						end
+					end,
+					corner_of("$text.secondary", true),
 				}),
 			}
 			-- (Each text gives way as the line crowds, and keeps no more than it
@@ -2199,7 +2246,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					local st = cur().status
 					return if not strong() and st ~= nil and UNDER_WAY[st] and not hovered:get() and not editing() then 0.7 else 1
 				end,
-				meta,
+				ui.show(function(): boolean
+					return not ACT_COMPACT:get()
+				end, meta),
 				head,
 				foot,
 			}
@@ -7771,6 +7820,15 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- organize or sort by, and Activity's own settings are Settings →
 			-- Activity's.
 			-- (Compact isn't offered: Activity's rows keep their own heights.)
+			-- Slate: Activity's cards compact, two lines each.
+			table.insert(
+				show_rows,
+				menu_row("list", "Compact", function(): boolean
+					return ACT_COMPACT:get()
+				end, function()
+					ACT_COMPACT:set(not ACT_COMPACT:peek())
+				end)
+			)
 			-- Slate: how the list is ordered: by activity, or where you put
 			-- things.
 			local order_rows: { Node } = { heading = "Order" } :: any
