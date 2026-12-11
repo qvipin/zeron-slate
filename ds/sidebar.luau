@@ -4636,22 +4636,29 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end
 						return ui.div { shrink = 0, status.StatusDot { kind = kind :: status.Kind, size = 6 } }
 					end),
-					ui.text {
-						function(): string
-							return tostring(#chats())
-						end,
-						shrink = 0,
-						text_size = "$font.size.xs",
-						color = "$text.tertiary",
-						tabular = true,
-					},
 					ui.div { grow = 1 },
 				}),
+				-- Slate: how many it holds at the row's end, as Activity's shelves
+				-- count theirs (Archived's: its size and ink), on the cards'
+				-- times' column; under the pointer its "…" in its place.
+				ui.show(function(): boolean
+					return not hovered:get() and not menu_open:get() and not editing()
+				end, ui.row {
+					shrink = 0,
+					hint(function(): string
+						return tostring(#chats())
+					end, "$text.secondary", "$font.size.sm"),
+				}),
 				-- (Its "…", the popover's own anchor, under the pointer or while
-				-- its menu is open.)
+				-- its menu is open: its dots ending where the count does, the
+				-- button's own inset taken back. Measured.)
 				ui.show(function(): boolean
 					return (hovered:get() or menu_open:get()) and not editing()
-				end, menu),
+				end, ui.div {
+					shrink = 0,
+					mr = ui.raw(-5.5, "the dots' end on the count's, the button's inset taken back"),
+					menu,
+				}),
 			},
 		}
 	end
