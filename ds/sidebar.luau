@@ -65,6 +65,7 @@ export type Session = {
 	id: string,
 	title: string,
 	status: status.Kind?,
+	busy: boolean?,
 	-- When it last moved: a time (`os.time()` seconds, shown compactly: 5m,
 	-- 3h, 1d, 2w), or text as it should read.
 	time: (number | string)?,
@@ -297,10 +298,10 @@ local FOOT = 46
 -- toggle from the bar, kept).
 local USAGE_H = 36
 local usage_on = ui.persist("slate_sidebar_usage", true)
--- Slate: whether Activity's chats under way fold into Working (on), or stay
--- where they stand in the list, their corner saying they're at work (off).
--- Zeron's own preference (Settings → Activity, and the view menu here),
--- which Slate turns off once, as T3 Code keeps working chats in place.
+-- Keep pins in this module so existing folder preferences survive upgrades.
+type GroupMeta = { pin: number?, at: number?, since: number? }
+local GROUP_META = ui.persist("slate_group_meta", {} :: { [string]: GroupMeta })
+-- Activity collects working chats only when requested.
 local working_shelf = ui.persist("slate_sidebar_working_shelf", false)
 -- (Zeron's idle-archive interval, Settings → Activity's: its sweep runs only
 -- while Activity is on.)
@@ -318,6 +319,10 @@ do
 			moved:set(true)
 		end
 		working_shelf = activity.working_shelf
+		activity.set_group_pin_reader(function(id: string): boolean
+			local meta = GROUP_META:peek()[id]
+			return meta ~= nil and meta.pin ~= nil
+		end)
 		archive_after = activity.archive_after
 		shell_activity = activity.on
 	end
@@ -427,14 +432,6 @@ local PIN_DROP = 40
 -- Slate: how near the list's top a drag comes before the place to pin
 -- opens; and how far past its foot it goes again before it shuts.
 local PIN_NEAR, PIN_LEAVE = 28, 16
--- Slate: where each of your groups stands in Activity's list (this
--- device's own; by the group's id). `pin`: pinned, its order among the
--- pinned groups (under the pinned chats, always there). Else `at`: the
--- rank it was let go at among the list's chats and groups, held there
--- from `since` till one of its chats moves again (then it rides with its
--- newest, as a group does that was never moved).
-type GroupMeta = { pin: number?, at: number?, since: number? }
-local GROUP_META = ui.persist("slate_group_meta", {} :: { [string]: GroupMeta })
 -- Slate: how Activity orders the list (the view menu's Order): "recent",
 -- by activity (a group where its newest chat stands, one moved held there
 -- till a chat of it moves again); "custom", a chat or group moved staying
@@ -3726,10 +3723,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		for key, r in hold.frozen or hold.grank do
 			local cid = string.match(key, "^s:(.+)$")
 			local gid = string.match(key, "^agroup:(.+)$")
-			if cid and chats[cid] == nil then
+			if cid and chats[cid] ~= r then
 				chats[cid] = r
 				changed = true
-			elseif gid and (metas[gid] == nil or (metas[gid].at == nil and metas[gid].pin == nil)) then
+			elseif gid and (metas[gid] == nil or (metas[gid].at ~= r and metas[gid].pin == nil)) then
 				metas[gid] = { at = r, since = os.time() }
 				changed = true
 			end
@@ -3900,6 +3897,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- step in, on its group's rail), and a group's heading's chats.
 		grouped: boolean?,
 		members: { Session }?,
+		shelf: boolean?,
 	}
 	type Shape = { items: { Item }, at: { [string]: number }, counts: { [string]: number } }
 	-- Slate: the rank a chat under way holds in Activity's list while it
@@ -3921,7 +3919,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local gap_after = list_gap()
 		-- (Slate: the Activity view's rows are its cards, their own height.)
 		local feed = act == true and not railed()
+		local on_shelf = false
 		local function add(it: Item)
+			it.shelf = on_shelf
 			table.insert(items, it)
 		end
 		local function gap_rows(list: string, index: number, chain: { Fold }, place: string)
@@ -4405,7 +4405,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return a.n < b.n
 				end)
 				hold.grank = {}
+				-- Repeated midpoint drops can exhaust the precision of a timestamp.
+				-- Space the sorted drag targets before finding a midpoint. Only a
+				-- committed custom drop saves the adjusted ranks via snapshot().
+				local previous = math.huge
 				for _, b in blocks do
+					if previous - b.rank < 1e-5 then
+						b.rank = previous - 1e-3
+					end
+					previous = b.rank
 					local sec = b.sec
 					if b.s then
 						hold.grank[`s:{b.s.id}`] = b.rank
@@ -4478,6 +4486,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return 0
 				end })
 			end
+			-- Status shelves are computed from the chats. A drop here cannot
+			-- change that status and must leave the chat in its folder.
+			on_shelf = true
 			for _, one in shelves do
 				if #one.sessions > 0 then
 					local key = one.key
@@ -4836,6 +4847,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local function to_list()
 			if custom_chat then
 				local at, line = hold.chat_land(sh, heights, cy, (moving_chat :: Drag).id)
+				if at == nil then
+					set_over(nil)
+					return
+				end
 				hold.chat_at = at
 				if hold.gline:peek() ~= line then
 					hold.gline:set(line)
@@ -4880,12 +4895,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			set_over(nil)
 			return
 		end
-		if it.place == "regular" and (it.kind ~= "session" or hold.grank[it.key] ~= nil or not custom_chat) then
-			to_list()
-			return
-		end
 		if it.place == "regular" then
-			set_over({ list = "regular", index = 0 })
+			if it.shelf then
+				set_over(nil)
+			else
+				to_list()
+			end
 			return
 		end
 		local list = it.place
@@ -4932,12 +4947,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local pinned_chats: B? = nil
 		-- (The place to pin's foot, while it shows; its own block.)
 		local zone_to: number? = nil
+		local over_shelf = false
 		local own: B? = nil
 		local cur: B? = nil
 		local top = 0
 		for i, it in sh.items do
 			local h = heights[i] or 0
 			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP + (if it.grouped and it.last then GROUP_ROOM else 0) else 0
+			if it.shelf and cy >= top and cy < top + h then
+				over_shelf = true
+			end
 			if it.kind == "agroup" then
 				local sid = (it.sec :: Section).id
 				local b: B = { id = sid, pin = gm[sid] ~= nil and gm[sid].pin ~= nil, from = top, to = top + h, rank = hold.grank[it.key], head = GROUP_ROOM, tail = 0 }
@@ -4980,7 +4999,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local line: number? = nil
 		local land: { pin: boolean?, before: string?, after: string?, at: number? }? = nil
 		local pin_to = if pinned_chats then pinned_chats.to else nil
-		if own and cy >= (own :: B).from and cy < (own :: B).to then
+		if over_shelf or (own and cy >= (own :: B).from and cy < (own :: B).to) then
 			-- (Over its own place: let go there, nothing moves.)
 			land = nil
 		elseif zone_to and cy < zone_to then
@@ -5162,6 +5181,37 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function menu_item(icon: Icon.Name, name: string, pick: () -> (), danger: boolean?): Node
 		return Menu.Row { icon = icon, label = name, danger = danger, role = "menuitem", on_click = pick }
 	end
+	-- A group can change while its menu is open. Check the current rows
+	-- together before archiving any of them, then use that fixed list.
+	local function archive_all(ids: () -> { string }, menu_open: State<boolean>): Node
+		local function blocked(members: { string }): boolean
+			local current = index:peek().by_id
+			for _, id in members do
+				local s = current[id]
+				if not s or s.busy or UNDER_WAY[s.status or ""] then
+					return true
+				end
+			end
+			return #members == 0 or props.on_archive == nil
+		end
+		return Menu.Row {
+			icon = "archive-minimalistic",
+			label = locale.s("ds.sidebar.archive_all"),
+			role = "menuitem",
+			disabled = blocked(ids()),
+			on_click = function()
+				local members = ids()
+				local archive = props.on_archive
+				menu_open:set(false)
+				if not archive or blocked(members) then
+					return
+				end
+				for _, id in members do
+					archive(id)
+				end
+			end,
+		}
+	end
 	-- A dragged thing's card: the menus' glass, a row's height.
 	local function lifted(h: number, ...: Node): Node
 		local card: ContainerProps = {
@@ -5259,16 +5309,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						name:set(sec_now().name)
 						renaming:set(id)
 					end),
-					-- (The chats it shows, as its count says: not those pinned,
-					-- shelved or narrowed away.)
-					menu_item("archive-minimalistic", locale.s("ds.sidebar.archive_all"), function()
-						menu_open:set(false)
-						if props.on_archive then
-							for _, chat in chats() do
-								props.on_archive(chat.id)
-							end
+					archive_all(function(): { string }
+						local ids = {}
+						for _, chat in chats() do
+							table.insert(ids, chat.id)
 						end
-					end),
+						return ids
+					end, menu_open),
 					-- Slate: pinned, under the pinned chats, always there (last of
 					-- the pinned groups); unpinned, back where its newest chat
 					-- stands.
@@ -5642,14 +5689,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						name:set(sec_now().name)
 						renaming:set(id)
 					end),
-					menu_item("archive-minimalistic", locale.s("ds.sidebar.archive_all"), function()
-						menu_open:set(false)
-						if props.on_archive then
-							for _, sid in sec_now().sessions do
-								props.on_archive(sid)
-							end
-						end
-					end),
+					archive_all(function(): { string }
+						return table.clone(sec_now().sessions)
+					end, menu_open),
 					menu_item("trash-bin-minimalistic", locale.s("ds.sidebar.delete"), function()
 						menu_open:set(false)
 						sections_edit(function(all: { Section }): { Section }

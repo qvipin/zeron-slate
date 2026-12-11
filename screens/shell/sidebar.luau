@@ -448,6 +448,8 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
+			-- A child asking for input can mask its parent's running status.
+			busy = c.status == "working" or c.status == "waiting" or c.status == "connecting",
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
 			shelf = on_shelf,
 			rank = rank,

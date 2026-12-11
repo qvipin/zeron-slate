@@ -68,7 +68,7 @@ function M.ink(f: number): string
 	return if f >= 0.9 then "$danger" elseif f >= 0.75 then "$warning" else "$text.secondary"
 end
 
-function M.Ring(props: { fraction: () -> number, ink: ((f: number) -> string)? }): Node
+function M.Ring(props: { fraction: () -> number?, ink: ((f: number) -> string)? }): Node
 	local ink = props.ink or M.ink
 	return ui.canvas {
 		w = 12,
@@ -76,8 +76,11 @@ function M.Ring(props: { fraction: () -> number, ink: ((f: number) -> string)? }
 		shrink = 0,
 		draw = function(c, w, h)
 			local used = props.fraction()
-			local f = M.display_fraction(used)
 			c:stroke(ui.path():arc(w / 2, h / 2, 5.25, 0, 360), "$border.strong", 1.5)
+			if used == nil then
+				return
+			end
+			local f = M.display_fraction(used)
 			if f > 0 then
 				c:stroke(ui.path():arc(w / 2, h / 2, 5.25, -90, 360 * f), ink(used), 1.5, { cap = "round" })
 			end

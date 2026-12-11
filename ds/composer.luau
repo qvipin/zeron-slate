@@ -627,9 +627,9 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 end
 
 local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: () -> string): Node
-	local function fraction(): number
+	local function fraction(): number?
 		if usage then
-			return context_usage.fraction(usage()) or 0
+			return context_usage.fraction(usage())
 		end
 		return math.clamp(if type(used) == "function" then used() else used, 0, 1)
 	end
@@ -642,7 +642,9 @@ local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: (
 			rounded = CHIP_RADIUS,
 			hover = { bg = "$hover" },
 			focusable = usage ~= nil,
-			label = context_usage.context_label,
+			label = function(): string
+				return if fraction() == nil then locale.s("ds.composer.context.waiting") else context_usage.context_label()
+			end,
 			tooltip = if usage then context_usage.Card { usage = usage } else nil,
 			tooltip_placement = if at then { side = at, align = "end", offset = 8 } else nil,
 			tooltip_delay = 150,

@@ -28,6 +28,7 @@
   "screens/settings/activity.luau": "2c58f76b1eddeed3",
   "screens/settings/general.luau": "bc02e76b7b932a93",
   "screens/settings/prefs.luau": "58cb1be439015f9a",
+  "screens/shell/activity.luau": "f9bd5320f215c749",
   "screens/shell/init.luau": "0b3e4c0e2fab4c47",
   "screens/shell/keys.luau": "fbb4ef10f13fdd11",
   "screens/shell/page.luau": "250ea8524b593aeb",
