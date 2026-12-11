@@ -419,7 +419,7 @@ local RAIL_UNDER = 10
 -- Slate: a group heading's folder, a tile wide; and how far in a grouped
 -- card its words start (its tile on its group's name's line, the loose
 -- cards' words': GROUP_INDENT + GROUPED_TOP, as TOP + a tile + its gap).
-local GROUP_GLYPH = 16
+local GROUP_GLYPH, GROUP_GLYPH_AT, GROUP_FOLDER = 18, 11, 18
 local GROUPED_TOP = 8
 -- Slate: Activity's place to pin while a chat or group is dragged and none
 -- is pinned: a card's width at the list's top, this tall.
@@ -5285,11 +5285,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							w = GROUP_GLYPH,
 							h = GROUP_GLYPH,
 							shrink = 0,
-							mr = ui.raw(GROUP_INDENT + GROUPED_TOP - TOP - GROUP_GLYPH - 8, "the name on the loose cards' words' line, its chats' tiles'"),
+							ml = ui.raw(GROUP_GLYPH_AT - TOP, "the folder's ink as wide as a tile, on its edges"),
+							mr = ui.raw(GROUP_INDENT + GROUPED_TOP - GROUP_GLYPH_AT - GROUP_GLYPH - 8, "the name on the loose cards' words' line, its chats' tiles'"),
 							items = "center",
 							justify = "center",
 							color = "$text.tertiary",
-							Icon { name = "folder", size = 14 },
+							Icon { name = "folder", size = GROUP_FOLDER },
 						},
 						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
 						hold.badge(),
@@ -5369,7 +5370,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					shrink = 0,
 					-- (Its name on its chats' tiles' line, GROUP_INDENT + TOP in,
 					-- the row's gap counted.)
-					mr = ui.raw(GROUP_INDENT + GROUPED_TOP - TOP - GROUP_GLYPH - 8, "the name on the loose cards' words' line, its chats' tiles'"),
+					ml = ui.raw(GROUP_GLYPH_AT - TOP, "the folder's ink as wide as a tile, on its edges"),
+							mr = ui.raw(GROUP_INDENT + GROUPED_TOP - GROUP_GLYPH_AT - GROUP_GLYPH - 8, "the name on the loose cards' words' line, its chats' tiles'"),
 					items = "center",
 					justify = "center",
 					color = function(): string
@@ -5382,7 +5384,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end
 						return "folder"
 					end, function(icon: string): Node
-						return Icon { name = icon :: Icon.Name, size = if icon == "folder" then 14 else 12 }
+						return Icon { name = icon :: Icon.Name, size = if icon == "folder" then GROUP_FOLDER else 12 }
 					end),
 				},
 				ui.show(
