@@ -444,6 +444,13 @@ local GROUP_ORDER = ui.persist("slate_group_order", "recent")
 -- project's tile and its title, then where it runs and its marks, as a
 -- chat's row in Zeron's own list.
 local ACT_COMPACT = ui.persist("slate_activity_compact", false)
+-- (Which cards are compact (the view menu's Cards): "full", none; "folders",
+-- the chats in your groups; "all". Compact as it was before, all.)
+local CARD_DENSITY = ui.persist("slate_card_density", if ACT_COMPACT:peek() == true then "all" else "full")
+local function compact_card(grouped: boolean?): boolean
+	local d = CARD_DENSITY:get()
+	return d == "all" or (d == "folders" and grouped == true)
+end
 local FEED_COMPACT = FEED_PAD * 2 + FEED_LINE
 -- Slate: with Order Custom, where each chat moved in Activity's list was
 -- put (the rank it was let go at, by its id).
@@ -1112,11 +1119,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- A session's height: regular, two lines while it has a second to show.
 	-- (Slate: `feed`, an Activity row's, whatever the density: two lines, or
 	-- three with its third; `slim`, a quiet shelf's, its one line, T3's h-9.)
-	local function session_h(s: Session, by: Organize, feed: boolean?, slim: boolean?): number
+	local function session_h(s: Session, by: Organize, feed: boolean?, slim: boolean?, grouped: boolean?): number
 		if feed and slim then
 			return SLIM_H
 		elseif feed then
-			if ACT_COMPACT:get() then
+			if compact_card(grouped) then
 				return FEED_COMPACT + (if feed_foot(s) then FEED_GAP + FEED_FOOT else 0)
 			end
 			return if feed_foot(s) then FEED_TALL else FEED_SHORT
@@ -2103,13 +2110,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				w_full = true,
 				h = FEED_LINE,
 				mt = function(): any
-					return if ACT_COMPACT:get() then 0 else ui.raw(FEED_TITLE_GAP, "T3's room above a card's title")
+					return if compact_card(place ~= nil and place.grouped) then 0 else ui.raw(FEED_TITLE_GAP, "T3's room above a card's title")
 				end :: any,
 				pr = "$space.2",
 				gap = "$zeron.space.tight",
 				items = "center",
 				ui.show(function(): boolean
-					return ACT_COMPACT:get() and details.project_icon:get() and project_of(s.id) ~= nil
+					return compact_card(place ~= nil and place.grouped) and details.project_icon:get() and project_of(s.id) ~= nil
 				end, function(): Node
 					return ui.presence(function(): string
 						local p = project_of(s.id)
@@ -2130,7 +2137,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					agent(s, strong, cur),
 				}),
 				ui.show(function(): boolean
-					return ACT_COMPACT:get() and pinned()
+					return compact_card(place ~= nil and place.grouped) and pinned()
 				end, ui.div {
 					shrink = 0,
 					y = FIGURES_Y,
@@ -2144,7 +2151,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					Icon { name = "pin", size = 12 },
 				}),
 				ui.show(function(): boolean
-					return ACT_COMPACT:get()
+					return compact_card(place ~= nil and place.grouped)
 				end, ui.div {
 					shrink = 0,
 					on_resize = function(size: { w: number, h: number })
@@ -2247,7 +2254,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return if not strong() and st ~= nil and UNDER_WAY[st] and not hovered:get() and not editing() then 0.7 else 1
 				end,
 				ui.show(function(): boolean
-					return not ACT_COMPACT:get()
+					return not compact_card(place ~= nil and place.grouped)
 				end, meta),
 				head,
 				foot,
@@ -2326,7 +2333,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				return cur().title
 			end,
 			h = function(): number
-				return session_h(cur(), by_here:get(), feed, slim)
+				return session_h(cur(), by_here:get(), feed, slim, place ~= nil and place.grouped)
 			end,
 			-- (Slate: a slim row no card: the flat wash and corner (radius.sm)
 			-- every other row has.)
@@ -2467,7 +2474,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return nil
 				end
 				local from = if list_now then list_now() else list :: string
-				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek(), feed, slim) + (if feed and not slim then FEED_ROW_GAP else list_gap()) })
+				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek(), feed, slim, place ~= nil and place.grouped) + (if feed and not slim then FEED_ROW_GAP else list_gap()) })
 				return { session = s.id }
 			end,
 			drag_preview = function()
@@ -2502,7 +2509,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					local p = project_of(s.id)
 					local lifted: ContainerProps = {
 						w = room_now() - PAD * 2 - CARD_INSET * 2,
-						h = session_h(cur(), by_here:peek(), true),
+						h = session_h(cur(), by_here:peek(), true, nil, place ~= nil and place.grouped),
 						ml = ui.raw(CARD_INSET, "a card clear of the sidebar's edges"),
 						pl = ui.raw(TOP - CARD_INSET - CARD_RING, "where the row's words stood"),
 						pt = ui.raw(FEED_PAD - CARD_RING, "T3's card inset, inside the card's ring"),
@@ -2535,7 +2542,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					lifted.border = CARD_RING
 					return ui.row {
 						w = room_now() - PAD * 2,
-						h = session_h(cur(), by_here:peek(), true),
+						h = session_h(cur(), by_here:peek(), true, nil, place ~= nil and place.grouped),
 						ui.column(lifted),
 					}
 				end
@@ -3608,7 +3615,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					if SLIM[o.list] then
 						h = SLIM_H + list_gap()
 					elseif s then
-						h = session_h(s, "none", true) + FEED_ROW_GAP
+						local into_group = false
+						for _, sec in places:peek().sections do
+							into_group = into_group or sec.id == o.list
+						end
+						h = session_h(s, "none", true, nil, into_group) + FEED_ROW_GAP
 					end
 				end
 				table.insert(gaps, { list = o.list, index = o.index, h = h, a = anim(still(0), 1, DRAG_SLIDE.duration), closing = false })
@@ -4001,7 +4012,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					base = function(): number
 						-- (Slate: a group's last chat with a heading's room under
 						-- it, so where a group ends reads as where one begins.)
-						return session_h(s, row_by, feed, slim) + (if feed and not slim then FEED_ROW_GAP else gap_after) + (if grouped and i == #sessions then GROUP_ROOM else 0)
+						return session_h(s, row_by, feed, slim, grouped) + (if feed and not slim then FEED_ROW_GAP else gap_after) + (if grouped and i == #sessions then GROUP_ROOM else 0)
 					end,
 				})
 			end
@@ -7820,15 +7831,19 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- organize or sort by, and Activity's own settings are Settings →
 			-- Activity's.
 			-- (Compact isn't offered: Activity's rows keep their own heights.)
-			-- Slate: Activity's cards compact, two lines each.
-			table.insert(
-				show_rows,
-				menu_row("list", "Compact", function(): boolean
-					return ACT_COMPACT:get()
-				end, function()
-					ACT_COMPACT:set(not ACT_COMPACT:peek())
-				end)
-			)
+			-- Slate: how full a card is: all of it, compact (two lines) in your
+			-- folders, or compact everywhere.
+			local card_rows: { Node } = { heading = "Cards" } :: any
+			for _, o in { { key = "full", label = "Full", icon = "expand-arrows" }, { key = "folders", label = "Compact in folders", icon = "folder" }, { key = "all", label = "Compact", icon = "collapse-arrows" } } do
+				table.insert(
+					card_rows,
+					menu_row(o.icon :: Icon.Name, o.label, function(): boolean
+						return CARD_DENSITY:get() == o.key
+					end, function()
+						CARD_DENSITY:set(o.key)
+					end)
+				)
+			end
 			-- Slate: how the list is ordered: by activity, or where you put
 			-- things.
 			local order_rows: { Node } = { heading = "Order" } :: any
@@ -7846,6 +7861,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 				w_full = true,
 				gap = 0,
 				Menu.Group(show_rows :: any),
+				Menu.Rule(),
+				Menu.Group(card_rows :: any),
 				Menu.Rule(),
 				Menu.Group(order_rows :: any),
 			}
