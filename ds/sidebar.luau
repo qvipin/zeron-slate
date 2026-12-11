@@ -404,9 +404,6 @@ local FADE = { duration = 160 }
 -- Rows moving aside for a dragged one, and closing up after it (Zeron's
 -- TAB_SLIDE: 150 ms, easing out).
 local DRAG_SLIDE = { duration = 150, ease = "out(3)" }
--- Slate: how near the list's top a dragged chat comes before Activity's
--- place to pin opens.
-local PIN_BAND = 44
 -- Slate: a dragged group's heading and chats, where they stood.
 local GROUP_LIFTED = 0.4
 -- Slate: the line where a dragged group would land (its thickness).
@@ -414,6 +411,9 @@ local GROUP_LINE = 2
 -- Slate: how far under a group heading's middle its rail starts (its
 -- chevron's foot and a little room).
 local RAIL_FROM = 6
+-- Slate: Activity's place to pin while a chat or group is dragged and none
+-- is pinned: a card's width at the list's top, this tall.
+local PIN_DROP = 40
 -- Slate: where each of your groups stands in Activity's list (this
 -- device's own; by the group's id). `pin`: pinned, its order among the
 -- pinned groups (under the pinned chats, always there). Else `at`: the
@@ -3504,22 +3504,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			starting = nil
 			gaps = {}
 			leaving = still(0)
-			-- Slate: in Activity the place to pin a chat stays shut until the
-			-- pointer comes to the list's top (`hover_at`, as it moves), so
-			-- a chat taken into a group isn't met by an offer to pin it.
-			local shut = act_peek()
 			drag_zone = {
 				key = "drag-zone",
 				is_open = function(): boolean
 					return true
 				end,
 				write = function() end,
-				h = if shut then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
-				o = if shut then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
+				h = anim(still(0), 1, DRAG_SLIDE.duration),
+				o = anim(still(0), 1, DRAG_SLIDE.duration),
 				present = true,
 				together = true,
 			};
-			(drag_zone :: any).opened = not shut
+			(drag_zone :: any).opened = true
 			drag:set(d)
 			gaps_changed()
 		end)
@@ -3551,12 +3547,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return true
 				end,
 				write = function() end,
-				h = still(0),
-				o = still(0),
+				h = anim(still(0), 1, DRAG_SLIDE.duration),
+				o = anim(still(0), 1, DRAG_SLIDE.duration),
 				present = true,
 				together = true,
 			};
-			(drag_zone :: any).opened = false
+			(drag_zone :: any).opened = true
 			hold.gdrag:set(id)
 			gaps_changed()
 		end)
@@ -3564,6 +3560,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	hold.gend = function()
 		hold.gpend = nil
 		hold.land = nil
+		over:set(nil)
 		drag_zone = nil
 		drag_y = nil
 		ui.batch(function()
@@ -3864,6 +3861,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		if feed and #pins > 0 then
 			sessions_rows("pinned", pins, "none", {}, "pinned")
+		elseif feed and (d ~= nil or (gd ~= nil and next(pinned_sec) == nil)) then
+			-- Slate: dragged with nothing pinned, the place to pin at the
+			-- list's top as T3's pinned boundary shows while a thread is
+			-- dragged: opening as the drag starts, lit while it's over it.
+			add({ kind = "pindrop", key = "drop:pinned", place = "pinned", chain = zoned({}, true), base = function(): number
+				return PIN_DROP + FEED_ROW_GAP
+			end })
 		elseif #pins > 0 or d ~= nil or (gd ~= nil and next(pinned_sec) == nil) then
 			local f = pinned_fold()
 			local for_drag = #pins == 0
@@ -4437,19 +4441,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- groups, back to its group.
 	local function hover_at(sh: Shape, heights: { number }, top_y: number, y: number)
 		local cy = y - top_y + list_offset:peek()
-		-- Slate: Activity's place to pin opening as a dragged chat comes within
-		-- PIN_BAND of the list's top, and shutting as it leaves (a little more
-		-- room to leave than to come, so it doesn't flicker on the line).
-		if drag_zone and act_peek() then
-			local z = drag_zone :: any
-			local near = cy < (if z.opened then PIN_BAND + SLOT + 12 else PIN_BAND)
-			if near ~= z.opened then
-				z.opened = near
-				z.h = anim(z.h, if near then 1 else 0, DRAG_SLIDE.duration)
-				z.o = anim(z.o, if near then 1 else 0, DRAG_SLIDE.duration)
-				gaps_changed()
-			end
-		end
 		local top = 0
 		local hit: Item? = nil
 		local dy, hh = 0, 0
@@ -4512,16 +4503,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local cy = y - top_y + list_offset:peek()
-		if drag_zone then
-			local z = drag_zone :: any
-			local near = cy < (if z.opened then PIN_BAND + SLOT + 12 else PIN_BAND)
-			if near ~= z.opened then
-				z.opened = near
-				z.h = anim(z.h, if near then 1 else 0, DRAG_SLIDE.duration)
-				z.o = anim(z.o, if near then 1 else 0, DRAG_SLIDE.duration)
-				gaps_changed()
-			end
-		end
 		local gm = GROUP_META:peek()
 		-- (Each block's top and foot, and the room its first row keeps over
 		-- it (a group's heading's) and its last under it (a card's gap): its
@@ -4571,7 +4552,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local line: number? = nil
 		local land: { pin: number?, at: number? }? = nil
 		local pin_to = if pinned_chats then pinned_chats.to else nil
-		if zone_open and #pins == 0 and (pin_to == nil or cy < pin_to) then
+		if zone_open and #pins == 0 and pin_to and cy < pin_to then
 			-- (The place to pin shows where it goes.)
 			land = { pin = 1 }
 		elseif pin_to and cy < pin_to then
@@ -4600,6 +4581,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			line = between(above or pins[#pins] or pinned_chats, below)
 		end
 		hold.land = land
+		-- (Over the place to pin, it's lit, as for a chat.)
+		set_over(if land and land.pin and line == nil then { list = "pinned", index = 1 } else nil)
 		if hold.gline:peek() ~= line then
 			hold.gline:set(line)
 		end
@@ -6080,6 +6063,41 @@ fn layer(input:LayerInput)->vec4<f32> {
 				end
 			elseif it.kind == "drop" then
 				node = drop_here(it.text :: string)
+			elseif it.kind == "pindrop" then
+				-- Slate: the place to pin, a card's width and corners, its pin
+				-- and words in the middle: quiet, a hairline round it; lit
+				-- (its ring the accent's, the hover's wash, its words bright)
+				-- while what's dragged would land there.
+				local function lit(): boolean
+					local o = over:get()
+					return o ~= nil and o.list == "pinned"
+				end
+				local function ink(): string
+					return if lit() then "$text.primary" else "$text.tertiary"
+				end
+				node = ui.column {
+					w_full = true,
+					h = PIN_DROP + FEED_ROW_GAP,
+					shrink = 0,
+					ui.row {
+						w_full = true,
+						h = PIN_DROP,
+						shrink = 0,
+						rounded = "$radius.sm",
+						border = 1,
+						border_color = function(): string
+							return if lit() then "$accent" else "$border"
+						end,
+						bg = function(): string
+							return if lit() then "$hover" else "#00000000"
+						end,
+						items = "center",
+						justify = "center",
+						gap = "$zeron.space.tight",
+						ui.div { shrink = 0, color = ink, Icon { name = "pin", size = 12 } },
+						ui.text { locale.t("ds.sidebar.drop_to_pin"), text_size = "$font.size.sm", color = ink },
+					},
+				}
 			elseif it.kind == "pager" then
 				-- A group's "Show N more" (its rest folded under it), and once
 				-- they show, "Show less": quiet, the group's last leaf, its
