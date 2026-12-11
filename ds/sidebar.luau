@@ -445,8 +445,9 @@ local GROUP_ORDER = ui.persist("slate_group_order", "recent")
 -- chat's row in Zeron's own list.
 local ACT_COMPACT = ui.persist("slate_activity_compact", false)
 -- (Which cards are compact (the view menu's Cards): "full", none; "folders",
--- the chats in your groups; "all". Compact as it was before, all.)
-local CARD_DENSITY = ui.persist("slate_card_density", if ACT_COMPACT:peek() == true then "all" else "full")
+-- the chats in your groups, by default; "all". Compact as it was before,
+-- all.)
+local CARD_DENSITY = ui.persist("slate_card_density", if ACT_COMPACT:peek() == true then "all" else "folders")
 local function compact_card(grouped: boolean?): boolean
 	local d = CARD_DENSITY:get()
 	return d == "all" or (d == "folders" and grouped == true)
