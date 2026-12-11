@@ -118,3 +118,42 @@ test("Slate usage side chat context follows the same mode", function()
 	expect(app:tree("#composer-context-card")).to_contain("26% used")
 	expect(app:error()).to_be(nil)
 end)
+
+test("Slate usage keeps three providers on one line at every sidebar size", function()
+	local app = mount("shell_fixture.luau")
+	app:resize(1050, 800)
+	app:frames(30)
+	app:command("settings_stub.sign_in")
+	app:frames(30)
+	local list, here = {}, {}
+	for i, used in { 0.5234, 0.7654, 0.1234 } do
+		local id = "agent" .. i
+		table.insert(list, { id = id, name = id, enabled = true })
+		here[id] = { { id = id, active = true, windows = { { label = "Week", used = used } } } }
+	end
+	app:set_state("agents", { state = "ready", list = list })
+	app:set_state("agents.on_device", { [""] = here })
+	for _, width in { 242, 272, 310, 400 } do
+		app:set_state("shell_sidebar_width", width)
+		app:frames(50)
+		for _, mode in { "left", "used" } do
+			flip(app, mode)
+			local values = if mode == "left" then { "47.66%", "23.46%", "87.66%" } else { "52.34%", "76.54%", "12.34%" }
+			local y, edge = nil, 0
+			for i, value in values do
+				local line = app:tree(`~"{value}"`):match("[^\n]+") or ""
+				local x, top, w = line:match(" (%d+),(%d+) (%d+)x%d+")
+				expect(top).never.to_be_nil()
+				y = y or top
+				expect(top).to_be(y)
+				expect(tonumber(x) > edge).to_be(true)
+				edge = tonumber(x) + tonumber(w)
+				expect(edge <= width).to_be(true)
+				if i == 3 then
+					expect(line).to_contain(`{value} {mode}`)
+				end
+			end
+		end
+	end
+	expect(app:error()).to_be(nil)
+end)

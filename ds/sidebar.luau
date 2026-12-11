@@ -7244,75 +7244,55 @@ fn layer(input:LayerInput)->vec4<f32> {
 		local function tone(f: number): string
 			return if f >= 0.95 then "danger" elseif f >= 0.8 then "warning" else "neutral"
 		end
-		-- Slate: the pills' length by how many plans share the strip, so one,
-		-- two or three spread across it alike.
-		-- Each plan's share of the strip's width (the sidebar's, less its
-		-- insets and the gaps between), one line's worth: past what fits at
-		-- the narrowest that keeps its pill (a mark, the shortest pill and
-		-- "100% used"), the rest go to the next line.
-		-- Keep the reading visible even when the bar has to shrink. Reserve
-		-- room for the longer suffix so switching modes keeps the same columns.
-		local MARK_W, PILL_MIN, GAP_W = 14 + 6, 10 + 6, 10
-		local function reading_w(): number
-			for _, u in uses() do
-				if string.find(usage_display.percent(u.used), ".", 1, true) then
-					return 76 -- 42.37% used
-				end
-			end
-			return 62 -- 100% used
-		end
-		local function share(): number
-			local n = #uses()
-			-- (The strip's own width, measured; the sidebar's till it is. A
-			-- pixel spare, so rounding never wraps the last.)
+		-- One row for all plans. Reserve the width of each percentage,
+		-- then divide the rest among the bars. Share a single suffix when
+		-- space is tight. At minimum width, the readings take priority.
+		local CHAR, MIN_BAR = 7, 8
+		local layout = ui.computed(function()
+			local list = uses()
 			local w = strip_w:get()
-			local room = (if w > 0 then w else shown_w:get()) - TOP - (EDGE + 4) - 1
-			-- (As many to a line as each keeps its pill: past that, the next
-			-- line, in the same columns. Too many and they'd fit only as a
-			-- mark and a percent, pills gone.)
-			local per_line = math.max(1, math.floor((room + GAP_W) / (MARK_W + reading_w() + PILL_MIN + GAP_W)))
-			local k = math.max(1, math.min(n, per_line))
-			return (room - GAP_W * (k - 1)) / k
-		end
-		local function has_bar(): boolean
-			return share() >= MARK_W + reading_w() + PILL_MIN
-		end
+			local room = (if w > 0 then w else shown_w:get()) - TOP - (EDGE + 4)
+			local n = math.max(#list, 1)
+			for _, u in list do
+				room -= 14 + #usage_display.percent(u.used) * CHAR
+			end
+			local suffix = 5 * CHAR -- space and "used"
+			local function bar_width(gap: number, labels: number): number
+				return (room - (n - 1) * 2 * gap - labels * suffix) / n - 2 * gap
+			end
+			local full = bar_width(4, n) >= MIN_BAR
+			local gap = if bar_width(4, 1) >= MIN_BAR then 4 else 2
+			local bar = bar_width(gap, if full then n else 1)
+			return { full = full, gap = gap, bar = if bar >= MIN_BAR then bar else 0 }
+		end)
 		usage = ui.show(function(): boolean
 			return usage_on:get() and #uses() > 0
 		end, ui.each(ui.computed(uses), function(_: any, _i: number, now: State<any>): Node
-			-- Where this plan stands among them (its place now, not when made).
-			local function place(): (number, number)
-				local list, id = uses(), now:get().id
-				for i, u in list do
-					if u.id == id then
-						return i, #list
-					end
-				end
-				return 1, #list
-			end
 			-- (The window its pill shows: the week's, else its one.)
 			local function week(): number
 				return now:get().used
 			end
-			-- Slate: each plan its whole share, its words ending on the share's
-			-- end, so the last ends on the gear's edge.
+			local function reading(): string
+				local fit = layout:get()
+				local list = uses()
+				if fit.full or (#list > 0 and list[#list].id == now:get().id) then
+					return usage_display.summary(week())
+				end
+				return usage_display.percent(week())
+			end
 			return ui.row {
-				w = share,
+				w = function(): number
+					local fit = layout:get()
+					return 14 + fit.gap + #reading() * CHAR + (if fit.bar > 0 then fit.gap + fit.bar else 0)
+				end,
 				shrink = 0,
-				gap = 6,
+				gap = function(): number
+					return layout:get().gap
+				end,
 				items = "center",
 				-- (Its numbers won't move till you act: the last it had, faded.)
 				opacity = function(): number
 					return if now:get().stale ~= nil then 0.5 else 1
-				end,
-				-- (Its pill gone, too narrow: spread as the pills spread them, the
-				-- first on the left, the last on the right, the rest between.)
-				justify = function(): any
-					if has_bar() then
-						return "start"
-					end
-					local i, n = place()
-					return if i == 1 then "start" elseif i == n then "end" else "center"
 				end,
 				tooltip = Tooltip {
 					function(): string
@@ -7337,12 +7317,12 @@ fn layer(input:LayerInput)->vec4<f32> {
 					-- (Out of the row, gap and all, when too narrow. Not ui.show:
 					-- its wrapper doesn't grow, and the pill would get no width.)
 					hidden = function(): boolean
-						return not has_bar()
+						return layout:get().bar == 0
 					end,
 					-- (The pill takes what the share leaves, up to 96: the fewer
 					-- plans, the longer; its percent right after it.)
 					grow = 1,
-					min_w = 10,
+					min_w = MIN_BAR,
 					max_w = 96,
 					progress.ProgressBar {
 						value = function(): number
@@ -7360,9 +7340,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					},
 				},
 				ui.text {
-					function(): string
-						return usage_display.summary(week())
-					end,
+					reading,
 					shrink = 0,
 					text_size = "$font.size.xs",
 					color = "$text.secondary",
@@ -7378,11 +7356,13 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- words is the gap), a line's room under it.
 			pt = ui.raw(0, "snug under the list's last row"),
 			pb = ui.raw(9, "a line's room"),
-			flex_wrap = true,
+			justify = "between",
 			items = "center",
 			-- Spread edge to edge: the first on your avatar's edge, the last
 			-- ending on the gear's (one plan: on the left alone).
-			gap = GAP_W,
+			gap = function(): number
+				return 2 * layout:get().gap
+			end,
 			direction = "row",
 			pl = ui.raw(TOP, "your avatar's edge"),
 			pr = ui.raw(EDGE + 4, "the gear's glyph's edge"),
