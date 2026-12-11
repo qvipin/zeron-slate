@@ -372,13 +372,11 @@ local SETTLE_AFTER = 7 * 86400
 -- sessions.
 -- Slate: titles as tall as a row (30), so their highlight has a row's padding.
 local TITLE = 30
--- Slate: a group of yours in Activity's list, T3 Code's thread group
--- (SidebarThreadGroup): its heading (h-9 pt-1: 32 under 4 of room), its
--- chats a step in (ps-5) off a rail under its chevron (start-3, w-2: the
--- rail 8 short of the card), each rail's elbow meeting its card at its
--- middle.
+-- Slate: a group of yours in Activity's list: its heading (32 under 4 of
+-- room), its chats a step in, their tiles under its name (Synara's hub
+-- rows: no rail).
 local GROUP_HEAD, GROUP_ROOM = 32, 4
-local GROUP_RAIL, GROUP_INDENT = 14, 22
+local GROUP_INDENT = 22
 -- Slate: the room above a group's header (Reason's groups stand apart).
 local GROUP_SPACE = 6
 -- How far an icon beside a name sits from its line's middle (down;
@@ -408,9 +406,9 @@ local DRAG_SLIDE = { duration = 150, ease = "out(3)" }
 local GROUP_LIFTED = 0.4
 -- Slate: the line where a dragged group would land (its thickness).
 local GROUP_LINE = 2
--- Slate: how far under a group heading's middle its rail starts (its
--- chevron's foot and a little room).
-local RAIL_FROM = 6
+-- Slate: a group heading's glyph (and its chevron under the pointer), a
+-- card's tile wide.
+local GROUP_GLYPH = 16
 -- Slate: Activity's place to pin while a chat or group is dragged and none
 -- is pinned: a card's width at the list's top, this tall.
 local PIN_DROP = 40
@@ -425,6 +423,10 @@ local PIN_NEAR, PIN_LEAVE = 28, 16
 -- newest, as a group does that was never moved).
 type GroupMeta = { pin: number?, at: number?, since: number? }
 local GROUP_META = ui.persist("slate_group_meta", {} :: { [string]: GroupMeta })
+-- Slate: how Activity orders your groups (the view menu's Order): "recent",
+-- each where its newest chat stands, one moved held there till a chat of it
+-- moves again; "custom", one moved staying where it was put.
+local GROUP_ORDER = ui.persist("slate_group_order", "recent")
 local function meta_set(id: string, m: GroupMeta?)
 	local all = table.clone(GROUP_META:peek())
 	all[id] = m
@@ -1134,7 +1136,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		gend: () -> (),
 		gover: (sh: any, heights: { number }, top_y: number, y: number) -> (),
 		near_top: (cy: number) -> (),
-		rail_ink: (group: string?) -> string,
 		gdrop: () -> (),
 	}
 	local hold: Hold = {
@@ -1154,9 +1155,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		gend = function() end,
 		gover = function() end,
 		near_top = function() end,
-		rail_ink = function(): string
-			return "$border.strong"
-		end,
 		gdrop = function() end,
 	}
 
@@ -3572,11 +3570,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- Slate: the place to pin opening as a drag comes near the list's top,
 	-- and shutting as it goes back down past it, so a drag anywhere else
 	-- isn't met by it.
-	-- (A group's rail: the accent's while a dragged chat would join it.)
-	hold.rail_ink = function(group: string?): string
-		local o = over:get()
-		return if group ~= nil and o ~= nil and o.list == group and drag:get() ~= nil then "$accent" else "$border.strong"
-	end
 	hold.near_top = function(cy: number)
 		if not drag_zone or not act_peek() then
 			return
@@ -4112,7 +4105,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						local r = raw - i * 1e-6
 						local m = gm[sec.id]
 						if m and m.at and m.since then
-							if raw <= m.since then
+							if raw <= m.since or GROUP_ORDER:get() == "custom" then
 								r = m.at
 							else
 								-- (A chat of it moved since: it rides with its newest
@@ -4977,8 +4970,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end,
 				w_full = true,
 				h = GROUP_HEAD,
-				-- (Its chevron centred on the rail, GROUP_RAIL in.)
-				pl = ui.raw(GROUP_RAIL - 6, "the chevron's middle on the rail"),
+				-- Slate: its glyph in the cards' tiles' column (TOP in, a tile
+				-- wide), its name where its chats' tiles stand, a step in
+				-- (Synara's hub rows: no rail; the disclosure under the pointer
+				-- in the glyph's place).
+				pl = ui.raw(TOP, "the cards' tiles' column"),
 				pr = ui.raw(EDGE, "its menu at the row's end"),
 				gap = "$space.2",
 				items = "center",
@@ -4986,7 +4982,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				cursor = "pointer",
 				hover = { bg = "$hover" },
 				-- Slate: a chat dragged over it or its chats, the group it
-				-- would join lit (its heading washed, its rail the accent's).
+				-- would join lit (its heading washed, its glyph the accent's).
 				bg = function(): string
 					local o = over:get()
 					return if o ~= nil and o.list == id and drag:get() ~= nil then "$hover" else "#00000000"
@@ -5000,40 +4996,26 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end
 					fold_set(f(), not open())
 				end,
-				-- Slate: open, its chats' rail starting under its chevron, on the
-				-- chevron's middle (the rail the cards hang off, carried up to
-				-- it).
-				ui.canvas {
-					absolute = true,
-					left = 0,
-					top = 0,
-					bottom = 0,
-					w = GROUP_INDENT,
-					pointer_events = "none",
-					aria_hidden = true,
-					draw = function(c, w, h)
-						if not open() or #chats() == 0 then
-							return
-						end
-						local from = math.floor(h / 2) + RAIL_FROM
-						c:stroke(ui.path():move(GROUP_RAIL, from):line(GROUP_RAIL, h), hold.rail_ink(id), 1, { cap = "round" })
-					end,
-				},
 				ui.div {
-					w = 12,
-					h = 12,
+					w = GROUP_GLYPH,
+					h = GROUP_GLYPH,
 					shrink = 0,
-					-- Slate: its name on its chats' cards' words' line (their
-					-- tiles' and titles' left edge, GROUP_INDENT + TOP in), the
-					-- row's gap counted.
-					mr = ui.raw(GROUP_INDENT + TOP - (GROUP_RAIL + 6) - 8, "the name on the cards' words' line"),
+					-- (Its name on its chats' tiles' line, GROUP_INDENT + TOP in,
+					-- the row's gap counted.)
+					mr = ui.raw(GROUP_INDENT - GROUP_GLYPH - 8, "the name on its chats' tiles' line"),
 					items = "center",
 					justify = "center",
-					color = "$text.tertiary",
+					color = function(): string
+						local o = over:get()
+						return if o ~= nil and o.list == id and drag:get() ~= nil then "$accent" else "$text.tertiary"
+					end,
 					ui.presence(function(): string
-						return if open() then "alt-arrow-down" else "alt-arrow-right"
+						if hovered:get() then
+							return if open() then "alt-arrow-down" else "alt-arrow-right"
+						end
+						return "folder-with-files"
 					end, function(icon: string): Node
-						return Icon { name = icon :: Icon.Name, size = 12 }
+						return Icon { name = icon :: Icon.Name, size = if icon == "folder-with-files" then 14 else 12 }
 					end),
 				},
 				ui.show(
@@ -5130,43 +5112,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- card, a rounded elbow off it to the card's first line, as T3 Code's
 	-- grouped rows hang (SidebarThreadRow's connector: the rail left out
 	-- past the last one).
-	local function on_rail(card: Node, last: () -> boolean, group: string?): Node
-		-- (Whether it's the group's last, kept as a plain value by an effect:
-		-- read in the drawing it would have the list's whole shape worked
-		-- out again mid-paint, every frame of a drag.)
-		local is_last = ui.use_state(last())
-		ui.effect(function()
-			local v = last()
-			if is_last:peek() ~= v then
-				is_last:set(v)
-			end
-		end)
+	local function on_rail(card: Node): Node
 		return ui.row {
 			w_full = true,
-			relative = true,
-			pl = ui.raw(GROUP_INDENT, "a grouped chat a step in, T3's ps-5"),
-			ui.canvas {
-				absolute = true,
-				left = 0,
-				top = 0,
-				bottom = 0,
-				w = GROUP_INDENT,
-				pointer_events = "none",
-				aria_hidden = true,
-				draw = function(c, w, h)
-					-- (The elbow meets the card at its middle, the gap under
-					-- the card not counted.)
-					-- (Slate: on the chevron's middle, GROUP_RAIL in, as the
-					-- heading's rail stub over it is.)
-					local x, r = GROUP_RAIL, 5
-					local y = math.floor((h - FEED_ROW_GAP) / 2) + 0.5
-					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w - 3, y)
-					if not is_last:get() then
-						path = path:move(x, y - r):line(x, h)
-					end
-					c:stroke(path, hold.rail_ink(group), 1, { cap = "round", join = "round" })
-				end,
-			},
+			pl = ui.raw(GROUP_INDENT, "a grouped chat a step in, its tile under its group's name"),
 			card,
 		}
 	end
@@ -6144,10 +6093,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 				})
 				-- Slate: in one of your groups in Activity's list, on its rail.
 				if it.grouped then
-					node = on_rail(node, function(): boolean
-						local cur = item_of(key)
-						return cur ~= nil and cur.last == true
-					end, it.place)
+					node = on_rail(node)
 				end
 			elseif it.kind == "drop" then
 				node = drop_here(it.text :: string)
@@ -7382,10 +7328,25 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- organize or sort by, and Activity's own settings are Settings →
 			-- Activity's.
 			-- (Compact isn't offered: Activity's rows keep their own heights.)
+			-- Slate: how your groups are ordered: by their chats' activity, or
+			-- where you put them.
+			local order_rows: { Node } = { heading = "Order" } :: any
+			for _, o in { { key = "recent", label = "Recent activity", icon = "clock-circle" }, { key = "custom", label = "Custom", icon = "drag-handle" } } do
+				table.insert(
+					order_rows,
+					menu_row(o.icon :: Icon.Name, o.label, function(): boolean
+						return GROUP_ORDER:get() == o.key
+					end, function()
+						GROUP_ORDER:set(o.key)
+					end)
+				)
+			end
 			return ui.column {
 				w_full = true,
 				gap = 0,
 				Menu.Group(show_rows :: any),
+				Menu.Rule(),
+				Menu.Group(order_rows :: any),
 			}
 		end,
 	}, "menu"))
