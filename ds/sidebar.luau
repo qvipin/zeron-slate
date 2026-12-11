@@ -375,11 +375,10 @@ local TITLE = 30
 -- Slate: a group of yours in Activity's list, T3 Code's thread group
 -- (SidebarThreadGroup): its heading (h-9 pt-1: 32 under 4 of room), its
 -- chats a step in (ps-5) off a rail under its chevron (start-3, w-2: the
--- rail 8 short of the card), each rail's elbow meeting its card's first
--- line.
+-- rail 8 short of the card), each rail's elbow meeting its card at its
+-- middle.
 local GROUP_HEAD, GROUP_ROOM = 32, 4
 local GROUP_RAIL, GROUP_INDENT = 14, 22
-local GROUP_ELBOW = 17
 -- Slate: the room above a group's header (Reason's groups stand apart).
 local GROUP_SPACE = 6
 -- How far an icon beside a name sits from its line's middle (down;
@@ -405,6 +404,9 @@ local FADE = { duration = 160 }
 -- Rows moving aside for a dragged one, and closing up after it (Zeron's
 -- TAB_SLIDE: 150 ms, easing out).
 local DRAG_SLIDE = { duration = 150, ease = "out(3)" }
+-- Slate: how near the list's top a dragged chat comes before Activity's
+-- place to pin opens.
+local PIN_BAND = 44
 -- How many of a group's sessions show before "Show N more" (the session
 -- open, and with `keep_active` those in a state, showing past them).
 local GROUP_FIRST = 5
@@ -3428,17 +3430,22 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			starting = nil
 			gaps = {}
 			leaving = still(0)
+			-- Slate: in Activity the place to pin a chat stays shut until the
+			-- pointer comes to the list's top (`hover_at`, as it moves), so
+			-- a chat taken into a group isn't met by an offer to pin it.
+			local shut = act_peek()
 			drag_zone = {
 				key = "drag-zone",
 				is_open = function(): boolean
 					return true
 				end,
 				write = function() end,
-				h = anim(still(0), 1, DRAG_SLIDE.duration),
-				o = anim(still(0), 1, DRAG_SLIDE.duration),
+				h = if shut then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
+				o = if shut then still(0) else anim(still(0), 1, DRAG_SLIDE.duration),
 				present = true,
 				together = true,
-			}
+			};
+			(drag_zone :: any).opened = not shut
 			drag:set(d)
 			gaps_changed()
 		end)
@@ -4236,6 +4243,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- groups, back to its group.
 	local function hover_at(sh: Shape, heights: { number }, top_y: number, y: number)
 		local cy = y - top_y + list_offset:peek()
+		-- Slate: Activity's place to pin opening as a dragged chat comes within
+		-- PIN_BAND of the list's top, and shutting as it leaves (a little more
+		-- room to leave than to come, so it doesn't flicker on the line).
+		if drag_zone and act_peek() then
+			local z = drag_zone :: any
+			local near = cy < (if z.opened then PIN_BAND + SLOT + 12 else PIN_BAND)
+			if near ~= z.opened then
+				z.opened = near
+				z.h = anim(z.h, if near then 1 else 0, DRAG_SLIDE.duration)
+				z.o = anim(z.o, if near then 1 else 0, DRAG_SLIDE.duration)
+				gaps_changed()
+			end
+		end
 		local top = 0
 		local hit: Item? = nil
 		local dy, hh = 0, 0
@@ -4635,6 +4655,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- grouped rows hang (SidebarThreadRow's connector: the rail left out
 	-- past the last one).
 	local function on_rail(card: Node, last: () -> boolean): Node
+		-- (Whether it's the group's last, kept as a plain value by an effect:
+		-- read in the drawing it would have the list's whole shape worked
+		-- out again mid-paint, every frame of a drag.)
+		local is_last = ui.use_state(last())
+		ui.effect(function()
+			local v = last()
+			if is_last:peek() ~= v then
+				is_last:set(v)
+			end
+		end)
 		return ui.row {
 			w_full = true,
 			relative = true,
@@ -4648,10 +4678,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				pointer_events = "none",
 				aria_hidden = true,
 				draw = function(c, w, h)
+					-- (The elbow meets the card at its middle, the gap under
+					-- the card not counted.)
 					local x, r = GROUP_RAIL + 0.5, 5
-					local y = GROUP_ELBOW + 0.5
+					local y = math.floor((h - FEED_ROW_GAP) / 2) + 0.5
 					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w - 3, y)
-					if not last() then
+					if not is_last:get() then
 						path = path:move(x, y - r):line(x, h)
 					end
 					c:stroke(path, "$border.strong", 1, { cap = "round", join = "round" })
