@@ -642,7 +642,7 @@ local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: (
 			rounded = CHIP_RADIUS,
 			hover = { bg = "$hover" },
 			focusable = usage ~= nil,
-			label = locale.t("ds.composer.context_used"),
+			label = context_usage.context_label,
 			tooltip = if usage then context_usage.Card { usage = usage } else nil,
 			tooltip_placement = if at then { side = at, align = "end", offset = 8 } else nil,
 			tooltip_delay = 150,

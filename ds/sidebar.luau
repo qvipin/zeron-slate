@@ -6990,8 +6990,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 	-- Luau's 200 registers a function, and the file fails to load.)
 	if props.user then (function()
 		-- Slate: each signed-in harness's plan, as Paseo shows them: its mark,
-		-- a pill of what's left of its week (or, with no week, of its one
-		-- window), that percent, exact ("wk" when it's the week's). The account
+		-- a meter for the week (or the first available window) and its
+		-- percentage in the selected usage mode. The account
 		-- in use (or the first), as this Mac's accounts say it (the provider's
 		-- own windows, by their names); one with no windows at all (an API
 		-- key) isn't shown. Every window in the tooltip.
@@ -7240,21 +7240,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			end)
 			return refresh
 		end)()
-		-- Slate: what's left of a window (used is `f`), exact: a whole
-		-- percent as one, else to the hundredth ("42.37%"), never rounded to
-		-- a whole one.
-		local function left_pct(f: number): number
-			return (1 - math.clamp(f, 0, 1)) * 100
-		end
-		local function pct(f: number): string
-			local v = left_pct(f)
-			local whole = math.floor(v + 0.5)
-			if math.abs(v - whole) < 0.005 then
-				return `{whole}%`
-			end
-			local s = string.gsub(string.format("%.2f", v), "0+$", "")
-			return `{s}%`
-		end
+		local usage_display = require("@self/context_usage")
 		local function tone(f: number): string
 			return if f >= 0.95 then "danger" elseif f >= 0.8 then "warning" else "neutral"
 		end
@@ -7272,7 +7258,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 		-- plan shown needs, so their shares stay alike).
 		local function pct_w(): number
 			for _, u in uses() do
-				if string.find(pct(u.used), ".", 1, true) then
+				if string.find(usage_display.percent(u.used), ".", 1, true) then
 					return 40
 				end
 			end
@@ -7341,13 +7327,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 				end,
 				tooltip = Tooltip {
 					function(): string
-						-- Slate: every window by its own name ("Session 98% left ·
-						-- Week 78% left"); and why its numbers won't move, if they won't.
 						local u = now:get()
 						local said: { string } = {}
 						for _, w in u.windows do
 							local label = if w.label and w.label ~= "" then w.label else "Usage"
-							table.insert(said, `{label} {pct(w.used or 0)} left`)
+							table.insert(said, `{label} {usage_display.summary(w.used or 0)}`)
 						end
 						local tail = if u.stale then ` · {u.stale}` else ""
 						return `{u.name}: {table.concat(said, " · ")}{tail}`
@@ -7372,16 +7356,18 @@ fn layer(input:LayerInput)->vec4<f32> {
 					min_w = 10,
 					max_w = 96,
 					progress.ProgressBar {
-						-- (Filled with what's left.)
 						value = function(): number
-							return 1 - math.clamp(week(), 0, 1)
+							return usage_display.display_fraction(week())
 						end,
 						tone = function(): any
 							return tone(week())
 						end,
 						size = "regular",
 						w_full = true,
-						label = "Week left",
+						label = function(): string
+							local span = if now:get().wk then "Week" else now:get().windows[1].label
+							return `{span} {usage_display.mode:get()}`
+						end,
 					},
 				},
 				ui.row {
@@ -7389,7 +7375,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					gap = 3,
 					items = "center",
 					ui.text { function(): string
-						return pct(week())
+						return usage_display.percent(week())
 					end, text_size = "$font.size.xs", color = "$text.secondary" },
 					ui.show(function(): boolean
 						return now:get().wk and with_wk()
