@@ -1953,6 +1953,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- nothing else to say, the mark then at the title's end (`feed_foot`,
 		-- which its height reads too).
 		local function feed_words(): Node
+			-- (The corner's width, for the pin to keep its gap to what stands
+			-- there.)
+			local corner_w = ui.use_state(0)
 			local function pinned(): boolean
 				return (if list_now then list_now() else (place :: Place).list) == "pinned"
 			end
@@ -1988,10 +1991,31 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- corner (as T3's one-line rows hold it, after the title and
 				-- before the status slot), never between the tile and the name:
 				-- a pinned card's project name starts on the very line every
-				-- other card's does. (The corner keeps its width under the
-				-- pointer, its action laid over it, so the glyph never slides.)
-				ui.show(pinned, ui.div { shrink = 0, y = FIGURES_Y, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
-				corner_of("$text.secondary", true),
+				-- other card's does. Under the pointer, its action laid over the
+				-- corner flush with its end, the glyph keeps its gap to the
+				-- action as it had to the time (the corner's width, measured,
+				-- less the action's glyph's).
+				ui.show(pinned, ui.div {
+					shrink = 0,
+					y = FIGURES_Y,
+					x = function(): number
+						if not (hovered:get() and jump() == nil) then
+							return 0
+						end
+						return corner_w:get() - ((ui.theme.get("zeron.icon_button.glyph.sm") :: number?) or 14)
+					end,
+					color = "$text.tertiary",
+					Icon { name = "pin", size = 12 },
+				}),
+				ui.div {
+					shrink = 0,
+					on_resize = function(size: { w: number, h: number })
+						if math.abs(size.w - corner_w:peek()) >= 0.25 then
+							corner_w:set(size.w)
+						end
+					end,
+					corner_of("$text.secondary", true),
+				},
 			}
 			local head = ui.row {
 				w_full = true,
