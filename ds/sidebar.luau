@@ -370,13 +370,29 @@ local FEED_GLYPH = 16
 -- 36 tall, its project's icon, its title and its corner, nothing else.
 -- Working's stay cards (T3's isCard: active, pinned, working).
 local SLIM_H = 36
--- Keep the same symbols in the list and its view menu.
-local SHELF_ICONS: { [string]: Icon.Name } = {
-	["ds.sidebar.working"] = "status-working",
-	["ds.sidebar.asleep"] = "moon",
-	["settings.archived.group.earlier"] = "clock-circle",
-	["ds.sidebar.archived"] = "archive-minimalistic",
+-- Thin static marks drawn for a 12 pt canvas. The heading still uses the
+-- same leading column as a project tile, even in a narrow sidebar.
+local SHELF_PATHS: { [string]: string } = {
+	["ds.sidebar.working"] = "M.75 6.5h2.4l1.7-5.25 2.3 9.5 1.7-5.25h2.4",
+	["ds.sidebar.asleep"] = "M1 6.5h3.5L1 10h3.5 M6.25 1.75H11L6.25 6.5H11",
+	["settings.archived.group.earlier"] = "M1.25 1.75v3h3 M1.4 4.5a4.75 4.75 0 1 1 .25 3.6 M6 3.5V6l1.75 1",
+	["ds.sidebar.archived"] = "M1.25 1.75h9.5v2.5h-9.5z M2 4.25v5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-5 M4.75 6.5h2.5",
 }
+local function shelf_icon(title: string): Node?
+	local path = SHELF_PATHS[title]
+	if not path then
+		return nil
+	end
+	return ui.svg {
+		class = "shelf-symbol",
+		code = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><path d="{path}" fill="none" stroke="currentColor" stroke-width="0.85" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+		w = 12,
+		h = 12,
+		shrink = 0,
+		aria_hidden = true,
+		tint = "currentColor",
+	}
+end
 local SLIM: { [string]: boolean } = { asleep = true, settled = true, archived = true }
 -- Slate: Activity's list motion, T3 Code's (Sidebar.motion.ts, motionTiming):
 -- 150 ms on CSS `ease-out`, a shelf's fold (its height and its ink together)
@@ -2749,7 +2765,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- inset, fading with its rail.)
 			SessionRow.Section {
 				title = locale.t(title),
-				icon = SHELF_ICONS[title],
+				icon = shelf_icon(title),
 				open = if foldable then function(): boolean
 					return (open :: State<boolean>):get()
 				end else nil,
@@ -7863,22 +7879,30 @@ fn layer(input:LayerInput)->vec4<f32> {
 		gap = 0,
 		rounded = "$radius.lg",
 		build = function()
-			local function toggle_row(icon: Icon.Name, name: string, st: State<boolean>): Node
-				return menu_row(icon, name, function(): boolean
-					return st:get()
-				end, function()
-					st:set(not st:peek())
-				end)
+			local function toggle_row(key: string, st: State<boolean>, icon: Icon.Name?): Node
+				return Menu.Row {
+					icon = icon,
+					lead = if not icon then ui.div {
+						w = "$zeron.menu.glyph.box", h = "$zeron.menu.glyph.box",
+						items = "center", justify = "center", shrink = 0,
+						color = "$text.secondary", shelf_icon(key),
+					} else nil,
+					label = locale.s(key),
+					checked = st,
+					on_click = function()
+						st:set(not st:peek())
+					end,
+				}
 			end
 			local show_rows: { Node } = { heading = locale.s("ds.sidebar.view.show") } :: any
 			for _, d in SHOW do
-				table.insert(show_rows, toggle_row(d.icon, locale.s(d.label), (details :: any)[d.key]))
+				table.insert(show_rows, toggle_row(d.label, (details :: any)[d.key], d.icon))
 			end
 			-- Keep both switches available even when a section is empty.
 			local sections = Menu.Group {
 				heading = "Sections",
-				toggle_row(SHELF_ICONS["ds.sidebar.working"], locale.s("ds.sidebar.working"), working_pref()),
-				if details.archived then toggle_row(SHELF_ICONS["ds.sidebar.archived"], locale.s("ds.sidebar.archived"), details.archived) else nil,
+				toggle_row("ds.sidebar.working", working_pref()),
+				if details.archived then toggle_row("ds.sidebar.archived", details.archived) else nil,
 			}
 			-- Slate: how full a card is: all of it, compact (two lines) in your
 			-- folders, or compact everywhere.

@@ -905,7 +905,7 @@ function M.header_words(name: () -> string, count: () -> string, folded: () -> b
 end
 
 export type SectionProps = {
-	icon: Icon.Name?,
+	icon: Node?,
 	title: string | Message | () -> string,
 	-- Folds (a click on it; folded, how many it holds at its end).
 	open: (() -> boolean)?,
@@ -961,9 +961,10 @@ function M.Section(props: SectionProps): Node
 		-- Use the card's 16-point tile column and its six-point text gap.
 		if props.icon then ui.div {
 			class = "section-icon",
-			shrink = 0,
+			w = 16, h = 16, shrink = 0,
+			items = "center", justify = "center",
 			mr = "$zeron.space.tight",
-			Icon { name = props.icon, size = 16, glyph_stroke = true },
+			props.icon,
 		} else nil,
 		FadeText {
 			props.title,
