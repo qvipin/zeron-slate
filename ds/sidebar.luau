@@ -1089,6 +1089,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		docked: { key: string, opening: boolean, till: number }?,
 		at_end: () -> boolean,
 		open_in: { id: string, settled: boolean }?,
+		-- Slate: the list's height, as its own resize says it, a plain state:
+		-- read where the list's shape and heights are worked out, where a
+		-- ref's box would settle the layout mid-update (a drag over the list
+		-- asks for them, and the engine panics: RefCell already borrowed).
+		view_h: State<number>,
 	}
 	local hold: Hold = {
 		shown_rank = {},
@@ -1097,6 +1102,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return false
 		end,
 		open_in = nil,
+		view_h = ui.use_state(0),
 	}
 
 	-- A scroll's edge fades: each as deep as there is more past it that way
@@ -3644,11 +3650,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- list (whose rows all shrink together) never finds a thousand tiny
 			-- ones in view and builds them all.
 			local t = clock:peek()
-			-- (As the list stands now, not followed: a ref's field follows its
-			-- whole box, and every frame of the sidebar's edge dragged or the
-			-- window resized would build this again, for every row.)
-			local list_now = list_view:peek()
-			local view = ((list_now and list_now.height) or 0) + 2 * SLOT
+			-- (As the list stands now, not followed: every frame of the
+			-- sidebar's edge dragged or the window resized would build this
+			-- again, for every row. Slate: its height as its resize said it,
+			-- not its ref's box, which would settle the layout mid-update.)
+			local view = hold.view_h:peek() + 2 * SLOT
 			if view < 600 then
 				view = 600
 			end
@@ -5290,7 +5296,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- the shelf rise as one, each its own height above the next.
 			local fill_at = s.at["spacer"]
 			if fill_at then
-				local view = list_view.height or 0
+				local view = hold.view_h:get()
 				local fill = math.max(NONE, view - (total - out[fill_at]))
 				total += fill - out[fill_at]
 				out[fill_at] = fill
@@ -5868,6 +5874,13 @@ fn layer(input:LayerInput)->vec4<f32> {
 		end)
 		return ui.list {
 			ref = list_view,
+			-- Slate: its height kept as a plain state (hold.view_h), for the
+			-- shape and heights to read without settling the layout.
+			on_resize = function(size: { w: number, h: number })
+				if math.abs(size.h - hold.view_h:peek()) >= 0.5 then
+					hold.view_h:set(size.h)
+				end
+			end,
 			-- (Filling the box its crossfade keeps: a list is 240 tall unless
 			-- told.)
 			w_full = true,
