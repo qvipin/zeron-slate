@@ -878,7 +878,10 @@ return ui.component(function(props: Props): Node
 	local branch_w = kept("branch_w", 0)
 	local device_w = kept("device_w", 0)
 	local place_known = kept("place_known", false)
-	local folded = kept("fold", { level = 0, access_at = {} } :: Folded)
+	-- (Slate: its own key, the fold's levels meaning other things than
+	-- Zeron's (the place gives way first): a level and widths kept under
+	-- Zeron's meaning are never read back as Slate's.)
+	local folded = kept("fold_slate", { level = 0, access_at = {} } :: Folded)
 	local function measure(into: State<number>, axis: "w" | "h"): (size: Size, _el: Element) -> ()
 		return function(size: Size, _el: Element)
 			local v = if axis == "w" then size.w else size.h
