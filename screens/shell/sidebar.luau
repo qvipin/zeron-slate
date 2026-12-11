@@ -1217,23 +1217,38 @@ local function pr_dialog(): Node
 		local c = if id then chat(id) else nil
 		return if c then Pulls.repository(c.project) else nil
 	end
+	local match = Pulls.search(function()
+		if not pr_open:get() then
+			return nil, nil, nil
+		end
+		return Pulls.reference(pr_input:get(), repo()), pr_chat:get(), nil
+	end)
 	return ds.Dialog {
 		open = pr_open,
 		title = "Link pull request",
 		size = "sm",
 		body = function(): string
+			local found, pending = match()
+			if found then
+				return `#{found.number} · {found.title}`
+			elseif pending then
+				return "Checking GitHub…"
+			elseif Pulls.reference(pr_input:get(), repo()) then
+				return "Couldn’t verify this pull request. Check the number and your GitHub access."
+			end
 			local name = repo()
 			return if name then `Enter a PR number for {name} or paste a GitHub pull request URL.` else "Paste a GitHub pull request URL."
 		end,
 		confirm = {
 			label = "Link",
 			disabled = function(): boolean
-				return Pulls.reference(pr_input:get(), repo()) == nil
+				return match() == nil
 			end,
 			on_click = function()
 				local id = pr_chat:peek()
-				local pr = Pulls.reference(pr_input:peek(), repo())
-				if id and pr then
+				local pr = match()
+				local wanted = Pulls.reference(pr_input:peek(), repo())
+				if id and pr and wanted and pr.url == wanted.url then
 					Pulls.link(id, pr)
 					pr_open:set(false)
 				end

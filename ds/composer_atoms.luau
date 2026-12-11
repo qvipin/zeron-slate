@@ -13,6 +13,7 @@ export type ChipData = {
 	file_icon: string?,
 	dir: boolean?,
 	trigger: string?,
+	pull: { number: number, url: string, title: string?, state: string? }?,
 	value: string?,
 }
 
@@ -195,7 +196,7 @@ function M.from_mention(item: any, trigger: string, token: string): ChipSpec?
 	end
 	local data: ChipData
 	if trigger == "#" then
-		data = { kind = "pull_request", label = token, link = item.link, icon = "pull-request", trigger = "#", value = item.value }
+		data = { kind = "pull_request", label = token, link = item.link, pull = item.pull, icon = item.icon, trigger = "#", value = item.value }
 	elseif trigger == "@" then
 		if item.section == "attachments" then
 			local what = item.attachment_kind or "file"

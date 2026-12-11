@@ -86,6 +86,16 @@ function M.use(opts: Use)
 		end
 		return t
 	end)
+	local Pulls = require("@app/screens/shell/plugin_links")
+	local pull = Pulls.search(function()
+		local t = token:get()
+		if not t or t.trigger ~= "#" or not focused:get() or ui.window.active:get() == false
+			or away_from() == t.from or (opts.in_view and not opts.in_view()) then
+			return nil, nil, nil
+		end
+		local source = sources()
+		return Pulls.reference(t.query, source.pull_repo), source.pull_chat, source.pull_project
+	end)
 	local scope = ui.use_state("all")
 	local function sections_of(t: Token?): { Launcher.Section }?
 		return if t and opts.sections then opts.sections[t.trigger] else nil
@@ -127,16 +137,17 @@ function M.use(opts: Use)
 			return out
 		end
 		if t.trigger == "#" then
-			local repo = sources().pull_repo
-			if not repo then
+			local pr = pull()
+			if not pr or tostring(pr.number) ~= t.query or pr.url ~= `https://github.com/{sources().pull_repo}/pull/{t.query}` then
 				return {}
 			end
 			return { {
-				label = `Link PR #{t.query}`,
-				detail = repo,
+				label = `#{pr.number}`,
+				detail = pr.title,
 				value = t.query,
-				icon = "pull-request",
-				link = `https://github.com/{repo}/pull/{t.query}`,
+				icon = if pr.state == "merged" then "git-merge" elseif pr.state == "closed" then "pull-request-closed" elseif pr.state == "draft" then "pull-request-draft" else "pull-request",
+				link = pr.url,
+				pull = pr,
 			} }
 		end
 		local items = sources()[t.trigger]
@@ -188,7 +199,7 @@ function M.use(opts: Use)
 	end)
 	local function open(): boolean
 		local t = token:get()
-		return t ~= nil and away_from() ~= t.from and live()
+		return t ~= nil and away_from() ~= t.from and live() and (t.trigger ~= "#" or #shown:get() > 0)
 	end
 	local offset = ui.use_state(0)
 	local function reveal(i: number)
@@ -257,6 +268,12 @@ function M.use(opts: Use)
 		local el = opts.field:peek()
 		if not t or not el then
 			return
+		end
+		if t.trigger == "#" then
+			local current = shown:peek()[1] :: any
+			if not current or current.link ~= (item :: any).link then
+				return
+			end
 		end
 		local now = opts.value:peek()
 		local from, to, text, tok = M.pick(now, t.to, item, sources())
@@ -343,8 +360,11 @@ function M.use(opts: Use)
 		return if open() and list and list[active:get()] then `mention-{active:get()}` else nil
 	end
 	local function row(item: Item, i: number): Node
+		local pr = (item :: any).pull
 		local lead: Node
-		if item.file then
+		if pr then
+			lead = Icon { name = item.icon :: Icon.Name, size = 16, color = `$zeron.pr.{pr.state}` }
+		elseif item.file then
 			lead = FileIcon { name = item.label, dir = item.dir, size = 16 }
 		else
 			lead = Icon { name = item.icon or "command", size = 16 }
@@ -355,7 +375,8 @@ function M.use(opts: Use)
 			selected = function()
 				return active:get() == i
 			end,
-			label = item.label,
+			label = if pr then `{item.label} {pr.title}` else item.label,
+			tooltip = if pr then `{pr.title} · {pr.state}` else nil,
 			h = ROW,
 			w_full = true,
 			px = "$space.2",
@@ -391,7 +412,8 @@ function M.use(opts: Use)
 				return ""
 			end
 			if t.trigger == "#" then
-				return "Pull request"
+				local pr = pull()
+				return if pr then `{sources().pull_repo} · {pr.state}` else "Pull request"
 			end
 			local titles = opts.titles or {}
 			return titles[t.trigger]
@@ -423,7 +445,7 @@ function M.use(opts: Use)
 		end, {
 			key = function(entry: { item: Item, i: number }): string
 				local item = entry.item :: any
-				return if item.icon == "pull-request" then item.link else tostring(entry.i)
+				return if item.pull then item.link else tostring(entry.i)
 			end,
 			gap = "$zeron.list.gap",
 		})
@@ -442,7 +464,7 @@ function M.use(opts: Use)
 				local from, aways, key = t.from, away, key_now()
 				ui.after(0, function()
 					local now = token:peek()
-					if now and now.from == from and away == aways and key_now() == key and live_now() then
+					if now and now.from == from and now.trigger == t.trigger and (now.trigger ~= "#" or now.query == t.query) and away == aways and key_now() == key and live_now() then
 						dismiss(key, from)
 					end
 				end)
@@ -450,7 +472,8 @@ function M.use(opts: Use)
 			at_caret = true,
 			autofocus = false,
 			w = function(): number
-				return if sections_of(token:get()) then Launcher.width() else WIDTH
+				local t = token:get()
+				return if t and t.trigger == "#" then 410 elseif sections_of(t) then Launcher.width() else WIDTH
 			end,
 			placement = { side = "top", align = "start", offset = 8 },
 			anchor = anchor,
@@ -483,7 +506,8 @@ function M.use(opts: Use)
 						Menu.Heading { title, first = true },
 						ui.show(loading, ui.column { gap = "$zeron.list.gap", table.unpack(skeleton) }),
 						ui.show(function()
-							return not loading() and #(shown:get() or EMPTY_ITEMS) == 0
+							local t = token:get()
+							return t ~= nil and t.trigger ~= "#" and not loading() and #shown:get() == 0
 						end, ui.row {
 							id = "mention-empty",
 							h = ROW,

@@ -67,6 +67,8 @@ git config core.hooksPath .githooks
 
 To test Usage display, copy `scripts/slate_usage.test.luau` into the `tests/` directory of a temporary copy of Zeron's UI with Slate applied. Run `zgx test <ui-directory> "Slate usage"` to exercise both modes in settings, the sidebar, provider cards, the model picker and both composers.
 
+To test pull request mentions, copy `scripts/slate_pr_*.luau` to the root of the temporary UI and `scripts/slate_pr.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "PR refs"`. The fixtures simulate GitHub replies, including delayed and missing results.
+
 CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
 
 ## Zeron releases

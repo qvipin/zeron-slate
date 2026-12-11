@@ -29,10 +29,10 @@ end
 -- pull request panel, takes the links while it's on; else Zeron's own does.
 local PLUGINS = { "github-slate", "github" }
 
-local function owner(): string?
+local function owner(lookup: boolean?): string?
 	local on: { [string]: boolean } = {}
 	for _, entry in settings:peek() do
-		on[entry.plugin] = entry.values ~= nil and entry.values.open_pr_links == true
+		on[entry.plugin] = entry.values ~= nil and (lookup == true or entry.values.open_pr_links == true)
 	end
 	for _, id in PLUGINS do
 		if on[id] then
@@ -105,39 +105,112 @@ local function save(id: string, pr: Pull?)
 	linked:set(all)
 end
 
--- Resolve display metadata through the enabled GitHub integration. Keep
--- the explicit address usable offline without guessing the PR's state.
-local checked: { [string]: number } = {}
-function M.refresh(id: string)
-	local pr = linked:peek()[id]
-	local plugin = owner()
-	if not pr or not plugin or os.time() - (checked[id] or 0) < 300 then
+-- Only the exact repository and PR number can satisfy a lookup. A plugin's
+-- link-opening preference is independent of whether it can read GitHub.
+local function summary(pr: Pull, d: any): Pull?
+	if type(d) ~= "table" or d.number ~= pr.number or type(d.url) ~= "string"
+		or string.lower(d.url) ~= string.lower(pr.url) or type(d.title) ~= "string"
+		or d.title == "" or type(d.state) ~= "string" then
+		return nil
+	end
+	local state = string.lower(d.state)
+	if state ~= "open" and state ~= "closed" and state ~= "merged" and state ~= "draft" then
+		return nil
+	end
+	return {
+		url = pr.url,
+		number = pr.number,
+		title = string.gsub(d.title, "[\r\n]+", " "),
+		state = if state == "open" and d.isDraft then "draft" else state,
+	}
+end
+
+function M.fetch(pr: Pull, session: string?, project: string?, done: (any) -> ())
+	local plugin = owner(true)
+	if not plugin then
+		done(nil)
 		return
 	end
-	checked[id] = os.time()
-	local url = pr.url
-	local ok, req = pcall(ui.call, `plugin.{plugin}.github_call`, { op = "pr", session = id, url = url })
-	if ok and req then
-		req:after(function(d: any)
-			local current = linked:peek()[id]
-			if not current or current.url ~= url or type(d) ~= "table" or d.number ~= current.number then
+	local ok, req = pcall(ui.call, `plugin.{plugin}.github_call`, {
+		op = "pr",
+		session = session,
+		project = if not session then project else nil,
+		url = pr.url,
+	})
+	if not ok or not req then
+		done(nil)
+		return
+	end
+	req:after(done, function()
+		done(nil)
+	end)
+end
+
+local function lookup(pr: Pull, session: string?, project: string?, done: (Pull?) -> ())
+	M.fetch(pr, session, project, function(d: any)
+		done(summary(pr, d))
+	end)
+end
+
+-- A search belongs to one field. Invalidate even an outstanding request
+-- when its text, target or focus changes. Never display a stale match.
+function M.search(read: () -> (Pull?, string?, string?)): () -> (Pull?, boolean)
+	local result = ui.use_state(nil :: Pull?)
+	local pending = ui.use_state(false)
+	local generation = 0
+	local last: string? = nil
+	ui.effect(function()
+		local pr, session, project = read()
+		local key = if pr then `{session or ""}|{project or ""}|{pr.url}` else nil
+		if key == last then
+			return
+		end
+		last = key
+		generation += 1
+		local mine = generation
+		result:set(nil)
+		pending:set(pr ~= nil)
+		if not pr then
+			return
+		end
+		ui.after(180, function()
+			if mine ~= generation then
 				return
 			end
-			local state = string.lower(d.state or "")
-			if state ~= "open" and state ~= "closed" and state ~= "merged" and state ~= "draft" then
-				return
-			end
-			save(id, { url = url, number = current.number, title = d.title, state = if state == "open" and d.isDraft then "draft" else state })
-		end, function() end)
+			lookup(pr, session, project, function(found: Pull?)
+				if mine == generation then
+					pending:set(false)
+					result:set(found)
+				end
+			end)
+		end)
+	end)
+	ui.on_cleanup(function()
+		generation += 1
+	end)
+	return function(): (Pull?, boolean)
+		return result:get(), pending:get()
 	end
 end
 
-function M.link(id: string, pr: Pull?)
-	checked[id] = nil
-	save(id, pr)
-	if pr then
-		M.refresh(id)
+local checked: { [string]: number } = {}
+function M.refresh(id: string)
+	local pr = linked:peek()[id]
+	if not pr or os.time() - (checked[id] or 0) < 300 then
+		return
 	end
+	checked[id] = os.time()
+	lookup(pr, id, nil, function(found: Pull?)
+		local current = linked:peek()[id]
+		if found and current and current.url == found.url then
+			save(id, found)
+		end
+	end)
+end
+
+function M.link(id: string, pr: Pull?)
+	checked[id] = if pr then os.time() else nil
+	save(id, pr)
 end
 
 -- A draft can mention several PRs. Send all the links, and use the first
@@ -151,8 +224,11 @@ function M.sent(id: string, atoms: { any })
 	end
 	if first then
 		local pr = M.reference(first.data.link, nil)
-		if pr then
-			M.link(id, pr)
+		if pr and first.data.pull then
+			local verified = summary(pr, first.data.pull)
+			if verified then
+				M.link(id, verified)
+			end
 		end
 	end
 end

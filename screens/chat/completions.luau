@@ -144,7 +144,9 @@ function M.bind(b: Bind): { [string]: any }
 		end
 		given["@"] = at
 		if b.project and Draft.holds(b.text, "#") then
-			given.pull_repo = Pulls.repository(b.project())
+			given.pull_project = b.project()
+			given.pull_chat = if b.chat and b.in_chat() then b.chat() else nil
+			given.pull_repo = Pulls.repository(given.pull_project)
 		end
 		local catalog = Invocations.catalog(invocation_key())
 		given["/"] = Invocations.items(catalog, "command")
