@@ -3859,15 +3859,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				pinned_sec[sec.id] = true
 			end
 		end
-		if feed and #pins > 0 then
-			sessions_rows("pinned", pins, "none", {}, "pinned")
-		elseif feed and (d ~= nil or (gd ~= nil and next(pinned_sec) == nil)) then
-			-- Slate: dragged with nothing pinned, the place to pin at the
-			-- list's top as T3's pinned boundary shows while a thread is
-			-- dragged: opening as the drag starts, lit while it's over it.
-			add({ kind = "pindrop", key = "drop:pinned", place = "pinned", chain = zoned({}, true), base = function(): number
-				return PIN_DROP + FEED_ROW_GAP
-			end })
+		if feed then
+			-- Slate: a chat or group not pinned being dragged, the place to
+			-- pin at the list's top, over any pinned, as T3's pinned boundary
+			-- shows while a thread is dragged: opening as the drag starts, lit
+			-- while it's over it (a drop there, the first pinned).
+			if (d ~= nil and d.list ~= "pinned") or (gd ~= nil and not pinned_sec[gd]) then
+				add({ kind = "pindrop", key = "drop:pinned", place = "pinned", chain = zoned({}, true), base = function(): number
+					return PIN_DROP + FEED_ROW_GAP
+				end })
+			end
+			if #pins > 0 then
+				sessions_rows("pinned", pins, "none", {}, "pinned")
+			end
 		elseif #pins > 0 or d ~= nil or (gd ~= nil and next(pinned_sec) == nil) then
 			local f = pinned_fold()
 			local for_drag = #pins == 0
@@ -4480,7 +4484,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 		elseif it.kind == "gap" then
 			index = (it.gap :: Gap).index
-		elseif it.kind == "title" or it.kind == "own" or it.kind == "agroup" then
+		elseif it.kind == "title" or it.kind == "own" or it.kind == "agroup" or it.kind == "pindrop" then
 			index = 1
 		else
 			index = (sh.counts[list] or 0) + 1
@@ -4511,6 +4515,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local pins: { B } = {}
 		local list: { B } = {}
 		local pinned_chats: B? = nil
+		-- (The place to pin's foot, while it shows.)
+		local zone_to: number? = nil
 		local cur: B? = nil
 		local top = 0
 		for i, it in sh.items do
@@ -4526,8 +4532,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			elseif it.grouped and cur and it.place == cur.id then
 				(cur :: B).to = top + h;
 				(cur :: B).tail = tail
+			elseif it.kind == "pindrop" then
+				zone_to = top + h
+				cur = nil
 			elseif it.place == "pinned" then
-				pinned_chats = { pin = true, from = 0, to = top + h, head = 0, tail = tail }
+				pinned_chats = { pin = true, from = zone_to or 0, to = top + h, head = 0, tail = tail }
 				cur = nil
 			elseif it.kind == "session" and it.place == "regular" then
 				local b: B = { pin = false, from = top, to = top + h, rank = hold.grank[it.key], head = 0, tail = tail }
@@ -4548,11 +4557,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			return nil
 		end
-		local zone_open = drag_zone ~= nil and (drag_zone :: any).opened == true
 		local line: number? = nil
 		local land: { pin: number?, at: number? }? = nil
 		local pin_to = if pinned_chats then pinned_chats.to else nil
-		if zone_open and #pins == 0 and pin_to and cy < pin_to then
+		if zone_to and cy < zone_to then
 			-- (The place to pin shows where it goes.)
 			land = { pin = 1 }
 		elseif pin_to and cy < pin_to then
