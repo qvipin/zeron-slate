@@ -1,6 +1,6 @@
 {
   "ds/account_row.luau": "7e06bd6940cfbb65",
-  "ds/activity.luau": "2d3120bdfa8fc1c5",
+  "ds/activity.luau": "1b53c48cc070506d",
   "ds/badge.luau": "1bf43ba422d9c4f4",
   "ds/composer.luau": "cc404feb3bca8460",
   "ds/context_menu.luau": "c124e6d7f2d96d98",
@@ -14,7 +14,7 @@
   "ds/themes/zeron-dark.json": "9f269c7b9fbfc454",
   "ds/themes/zeron-light.json": "ad67af878445cc5e",
   "ds/tokens.luau": "16615f62e64aec08",
-  "ds/transcript.luau": "27122df7c58702ec",
+  "ds/transcript.luau": "3ec95dd8aaa89ae2",
   "screens/chat/composer.luau": "8deb7de1a2391a66",
   "screens/chat/lane_tab.luau": "015a1a59bde42d5d",
   "screens/files/init.luau": "ed2d69933d371860",

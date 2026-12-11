@@ -628,29 +628,22 @@ local function copy_command_text(t: Tool): string
 	return ""
 end
 
--- Slate: `clip` and `text` are the row's, so it knows when its line is cut
--- off (`cut`): the line then fades out (the opened card shows it whole).
-local function target_line(now: () -> Tool, refs: { clip: any, text: any }?): Node
-	local clip = if refs then refs.clip else ui.ref()
-	local text = if refs then refs.text else ui.ref()
-	local function cut(): boolean
-		return (text.width or 0) > (clip.width or 0) + 0.5
-	end
+local function target_line(now: () -> Tool): Node
+	-- (Zeron 0.3.30: the fade only where the line runs past its room, the
+	-- engine's own `fade_overflow`, rather than two measured refs read on
+	-- every frame. Slate: `relative`, for its own call's cover below.)
 	return ui.row {
-		ref = clip,
 		shrink = 1,
 		min_w = 0,
 		overflow = "hidden",
 		items = "center",
 		relative = true,
-		fade_x = function()
-			return { 0, if cut() then 24 else 0 }
-		end,
+		fade_x = { 0, 24 },
+		fade_overflow = true,
 		ui.text {
 			function(): string
 				return line_of(now())
 			end,
-			ref = text,
 			shrink = 0,
 			literal = true,
 			font = "$font.mono",
@@ -819,9 +812,7 @@ local function thought_row(
 		return CALLS_OPEN:get()[id] == true
 	end
 	local function set_open(on: boolean)
-		local all = table.clone(CALLS_OPEN:peek())
-		all[id] = on
-		CALLS_OPEN:set(all)
+		CALLS_OPEN:set_key(id, if on then true else nil)
 	end
 	local function live(): boolean
 		return now().live == true
@@ -1456,9 +1447,7 @@ return ui.component(function(props: Props): Node
 	end
 	local function choose(on: boolean)
 		if key then
-			local all = table.clone(GROUPS_CHOSEN:peek())
-			all[key] = on
-			GROUPS_CHOSEN:set(all)
+			GROUPS_CHOSEN:set_key(key, on)
 		else
 			own:set(on)
 		end
@@ -1674,7 +1663,26 @@ return ui.component(function(props: Props): Node
 			local h = MEASURED[`{own_key}:{key_of(t)}`]
 			local open = CALLS_OPEN:peek()[key_of(t)] == true
 			if t.kind ~= "thought" then
-				return if open and h then h else ROW
+				if not open then
+					return ROW
+				end
+				if h then
+					return h
+				end
+				-- Reasonable initial height estimate for unmeasured expanded tool cards so
+				-- first-scroll virtualization doesn't resize every row from 26 px to 340 px.
+				if type(t.diff) == "table" and type((t.diff :: any).lines) == "table" then
+					local n = #((t.diff :: any).lines)
+					return ROW + math.min(340, math.max(60, n * 21 + 48))
+				end
+				if type(t.stats) == "table" and #(t.stats :: any) > 0 then
+					return ROW + math.min(260, #(t.stats :: any) * 24 + 32)
+				end
+				if type(t.output) == "string" and t.output ~= "" then
+					local _, nl = string.gsub(t.output, "\n", "")
+					return ROW + math.min(286, math.max(52, (nl + 1) * 19 + 46))
+				end
+				return ROW + 84
 			end
 			if h and (open or h <= first_folded) then
 				return h
