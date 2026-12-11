@@ -408,6 +408,8 @@ local DRAG_SLIDE = { duration = 150, ease = "out(3)" }
 local GROUP_LIFTED = 0.4
 -- Slate: the line where a dragged group would land (its thickness).
 local GROUP_LINE = 2
+-- Slate: the line's inset from the cards' edges, and the ring at its start.
+local LINE_INSET, LINE_RING = 4, 8
 -- Slate: how far under a group heading's middle its rail starts (its
 -- chevron's foot and a little room).
 local RAIL_FROM = 6
@@ -970,7 +972,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		-- (With nowhere else to put them, it makes one, as T3's does.)
 		if #into == 0 then
-			table.insert(ours, { label = verb, icon = "list", on_select = function()
+			-- (Its only group its own: what it offers is a new one.)
+			table.insert(ours, { label = if grouped then "New group" else verb, icon = if grouped then "plus" else "list", on_select = function()
 				new_group(ids)
 			end })
 		else
@@ -1157,6 +1160,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- list (a rank between the blocks it's let go between), and the
 		-- working out of it.
 		chat_at: number?,
+		-- Slate: a group drag's landing, followed (for its card's badge);
+		-- the list's ranks as a drag began (nothing moves under it while
+		-- it's held); what a drop would do, in a word, and its tone.
+		gland: State<any>,
+		frozen: { [string]: number }?,
+		verb: () -> (string?, string?),
+		snapshot: () -> (),
+		badge: () -> Node,
 		chat_land: (sh: any, heights: { number }, cy: number, chat: string) -> (number?, number?),
 		rail_ink: (group: string?) -> string,
 		gdrop: () -> (),
@@ -1179,6 +1190,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		gover = function() end,
 		near_top = function() end,
 		chat_at = nil,
+		gland = ui.use_state(nil :: any),
+		frozen = nil,
+		verb = function(): (string?, string?)
+			return nil, nil
+		end,
+		snapshot = function() end,
+		badge = function(): Node
+			return ui.div {}
+		end,
 		chat_land = function(): (number?, number?)
 			return nil, nil
 		end,
@@ -1510,7 +1530,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 
 				on_click = r.on_click,
 				on_hover = function(inside: boolean)
-					hovered:set(inside)
+					-- (Slate: not while something's dragged over it: its actions
+					-- in its time's place would read as a place to drop.)
+					hovered:set(inside and drag:peek() == nil and hold.gdrag:peek() == nil)
 				end,
 				label = r.name,
 				w = width,
@@ -2428,7 +2450,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						rounded = "$radius.sm",
 						-- (Its words as the card's: the project's name 12 on 16,
 						-- its title 14 on 20.)
-						ui.row { w_full = true, h = FEED_LINE, items = "center", hint(if p then p.name else "", "$text.secondary", "$font.size.sm") },
+						ui.row {
+							w_full = true,
+							h = FEED_LINE,
+							pr = "$space.2",
+							items = "center",
+							hint(if p then p.name else "", "$text.secondary", "$font.size.sm"),
+							ui.div { grow = 1 },
+							-- (Slate: what letting it go here would do.)
+							hold.badge(),
+						},
 						ui.row {
 							w_full = true,
 							h = FEED_LINE,
@@ -3556,6 +3587,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				together = true,
 			};
 			(drag_zone :: any).opened = false
+			hold.frozen = table.clone(hold.grank)
 			drag:set(d)
 			gaps_changed()
 		end)
@@ -3565,6 +3597,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		gaps = {}
 		drag_zone = nil
 		hold.chat_at = nil
+		hold.frozen = nil
 		hold.gline:set(nil)
 		leaving = still(0)
 		over:set(nil)
@@ -3595,6 +3628,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				together = true,
 			};
 			(drag_zone :: any).opened = false
+			hold.frozen = table.clone(hold.grank)
 			hold.gdrag:set(id)
 			gaps_changed()
 		end)
@@ -3606,6 +3640,117 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	hold.rail_ink = function(group: string?): string
 		local o = over:get()
 		return if group ~= nil and o ~= nil and o.list == group and drag:get() ~= nil then "$accent" else "$border.strong"
+	end
+	-- Slate: with Order Custom, every chat and group in the list kept where
+	-- it stands as one is first moved (new chats coming in over them, newest
+	-- first, as T3's unarranged threads do).
+	hold.snapshot = function()
+		local chats = table.clone(CHAT_AT:peek())
+		local metas = table.clone(GROUP_META:peek())
+		local changed = false
+		for key, r in hold.frozen or hold.grank do
+			local cid = string.match(key, "^s:(.+)$")
+			local gid = string.match(key, "^agroup:(.+)$")
+			if cid and chats[cid] == nil then
+				chats[cid] = r
+				changed = true
+			elseif gid and (metas[gid] == nil or (metas[gid].at == nil and metas[gid].pin == nil)) then
+				metas[gid] = { at = r, since = os.time() }
+				changed = true
+			end
+		end
+		if changed then
+			CHAT_AT:set(chats)
+			GROUP_META:set(metas)
+		end
+	end
+	-- Slate: what a drop where it's held would do, for the lifted card's
+	-- badge (T3's drop verb): its word, and its tone ("accent", "danger",
+	-- "quiet": where it's held keeps nothing).
+	hold.verb = function(): (string?, string?)
+		local custom = GROUP_ORDER:get() == "custom"
+		local gid = hold.gdrag:get()
+		if gid then
+			local l = hold.gland:get()
+			if not l then
+				return nil, nil
+			end
+			local pinned = (GROUP_META:peek()[gid] or {}).pin ~= nil
+			if l.pin then
+				return if pinned then "Move" else "Pin", "accent"
+			end
+			if pinned then
+				return "Unpin", "accent"
+			end
+			return if custom then "Move" else "Sorted by recent", if custom then "accent" else "quiet"
+		end
+		local d = drag:get()
+		local o = over:get()
+		if not d or not o then
+			return nil, nil
+		end
+		if o.list == "pinned" then
+			return if d.list == "pinned" then "Move" else "Pin", "accent"
+		elseif o.list == "archived" then
+			return "Archive", "danger"
+		elseif o.list == "regular" then
+			hold.gline:get()
+			if d.list == "pinned" then
+				return "Unpin", "accent"
+			end
+			for _, sec in places:peek().sections do
+				if sec.id == d.list then
+					return "Remove from group", "accent"
+				end
+			end
+			if custom then
+				return if hold.chat_at ~= nil then "Move" else nil, "accent"
+			end
+			return "Sorted by recent", "quiet"
+		end
+		for _, sec in places:peek().sections do
+			if sec.id == o.list then
+				if d.list == sec.id then
+					return nil, nil
+				end
+				return `Move to {sec.name}`, "accent"
+			end
+		end
+		return nil, nil
+	end
+	-- Slate: the lifted card's badge, at its line's end: the drop's word in
+	-- its tone, on a tint of it, a hairline round it (T3's drop verb).
+	hold.badge = function(): Node
+		local function word(): string?
+			local w = hold.verb()
+			return w
+		end
+		local function tone(): string
+			local _, t = hold.verb()
+			return if t == "danger" then "$danger" elseif t == "quiet" then "$text.tertiary" else "$accent"
+		end
+		return ui.show(function(): boolean
+			return word() ~= nil
+		end, ui.row {
+			class = "drop-verb",
+			shrink = 0,
+			h = 18,
+			px = "$space.1",
+			items = "center",
+			rounded = "$radius.sm",
+			border = 1,
+			border_color = tone,
+			color = tone,
+			ui.text {
+				function(): string
+					return word() or ""
+				end,
+				literal = true,
+				text_size = "$font.size.xs",
+				weight = "$font.weight.medium",
+				color = tone,
+			},
+		})
 	end
 	hold.near_top = function(cy: number)
 		if not drag_zone or not act_peek() then
@@ -3623,6 +3768,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	hold.gend = function()
 		hold.gpend = nil
 		hold.land = nil
+		hold.frozen = nil
+		hold.gland:set(nil)
 		over:set(nil)
 		drag_zone = nil
 		drag_y = nil
@@ -3789,7 +3936,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					last = i == #sessions and not tail,
 					trunk = trunk,
 					base = function(): number
-						return session_h(s, row_by, feed, slim) + (if feed and not slim then FEED_ROW_GAP else gap_after)
+						-- (Slate: a group's last chat with a heading's room under
+						-- it, so where a group ends reads as where one begins.)
+						return session_h(s, row_by, feed, slim) + (if feed and not slim then FEED_ROW_GAP else gap_after) + (if grouped and i == #sessions then GROUP_ROOM else 0)
 					end,
 				})
 			end
@@ -4135,28 +4284,26 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				for i, s in all do
 					local sec = sec_by[placed[s.id] or ""]
 					local raw = ranks[s.id] or 0
+					local frozen = if d ~= nil or gd ~= nil then hold.frozen else nil
 					if not sec then
-						-- (Slate: with Order Custom, a chat moved where it was put.)
+						-- (Slate: with Order Custom, a chat moved where it was put;
+						-- while a drag is held, where it stood as it began.)
 						local held = if GROUP_ORDER:get() == "custom" then CHAT_AT:get()[s.id] else nil
-						table.insert(blocks, { rank = held or (raw - i * 1e-6), n = i, s = s })
+						local r = held or (raw - i * 1e-6)
+						if frozen and frozen[`s:{s.id}`] then
+							r = frozen[`s:{s.id}`]
+						end
+						table.insert(blocks, { rank = r, n = i, s = s })
 					elseif not placed_group[sec.id] then
 						placed_group[sec.id] = true
 						local r = raw - i * 1e-6
 						local m = gm[sec.id]
-						if m and m.at and m.since then
-							if raw <= m.since or GROUP_ORDER:get() == "custom" then
-								r = m.at
-							else
-								-- (A chat of it moved since: it rides with its newest
-								-- from now on, its held place let go, after the build.)
-								local id, since = sec.id, m.since
-								ui.after(0, function()
-									local now = GROUP_META:peek()[id]
-									if now and now.since == since then
-										meta_set(id, nil)
-									end
-								end)
-							end
+						-- (With Order Custom, a group moved where it was put.)
+						if m and m.at and GROUP_ORDER:get() == "custom" then
+							r = m.at
+						end
+						if frozen and frozen[`agroup:{sec.id}`] then
+							r = frozen[`agroup:{sec.id}`]
 						end
 						table.insert(blocks, { rank = r, n = i, sec = sec })
 					end
@@ -4533,12 +4680,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local gm = GROUP_META:peek()
 		type B = { from: number, to: number, rank: number?, head: number, tail: number }
 		local list: { B } = {}
+		-- (Where it stands now, among them: let go there, nothing moves.)
+		local own_k: number? = nil
 		local cur: B? = nil
 		local cur_id: string? = nil
 		local top = 0
 		for i, it in sh.items do
 			local h = heights[i] or 0
-			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP else 0
+			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP + (if it.grouped and it.last then GROUP_ROOM else 0) else 0
 			if it.kind == "agroup" then
 				local sid = (it.sec :: Section).id
 				local b: B = { from = top, to = top + h, rank = hold.grank[it.key], head = GROUP_ROOM, tail = 0 }
@@ -4553,6 +4702,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				cur, cur_id = nil, nil
 				if not (it.s and (it.s :: Session).id == chat) then
 					table.insert(list, { from = top, to = top + h, rank = hold.grank[it.key], head = 0, tail = tail })
+				else
+					own_k = #list + 1
 				end
 			else
 				cur, cur_id = nil, nil
@@ -4565,6 +4716,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				k = j
 				break
 			end
+		end
+		if own_k and k == own_k then
+			return nil, nil
 		end
 		local above, below = list[k - 1], list[k]
 		local ra, rb = if above then above.rank else nil, if below then below.rank else nil
@@ -4619,6 +4773,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local it = hit :: Item
+		-- Slate: with Order Custom, a chat over a group's heading's top or its
+		-- last chat's foot goes between it and its neighbour, not into it.
+		if custom_chat and ((it.kind == "agroup" and dy < hh * 0.35) or (it.grouped and it.last and dy > hh * 0.65)) then
+			to_list()
+			return
+		end
 		-- Slate: below the list's last row, a group's or not, the list.
 		if (it.grouped or it.kind == "agroup") and cy >= top + hh then
 			to_list()
@@ -4685,7 +4845,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local top = 0
 		for i, it in sh.items do
 			local h = heights[i] or 0
-			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP else 0
+			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP + (if it.grouped and it.last then GROUP_ROOM else 0) else 0
 			if it.kind == "agroup" then
 				local sid = (it.sec :: Section).id
 				local b: B = { id = sid, pin = gm[sid] ~= nil and gm[sid].pin ~= nil, from = top, to = top + h, rank = hold.grank[it.key], head = GROUP_ROOM, tail = 0 }
@@ -4760,9 +4920,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local ra, rb = if above then above.rank else nil, if below then below.rank else nil
 			local at: number = if ra and rb then (ra + rb) / 2 elseif rb then rb + 1 elseif ra then ra - 1 else os.time()
 			land = { at = at }
-			line = between(above or pins[#pins] or pinned_chats, below)
+			-- (By activity, the list is as its chats' moves have it: no line
+			-- for a place it won't keep.)
+			if GROUP_ORDER:peek() == "custom" then
+				line = between(above or pins[#pins] or pinned_chats, below)
+			end
 		end
 		hold.land = land
+		local was = hold.gland:peek()
+		if (was == nil) ~= (land == nil) or (was and land and (was.pin ~= land.pin or (was.at == nil) ~= (land.at == nil))) then
+			hold.gland:set(land)
+		end
 		-- (Over the place to pin, it's lit, as for a chat.)
 		set_over(if land and land.pin and line == nil then { list = "pinned", index = 1 } else nil)
 		if hold.gline:peek() ~= line then
@@ -4801,8 +4969,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				all[sid] = { pin = k }
 			end
 			GROUP_META:set(all)
-		else
+		elseif GROUP_ORDER:peek() == "custom" then
+			hold.snapshot()
 			meta_set(id, { at = land.at, since = os.time() })
+		elseif (GROUP_META:peek()[id] or {}).pin then
+			-- (By activity: unpinned, back where its newest chat stands.)
+			meta_set(id, nil)
 		end
 	end
 	-- Where a dragged section lands among yours: before or after the one
@@ -5076,11 +5248,32 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					hold.gend()
 				end,
 				drag_preview = function()
-					return lifted(
-						GROUP_HEAD,
-						ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "alt-arrow-down", size = 12 } },
-						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" }
-					)
+					-- (Slate: lifted as it stands: its chevron on the rail's
+					-- line, its name on the cards' words' line, as tall as it,
+					-- on the menus' glass.)
+					local card: ContainerProps = {
+						w = room_now() - PAD * 2,
+						h = GROUP_HEAD,
+						pl = ui.raw(GROUP_RAIL - 6, "the chevron's middle on the rail"),
+						pr = ui.raw(EDGE, "as the heading's"),
+						gap = "$space.2",
+						items = "center",
+						rounded = "$radius.sm",
+						ui.div {
+							w = 12,
+							h = 12,
+							shrink = 0,
+							mr = ui.raw(GROUP_INDENT + TOP - (GROUP_RAIL + 6) - 8, "the name on the cards' words' line"),
+							items = "center",
+							justify = "center",
+							color = "$text.tertiary",
+							Icon { name = if open() then "alt-arrow-down" else "alt-arrow-right", size = 12 },
+						},
+						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
+						hold.badge(),
+					}
+					Glass.style(card, "menu")
+					return ui.row(card)
 				end,
 				-- (A button, as T3's heading is: its name its label.)
 				role = "button",
@@ -5261,18 +5454,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				absolute = true,
 				left = 0,
 				top = 0,
-				bottom = 0,
+				-- (On through the gap under the card, to the next card's rail:
+				-- one rail down the group, unbroken.)
+				bottom = -FEED_ROW_GAP,
 				w = GROUP_INDENT,
 				pointer_events = "none",
 				aria_hidden = true,
 				draw = function(c, w, h)
-					-- (The elbow meets the card at its middle, the gap under
-					-- the card not counted.)
 					-- (Slate: on the chevron's middle, GROUP_RAIL in, as the
-					-- heading's rail stub over it is.)
+					-- heading's rail stub over it is; the elbow meeting the
+					-- card at its middle and at its edge, GROUP_INDENT in, so a
+					-- card's wash takes it up with no gap.)
 					local x, r = GROUP_RAIL, 5
-					local y = math.floor((h - FEED_ROW_GAP) / 2) + 0.5
-					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w - 3, y)
+					local card_h = h - FEED_ROW_GAP
+					local y = math.floor(card_h / 2) + 0.5
+					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w, y)
 					if not is_last:get() then
 						path = path:move(x, y - r):line(x, h)
 					end
@@ -6589,15 +6785,21 @@ fn layer(input:LayerInput)->vec4<f32> {
 				elseif o then
 					place(payload.session, if o.list == "regular" then nil else o.list, o.index)
 					if o.list == "regular" and at and act_peek() and GROUP_ORDER:peek() == "custom" then
+						hold.snapshot()
 						chat_at_set(payload.session, at)
 					end
 				end
 				slide_from(before)
 			end,
 		}
-		-- Slate: where a dragged group would land, a line across the cards'
-		-- width in the middle of the room between the two blocks it comes
-		-- between (hold.gover), over the list as it scrolls.
+		-- Slate: where a dragged chat or group would land, a line in the
+		-- middle of the room between the two blocks it comes between, inset
+		-- from the cards' edges, a ring at its start (Synara's tree's
+		-- insertion line: never read as a card's border), over the list as it
+		-- scrolls.
+		local function line_top(): number
+			return (hold.gline:get() or 0) - list_offset:get()
+		end
 		return ui.div {
 			relative = true,
 			w_full = true,
@@ -6609,13 +6811,32 @@ fn layer(input:LayerInput)->vec4<f32> {
 				absolute = true,
 				left = 0,
 				right = 0,
-				h = GROUP_LINE,
-				top = function(): number
-					return (hold.gline:get() or 0) - list_offset:get() - GROUP_LINE / 2
-				end,
-				rounded = "$radius.full",
-				bg = "$accent",
+				top = 0,
+				bottom = 0,
 				pointer_events = "none",
+				ui.div {
+					absolute = true,
+					left = LINE_INSET + LINE_RING,
+					right = LINE_INSET,
+					h = GROUP_LINE,
+					top = function(): number
+						return line_top() - GROUP_LINE / 2
+					end,
+					rounded = "$radius.full",
+					bg = "$accent",
+				},
+				ui.div {
+					absolute = true,
+					left = LINE_INSET,
+					w = LINE_RING,
+					h = LINE_RING,
+					top = function(): number
+						return line_top() - LINE_RING / 2
+					end,
+					rounded = "$radius.full",
+					border = GROUP_LINE,
+					border_color = "$accent",
+				},
 			}),
 		}
 	end
@@ -7502,7 +7723,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			-- Slate: how the list is ordered: by activity, or where you put
 			-- things.
 			local order_rows: { Node } = { heading = "Order" } :: any
-			for _, o in { { key = "recent", label = "Recent activity", icon = "clock-circle" }, { key = "custom", label = "Custom", icon = "drag-handle" } } do
+			for _, o in { { key = "recent", label = "Recent activity", icon = "clock-circle" }, { key = "custom", label = "Custom order", icon = "list" } } do
 				table.insert(
 					order_rows,
 					menu_row(o.icon :: Icon.Name, o.label, function(): boolean
