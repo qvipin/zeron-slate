@@ -1134,11 +1134,14 @@ return ui.component(function(props: Props): Node
 		local on = if type(below) == "function" then below() else below == true
 		return if on then "bottom" else "top"
 	end
+	-- (Slate: the place gives way first, all its steps, and only then the
+	-- model's chip: its words (Opus 5.5 High) stand whole while the place
+	-- has any room to give.)
 	local function left_fold(lv: number): number
-		return math.clamp(lv - 1, 0, 3)
+		return math.clamp(lv, 0, 3)
 	end
 	local function model_fold(lv: number): number
-		return if lv == 0 then 0 elseif lv >= 5 then 2 else 1
+		return if lv >= 5 then 2 elseif lv >= 4 then 1 else 0
 	end
 	local function where_min(lv: number): number
 		if not place_known:get() then
