@@ -15,6 +15,12 @@ Slate's colours apply unless you've picked a theme of your own. To switch to the
 
 Zeron checks the link for new versions and asks before updating.
 
+## Link a pull request to a chat
+
+In a GitHub project, type `#43` in the composer and pick **Link PR #43** with Tab, Enter, or a click. Send the message to share the GitHub URL and link the chat. Press Escape to keep a plain number. If you pick multiple PRs, the first chip in the message becomes the chat’s link.
+
+To attach a PR without sending a message, right-click the chat, choose **Link pull request…**, and enter a number or a GitHub PR URL. Use the same menu to change or unlink it. The link is saved locally. It takes priority over automatic branch matching in the sidebar and leaves the checkout unchanged.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

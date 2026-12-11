@@ -17,6 +17,7 @@
 -- it lays itself out.
 
 local ds = require("@ds")
+local Pulls = require("@app/screens/shell/plugin_links")
 local Draft = require("@ds/draft_text")
 local Dictation = require("@app/screens/chat/dictation")
 local motion = require("@ds/motion")
@@ -859,6 +860,13 @@ local function Composer(): Node
 	end
 	local completions = Completions.bind {
 		key = "chat",
+		project = function(): string?
+			if session_id:get() then
+				local s = open()
+				return if s then s.project else nil
+			end
+			return project:get()
+		end,
 		text = shared.text,
 		agent = agent,
 		target = invocation_target,
@@ -1027,6 +1035,7 @@ local function Composer(): Node
 				local queued = message_id == nil
 				req.message_id = message_id
 				store.send(req :: any):after(function()
+					Pulls.sent(id, raw_atoms)
 					-- Sent with it: the session has it now; no pick left.
 					-- While a turn is running, keep the pick visible in the
 					-- composer until the session adopts it so the picker
@@ -1153,7 +1162,7 @@ local function Composer(): Node
 					-- (The next new chat starts from the default again.)
 					reach:set(nil)
 					store.created(chat_id)
-					store.send(req):after(function() end, function(_e: any) end)
+					store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(_e: any) end)
 				end, function(e: any)
 					local why = if type(e) == "table" and type(e.message) == "string" and string.find(e.message, " ", 1, true)
 						then e.message
@@ -1226,7 +1235,7 @@ local function Composer(): Node
 				-- (Down with its prompt: the dock's one slide.)
 				slide_to = id
 				route.open_session(id)
-				store.send(req):after(function() end, function(_e: any) end)
+				store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(_e: any) end)
 			end, function(e: any)
 				-- (Never made: the agent started for it goes.)
 				if warmed then

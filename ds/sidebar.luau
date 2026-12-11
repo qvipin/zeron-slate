@@ -80,6 +80,8 @@ export type Session = {
 	subagents: number?,
 	-- Its pull request: a badge beside its corner.
 	pr: PullRequest?,
+	-- Linking a reference does not settle the chat when that PR merges.
+	linked_pr: { url: string, number: number, title: string?, state: string? }?,
 	-- When it was made (as `time`), for sorting by it.
 	created: (number | string)?,
 	-- The Activity view's (`activity` on): the shelf it's on ("working",
@@ -204,6 +206,7 @@ export type Props = {
 	pages: State<{ any }>?,
 	on_page: ((page: any) -> ())?,
 	on_archive: ((id: string) -> ())?,
+	on_pr: ((id: string) -> ())?,
 	-- The Activity view: on, one list of what needs you (each session by its
 	-- `rank`, those on a `shelf` left out), pinned above it, and at its foot
 	-- its shelves, folded until opened: Working, Asleep (as the sessions say)
@@ -1110,7 +1113,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function feed_foot(s: Session): boolean
 		return feed_device(s) ~= nil
 			or feed_branch(s) ~= nil
-			or (details.pr:get() and s.pr ~= nil)
+			or (details.pr:get() and (s.pr ~= nil or s.linked_pr ~= nil))
 			-- (Slate: subagents of both kinds; side chats aren't counted.)
 			or SessionRow.subagents_of(s) > 0
 	end
@@ -2219,6 +2222,37 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- Activity card, right after the branch it was opened from
 					-- (Synara's: the branch and its pull request read as one).
 					ui.div { class = "session-pr", shrink = 0, items = "center", y = FIGURES_Y },
+					ui.show(function(): boolean
+						return details.pr:get() and cur().linked_pr ~= nil
+					end, function(): Node
+						return ui.presence(function(): string
+							local pr = cur().linked_pr
+							return if pr then `{pr.url}:{pr.state or ""}:{pr.title or ""}` else ""
+						end, function(): Node
+							local pr = cur().linked_pr
+							if not pr then
+								return ui.div {}
+							end
+							return ui.row {
+								role = "link",
+								label = `Open PR #{pr.number}`,
+								cursor = "pointer",
+								shrink = 0,
+								y = FIGURES_Y,
+								items = "center",
+								gap = "$zeron.space.hair",
+								color = "$text.secondary",
+								tooltip = if not pr.state then pr.url else nil,
+								on_click = function()
+									if props.on_pr then
+										props.on_pr(s.id)
+									end
+								end,
+								if pr.state then pr_badge(pr, true) else Icon { name = "pull-request", size = 12 },
+								if not pr.state then ui.text { `#{pr.number}`, text_size = "$font.size.sm" } else nil,
+							}
+						end, { shrink = 0 })
+					end),
 					ui.div { grow = 1 },
 					-- (Slate: subagents of both kinds; side chats aren't counted.)
 					subagents_pill(function(): number
@@ -2227,7 +2261,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- (Its pull request as it stands now: one opened after the
 					-- row was made shows, as the foot's height already counts it.)
 					ui.show(function(): boolean
-						return details.pr:get() and cur().pr ~= nil
+						return details.pr:get() and cur().linked_pr == nil and cur().pr ~= nil
 					end, function(): Node
 						return ui.presence(function(): string
 							local pr = cur().pr
@@ -2309,7 +2343,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- (A state, not a function: only values and states reach a
 				-- plugin's VM.)
 				pr_place = if slim then "none" elseif feed then ui.computed(function(): string
-					return if feed_foot(cur()) then "foot" else "title"
+					return if cur().linked_pr then "none" elseif feed_foot(cur()) then "foot" else "title"
 				end) else nil,
 			},
 			ref = card_ref,

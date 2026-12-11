@@ -19,6 +19,7 @@ local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
+local Pulls = require("@app/screens/shell/plugin_links")
 
 export type Props = {
 	collapsed: State<boolean>,
@@ -448,6 +449,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
+			linked_pr = Pulls.linked(c.id),
 			-- A child asking for input can mask its parent's running status.
 			busy = c.status == "working" or c.status == "waiting" or c.status == "connecting",
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
@@ -1205,6 +1207,51 @@ local function ask_delete(ids: { string })
 	end
 end
 
+local pr_open = ui.state("slate_link_pr_open", false)
+local pr_chat = ui.state("slate_link_pr_chat", nil :: string?)
+local pr_input = ui.state("slate_link_pr_input", "")
+
+local function pr_dialog(): Node
+	local function repo(): string?
+		local id = pr_chat:get()
+		local c = if id then chat(id) else nil
+		return if c then Pulls.repository(c.project) else nil
+	end
+	return ds.Dialog {
+		open = pr_open,
+		title = "Link pull request",
+		size = "sm",
+		body = function(): string
+			local name = repo()
+			return if name then `Enter a PR number for {name} or paste a GitHub pull request URL.` else "Paste a GitHub pull request URL."
+		end,
+		confirm = {
+			label = "Link",
+			disabled = function(): boolean
+				return Pulls.reference(pr_input:get(), repo()) == nil
+			end,
+			on_click = function()
+				local id = pr_chat:peek()
+				local pr = Pulls.reference(pr_input:peek(), repo())
+				if id and pr then
+					Pulls.link(id, pr)
+					pr_open:set(false)
+				end
+			end,
+		},
+		ds.TextField {
+			id = "thread-pr-input",
+			value = pr_input,
+			label = "Pull request",
+			placeholder = function(): string
+				return if repo() then "#123 or GitHub URL" else "https://github.com/owner/repo/pull/123"
+			end,
+			select_on_focus = true,
+			w_full = true,
+		},
+	}
+end
+
 local function menu_of(wanted: { string }): { any }?
 	local ids: { string } = {}
 	local chats: { sessions.Chat } = {}
@@ -1222,6 +1269,7 @@ local function menu_of(wanted: { string }): { any }?
 	end
 	local one = if #ids == 1 then chats[1] else nil
 	local side = one ~= nil and is_side(one.id)
+	local linked = if one then Pulls.linked(one.id) else nil
 	local pinned = all_in(ids, shared.places:peek().pinned)
 	local all: { any } = {
 		one ~= nil and {
@@ -1243,6 +1291,29 @@ local function menu_of(wanted: { string }): { any }?
 			label = locale.s("common.copy"),
 			icon = "copy",
 			submenu = copies_menu(one),
+		},
+		one ~= nil and linked ~= nil and {
+			label = `Open PR #{linked.number}`,
+			icon = "pull-request",
+			on_select = function()
+				Pulls.open(ids[1])
+			end,
+		},
+		one ~= nil and {
+			label = if linked then "Change pull request…" else "Link pull request…",
+			icon = "pull-request",
+			on_select = function()
+				pr_chat:set(ids[1])
+				pr_input:set(if linked then linked.url else "")
+				pr_open:set(true)
+			end,
+		},
+		one ~= nil and linked ~= nil and {
+			label = `Unlink PR #{linked.number}`,
+			icon = "close",
+			on_select = function()
+				Pulls.link(ids[1], nil)
+			end,
 		},
 		not side and not activity.on:peek() and {
 			label = locale.s("shell.sidebar.menu.move_to"),
@@ -1616,6 +1687,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
 		on_archive = M.archive,
+		on_pr = Pulls.open,
 		archived = shelf,
 		known = function(): { ds.SidebarProject }
 			return groups:get().list
@@ -1700,6 +1772,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 	end
 	table.insert(holder, bar)
 	table.insert(holder, rename_dialog())
+	table.insert(holder, pr_dialog())
 	table.insert(holder, delete_dialog())
 	table.insert(holder, sleep_dialog())
 	table.insert(holder, project_dialogs())

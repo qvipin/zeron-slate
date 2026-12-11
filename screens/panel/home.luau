@@ -30,6 +30,7 @@
 local ds = require("@ds")
 local locale = require("@ds/locale")
 local PanelHome = require("@ds/panel_home")
+local Pulls = require("@app/screens/shell/plugin_links")
 local Icon = require("@ds/icon")
 local Tile = require("@ds/tile")
 local control = require("@ds/control")
@@ -216,6 +217,12 @@ local function info(sid: string): Node
 	-- ("sessions.read", "files.read"): a place gives ids, never records.
 	-- Git puts what the branch adds over its base there. Core says nothing
 	-- of git past the branch's name.
+	-- Linked work can be on a different branch from the checkout below.
+	ui.effect(function()
+		if Pulls.linked(sid) then
+			Pulls.refresh(sid)
+		end
+	end)
 	local branch_info = ui.state(`panel_home_branch.{sid}`, nil :: any)
 	ui.effect(function()
 		local c = chat()
@@ -290,6 +297,26 @@ local function info(sid: string): Node
 				end,
 			}
 		end, { w_full = true }),
+		ui.show(function(): boolean
+			return Pulls.linked(sid) ~= nil
+		end, PanelHome.Row {
+			id = "panel-linked-pr",
+			icon = "pull-request",
+			label = function(): string
+				local pr = Pulls.linked(sid)
+				if not pr then
+					return ""
+				end
+				return `Linked PR #{pr.number}` .. (if pr.title then ` · {pr.title}` else "")
+			end,
+			tooltip = function(): string
+				local pr = Pulls.linked(sid)
+				return if pr then pr.url else ""
+			end,
+			on_click = function()
+				Pulls.open(sid)
+			end,
+		}),
 		ui.show(function(): boolean
 			return branch() ~= ""
 		end, ui.column {

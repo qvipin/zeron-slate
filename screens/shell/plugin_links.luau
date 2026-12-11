@@ -65,4 +65,109 @@ function M.take(session: any, url: string): boolean
 	return true
 end
 
+-- Slate: a user-selected PR belongs to the thread, even after its branch
+-- changes. Keep only the link and a small display summary on this device.
+export type Pull = { url: string, number: number, title: string?, state: string? }
+local linked = ui.persist("slate_thread_prs", {} :: { [string]: Pull })
+
+function M.linked(id: string): Pull?
+	return linked:get()[id]
+end
+
+function M.repository(project: string?): string?
+	if not project then
+		return nil
+	end
+	for _, p in require("@account/sessions").projects:get() do
+		if p.id == project and type(p.github) == "string" and string.match(p.github, "^[%w%-]+/[%w%._%-]+$") then
+			return p.github
+		end
+	end
+	return nil
+end
+
+function M.reference(input: string, repo: string?): Pull?
+	local value = string.match(input, "^%s*(.-)%s*$") or ""
+	local digits = string.match(value, "^#?([1-9]%d*)$")
+	if digits and repo then
+		value = `https://github.com/{repo}/pull/{digits}`
+	end
+	local url, n = M.pull_request(value)
+	if not url or not n or n < 1 or n > 2147483647 or string.find(url, "/%.%./") or string.find(url, "/%./") then
+		return nil
+	end
+	return { url = url, number = n }
+end
+
+local function save(id: string, pr: Pull?)
+	local all = table.clone(linked:peek())
+	all[id] = pr
+	linked:set(all)
+end
+
+-- Resolve display metadata through the enabled GitHub integration. Keep
+-- the explicit address usable offline without guessing the PR's state.
+local checked: { [string]: number } = {}
+function M.refresh(id: string)
+	local pr = linked:peek()[id]
+	local plugin = owner()
+	if not pr or not plugin or os.time() - (checked[id] or 0) < 300 then
+		return
+	end
+	checked[id] = os.time()
+	local url = pr.url
+	local ok, req = pcall(ui.call, `plugin.{plugin}.github_call`, { op = "pr", session = id, url = url })
+	if ok and req then
+		req:after(function(d: any)
+			local current = linked:peek()[id]
+			if not current or current.url ~= url or type(d) ~= "table" or d.number ~= current.number then
+				return
+			end
+			local state = string.lower(d.state or "")
+			if state ~= "open" and state ~= "closed" and state ~= "merged" and state ~= "draft" then
+				return
+			end
+			save(id, { url = url, number = current.number, title = d.title, state = if state == "open" and d.isDraft then "draft" else state })
+		end, function() end)
+	end
+end
+
+function M.link(id: string, pr: Pull?)
+	checked[id] = nil
+	save(id, pr)
+	if pr then
+		M.refresh(id)
+	end
+end
+
+-- A draft can mention several PRs. Send all the links, and use the first
+-- chip still in the message as the thread's primary reference.
+function M.sent(id: string, atoms: { any })
+	local first: any = nil
+	for _, a in atoms do
+		if a.data and a.data.kind == "pull_request" and (not first or a.from < first.from) then
+			first = a
+		end
+	end
+	if first then
+		local pr = M.reference(first.data.link, nil)
+		if pr then
+			M.link(id, pr)
+		end
+	end
+end
+
+function M.open(id: string)
+	local pr = linked:peek()[id]
+	if not pr then
+		return
+	end
+	local route = require("@app/screens/shell/route")
+	route.open_session(id)
+	if not M.take({ id = id }, pr.url) then
+		require("@ds/links").outside(pr.url)
+	end
+	M.refresh(id)
+end
+
 return M
