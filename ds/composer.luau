@@ -830,6 +830,7 @@ local lightboxes = 0
 
 return ui.component(function(props: Props): Node
 	local TRAY_GAP, TRAY_TUCK = "zeron.space.tight", 40
+	local TRAY_LIFT = 0.5
 	local function tray_gap(): number
 		local _ = ui.theme.current:get()
 		return (ui.theme.get(TRAY_GAP) :: number?) or 6
@@ -877,7 +878,10 @@ return ui.component(function(props: Props): Node
 	local branch_w = kept("branch_w", 0)
 	local device_w = kept("device_w", 0)
 	local place_known = kept("place_known", false)
-	local folded = kept("fold", { level = 0, access_at = {} } :: Folded)
+	-- (Slate: its own key, the fold's levels meaning other things than
+	-- Zeron's (the place gives way first): a level and widths kept under
+	-- Zeron's meaning are never read back as Slate's.)
+	local folded = kept("fold_slate", { level = 0, access_at = {} } :: Folded)
 	local function measure(into: State<number>, axis: "w" | "h"): (size: Size, _el: Element) -> ()
 		return function(size: Size, _el: Element)
 			local v = if axis == "w" then size.w else size.h
@@ -1128,11 +1132,14 @@ return ui.component(function(props: Props): Node
 		local on = if type(below) == "function" then below() else below == true
 		return if on then "bottom" else "top"
 	end
+	-- (Slate: the place gives way first, all its steps, and only then the
+	-- model's chip: its words (Opus 5.5 High) stand whole while the place
+	-- has any room to give.)
 	local function left_fold(lv: number): number
-		return math.clamp(lv - 1, 0, 3)
+		return math.clamp(lv, 0, 3)
 	end
 	local function model_fold(lv: number): number
-		return if lv == 0 then 0 elseif lv >= 5 then 2 else 1
+		return if lv >= 5 then 2 elseif lv >= 4 then 1 else 0
 	end
 	local function where_min(lv: number): number
 		if not place_known:get() then
@@ -1161,14 +1168,31 @@ return ui.component(function(props: Props): Node
 	local burst_steps = 0
 	local burst_f = 0
 	local reset_pending = false
-	-- (Slate: the footer's sides, its chips' glyphs on the pill's controls'
-	-- line: the pill's controls' inset (on the tray its own) less a chip's
-	-- own. Its px and what its folds measure room by, one.)
-	local function footer_pad(): number
+	-- (Slate: the footer's sides, its first glyph centred under the pill's
+	-- +, its last (the context ring) under its send: each side the pill's
+	-- border, its controls' inset as the pill lays them out now (one line or
+	-- open), and half a control, less a chip's own inset and where its
+	-- glyph's middle stands in it. Its pl and pr, and what its folds
+	-- measure room by.)
+	-- (The + and send each a 28 control (send's 32 is the row it stands in,
+	-- not the button); the access glyph's ink centred 6 in from its chip's
+	-- edge, and the ring's 6, half its 12 circle, its faint track and all:
+	-- its lit arc alone stands right of its middle. Measured, on the tray
+	-- and off it.)
+	local PLUS_HALF, SEND_HALF = 14, 14
+	local GLYPH_IN, RING_IN = 6, 6
+	local function footer_sides(): (number, number)
+		local g = view_geometry:get()
 		local chip = (ui.theme.get("zeron.space.tight") :: number?) or 6
-		-- (The controls' inset as the pill measures it, on the tray or
-		-- under it alike: the footer stands as wide as the pill.)
-		return math.max(0, view_geometry:get().tray_inset - chip)
+		local lead = (g.controls and g.controls.leading and g.controls.leading.left) or 8
+		local trail = (g.controls and g.controls.trailing and g.controls.trailing.right) or 8
+		local l = Layout.BORDER + lead + PLUS_HALF - chip - GLYPH_IN
+		local r = Layout.BORDER + trail + SEND_HALF - chip - RING_IN
+		return math.max(0, l), math.max(0, r)
+	end
+	local function footer_pad(): number
+		local l, r = footer_sides()
+		return (l + r) / 2
 	end
 	local fold = ui.computed(function(): number
 		tried:get()
@@ -2243,19 +2267,35 @@ return ui.component(function(props: Props): Node
 			on_resize = measure(footer_w, "w"),
 			relative = true,
 			h = 24,
+			-- (Slate: on the tray, its words' caps centred in the band between
+			-- the pill's drawn edge and the tray's (that edge stands a little
+			-- over the pill's box): the row half a point up, the band's height
+			-- kept. Measured over art, the room over the words and under them
+			-- alike.)
 			mt = function(): any
-				return if on_tray() then `${TRAY_GAP}` else "$space.2"
+				if on_tray() then
+					return ui.raw(((ui.theme.get(TRAY_GAP) :: number?) or 6) - TRAY_LIFT, "the words centred in the tray's band")
+				end
+				return "$space.2"
 			end :: any,
 			mb = function(): any
-				return if on_tray() then `${TRAY_GAP}` else 0
+				if on_tray() then
+					return ui.raw(((ui.theme.get(TRAY_GAP) :: number?) or 6) + TRAY_LIFT, "the band's height kept")
+				end
+				return 0
 			end :: any,
 			-- (Slate: its chips' glyphs and words on the line the pill's
 			-- controls stand on (its + and send, snug in): the chips' own
 			-- inset (tight) taken off, so at rest, no backing showing, its
 			-- first glyph starts where the + does and its last ends where
 			-- send does.)
-			px = function(): any
-				return ui.raw(footer_pad(), "the pill's controls' inset less a chip's own")
+			pl = function(): any
+				local l = footer_sides()
+				return ui.raw(l, "its first glyph under the pill's +")
+			end :: any,
+			pr = function(): any
+				local _, r = footer_sides()
+				return ui.raw(r, "its ring under the pill's send")
 			end :: any,
 			items = "center",
 			gap = "$space.1",
