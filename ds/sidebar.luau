@@ -5343,7 +5343,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					pointer_events = "none",
 					aria_hidden = true,
 					draw = function(c, w, h)
-						if not open() or #chats() == 0 then
+						-- (Folded, the open chat still shows under it, on the
+						-- rail: the rail comes down to it all the same.)
+						local shown = open()
+						if not shown then
+							local here = selected:get()
+							for _, chat in chats() do
+								if chat.id == here then
+									shown = true
+									break
+								end
+							end
+						end
+						if not shown or #chats() == 0 then
 							return
 						end
 						local from = math.floor(h / 2) + RAIL_UNDER
