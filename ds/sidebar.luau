@@ -378,7 +378,10 @@ local TITLE = 30
 -- rail 8 short of the card), each rail's elbow meeting its card at its
 -- middle.
 local GROUP_HEAD, GROUP_ROOM = 32, 4
-local GROUP_RAIL, GROUP_INDENT = 14, 22
+-- Slate: the rail down a group on its folder's middle, the loose cards'
+-- tiles' middle (TOP and half a tile in); its chats a step past it, their
+-- tiles under its name.
+local GROUP_RAIL, GROUP_INDENT = 20, 26
 -- Slate: the room above a group's header (Reason's groups stand apart).
 local GROUP_SPACE = 6
 -- How far an icon beside a name sits from its line's middle (down;
@@ -411,11 +414,10 @@ local GROUP_LINE = 2
 -- Slate: the line's inset from the cards' edges, and the ring at its start.
 local LINE_INSET, LINE_RING = 4, 8
 -- Slate: how far under a group heading's middle its rail starts (its
--- chevron's foot and a little room).
--- Slate: how far under a group heading's middle its rail starts (under its
--- name's words), and how far past the row's padding its trailing chevron
--- reaches (its ink on the cards' times' end).
-local RAIL_UNDER, CHEVRON_END = 9, -2
+-- folder's foot and a little room).
+local RAIL_UNDER = 10
+-- Slate: a group heading's folder, a tile wide.
+local GROUP_GLYPH = 16
 -- Slate: Activity's place to pin while a chat or group is dragged and none
 -- is pinned: a card's width at the list's top, this tall.
 local PIN_DROP = 40
@@ -5281,18 +5283,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						gap = "$space.2",
 						items = "center",
 						rounded = "$radius.sm",
-						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
-						hold.badge(),
 						ui.div {
-							w = 12,
-							h = 12,
+							w = GROUP_GLYPH,
+							h = GROUP_GLYPH,
 							shrink = 0,
-							mr = ui.raw(CHEVRON_END, "the chevron's ink on the cards' times' end"),
+							mr = ui.raw(GROUP_INDENT - GROUP_GLYPH - 8, "the name on its chats' tiles' line"),
 							items = "center",
 							justify = "center",
 							color = "$text.tertiary",
-							Icon { name = if open() then "alt-arrow-down" else "alt-arrow-right", size = 12 },
+							Icon { name = "folder", size = 14 },
 						},
+						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
+						hold.badge(),
 					}
 					Glass.style(card, "menu")
 					return ui.row(card)
@@ -5330,8 +5332,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end
 					fold_set(f(), not open())
 				end,
-				-- Slate: open, its chats' rail starting under its name (GROUP_RAIL
-				-- in, under its first letter), the rail the cards hang off.
+				-- Slate: open, its chats' rail starting under its folder, on its
+				-- middle (GROUP_RAIL in), the rail the cards hang off.
 				ui.canvas {
 					absolute = true,
 					left = 0,
@@ -5347,6 +5349,31 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						local from = math.floor(h / 2) + RAIL_UNDER
 						c:stroke(ui.path():move(GROUP_RAIL, from):line(GROUP_RAIL, h), hold.rail_ink(id), 1, { cap = "round" })
 					end,
+				},
+				-- Slate: its folder in the loose cards' tiles' column, under the
+				-- pointer its chevron in its place (Synara's hub rows), the rail
+				-- coming down from it.
+				ui.div {
+					w = GROUP_GLYPH,
+					h = GROUP_GLYPH,
+					shrink = 0,
+					-- (Its name on its chats' tiles' line, GROUP_INDENT + TOP in,
+					-- the row's gap counted.)
+					mr = ui.raw(GROUP_INDENT - GROUP_GLYPH - 8, "the name on its chats' tiles' line"),
+					items = "center",
+					justify = "center",
+					color = function(): string
+						local o = over:get()
+						return if o ~= nil and o.list == id and drag:get() ~= nil then "$accent" else "$text.tertiary"
+					end,
+					ui.presence(function(): string
+						if hovered:get() then
+							return if open() then "alt-arrow-down" else "alt-arrow-right"
+						end
+						return "folder"
+					end, function(icon: string): Node
+						return Icon { name = icon :: Icon.Name, size = if icon == "folder" then 14 else 12 }
+					end),
 				},
 				ui.show(
 					editing,
@@ -5419,9 +5446,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end, ui.div {
 					shrink = 0,
 					color = "$text.tertiary",
-					-- (As far from its chevron as a pinned card's pin is from
-					-- its time. Measured.)
-					mr = ui.raw(-2, "the pin a card's pin's gap from the chevron"),
+					-- (Its ink ending on the cards' times' column, its glyph's own
+					-- side room taken back. Measured.)
+					mr = ui.raw(-2.5, "the pin's ink on the cards' times' end"),
 					Icon { name = "pin", size = 12 },
 				}),
 				-- (Its "…", the popover's own anchor, under the pointer or while
@@ -5431,27 +5458,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return (hovered:get() or menu_open:get()) and not editing()
 				end, ui.div {
 					shrink = 0,
-					ml = ui.raw(-5, "the button's inset taken back"),
-					mr = ui.raw(-4, "its dots a card's pin's gap from the chevron"),
+					mr = ui.raw(-4.5, "the dots' end on the cards' times' end, the button's inset taken back"),
 					menu,
 				}),
-				-- Slate: its chevron at the row's end, its ink on the cards'
-				-- times' column (T3's trailing chevron: down open, right
-				-- folded). Measured.
-				ui.div {
-					w = 12,
-					h = 12,
-					shrink = 0,
-					mr = ui.raw(CHEVRON_END, "the chevron's ink on the cards' times' end"),
-					items = "center",
-					justify = "center",
-					color = "$text.tertiary",
-					ui.presence(function(): string
-						return if open() then "alt-arrow-down" else "alt-arrow-right"
-					end, function(icon: string): Node
-						return Icon { name = icon :: Icon.Name, size = 12 }
-					end),
-				},
 			},
 		}
 	end
