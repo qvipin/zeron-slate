@@ -721,8 +721,8 @@ return ui.component(function(props: Props): Node
 	end
 	-- The Activity view on (followed, or read).
 	-- Slate: Activity is the sidebar's one view, as T3 Code's sidebar is one
-	-- list; the project view is gone. Zeron's own preference is held on, so
-	-- an old "off" (or Settings → Activity's switch) never brings it back.
+	-- list. Keep Zeron's Activity preference on for profiles that used the
+	-- project view before switching to Slate.
 	if props.activity then
 		local on = props.activity
 		ui.effect(function()
@@ -4462,7 +4462,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- (Slate: T3's Settled, under the archive's own word for older.)
 				{ key = "settled", title = "settings.archived.group.earlier", sessions = ranked(shelved.settled) },
 			}
-			local stored: { Session } = if props.archived then follow(props.archived, {} :: { Session }) else {}
+			local stored: { Session } = if props.archived and (not details.archived or details.archived:get())
+				then follow(props.archived, {} :: { Session })
+				else {}
 			-- Slate: the shelves docked at the view's foot, as T3 Code's are
 			-- (Sidebar.tsx: one list, `flex-1`, its first shelf heading
 			-- `mt-auto`): the room the rest leave fills in before them, its
@@ -7704,15 +7706,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 		}
 	end
 
-	-- Its view options, as Zeron's: a "…" at its top right, on the title
-	-- bar's line (centred where its controls are), opening how it groups and
-	-- what its sessions show. A grouping or a sort is a choice (the menu
-	-- closes on it); what shows, toggles (it stays open, for several); then
-	-- compact, and a new section of your own.
+	-- The sidebar's … menu stays open while several options are changed.
 	local view_open = ui.use_state(false)
-	-- (The menu is built as it opens: its words, read then, are the locale's.
-	-- Each row's `label` its message's key.)
-	-- (`off`: out of reach, as what Activity stands aside from is while it's on.)
 	local function menu_row(icon: Icon.Name, name: string, on: () -> boolean, pick: () -> (), off: boolean?): Node
 		return Menu.Row { icon = icon, label = name, checked = on, on_click = pick, disabled = off }
 	end
@@ -7723,17 +7718,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 		{ key = "project_icon", label = "ds.sidebar.view.project_icon", icon = "widget" },
 		{ key = "location", label = "ds.sidebar.view.location", icon = "global" },
 	}
-	if (details :: any).keep_active then
-		table.insert(SHOW, { key = "keep_active", label = "ds.sidebar.view.keep_active", icon = "bell" })
-	end
 	if (details :: any).project_filter then
 		table.insert(SHOW, { key = "project_filter", label = "ds.sidebar.view.project_filter", icon = "tuning" })
-	end
-	if (details :: any).archived then
-		table.insert(SHOW, { key = "archived", label = "ds.sidebar.view.archived", icon = "archive-minimalistic" })
-	end
-	if (details :: any).empty_projects then
-		table.insert(SHOW, { key = "empty_projects", label = "ds.sidebar.view.empty_projects", icon = "inbox" })
 	end
 	-- Opens it. (A press anywhere outside it closes it, this one too, as
 	-- zgx closes any popover: toggling here would open it again.)
@@ -7759,31 +7745,23 @@ fn layer(input:LayerInput)->vec4<f32> {
 		gap = 0,
 		rounded = "$radius.lg",
 		build = function()
-			-- Slate: what a row shows.
-			local show_rows: { Node } = { heading = locale.s("ds.sidebar.view.show") } :: any
-			-- (Activity keeps its own: the Archived shelf always, folded; no
-			-- groups to fold or empty projects to list.)
-			local ACTIVITY_OWNS: { [string]: boolean } = { keep_active = true, empty_projects = true, archived = true }
-			for _, d in SHOW do
-				-- (What Activity keeps itself isn't listed.)
-				if ACTIVITY_OWNS[d.key] then
-					continue
-				end
-				local st = (details :: any)[d.key] :: State<boolean>
-				table.insert(
-					show_rows,
-					menu_row(d.icon, locale.s(d.label), function(): boolean
-						return st:get()
-					end, function()
-						st:set(not st:peek())
-					end)
-				)
+			local function toggle_row(icon: Icon.Name, name: string, st: State<boolean>): Node
+				return menu_row(icon, name, function(): boolean
+					return st:get()
+				end, function()
+					st:set(not st:peek())
+				end)
 			end
-			-- Slate: Activity is the sidebar's one view (T3 Code's list), so the
-			-- menu says only what a row shows: no view to switch, nothing to
-			-- organize or sort by, and Activity's own settings are Settings →
-			-- Activity's.
-			-- (Compact isn't offered: Activity's rows keep their own heights.)
+			local show_rows: { Node } = { heading = locale.s("ds.sidebar.view.show") } :: any
+			for _, d in SHOW do
+				table.insert(show_rows, toggle_row(d.icon, locale.s(d.label), (details :: any)[d.key]))
+			end
+			-- Keep both switches available even when a section is empty.
+			local sections = Menu.Group {
+				heading = "Sections",
+				toggle_row("status-working", locale.s("ds.sidebar.working"), working_pref()),
+				if details.archived then toggle_row("archive-minimalistic", locale.s("ds.sidebar.archived"), details.archived) else nil,
+			}
 			-- Slate: how full a card is: all of it, compact (two lines) in your
 			-- folders, or compact everywhere.
 			local card_rows: { Node } = { heading = "Cards" } :: any
@@ -7814,6 +7792,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 				w_full = true,
 				gap = 0,
 				Menu.Group(show_rows :: any),
+				Menu.Rule(),
+				sections,
 				Menu.Rule(),
 				Menu.Group(card_rows :: any),
 				Menu.Rule(),

@@ -25,6 +25,7 @@
   "screens/panel/browser.luau": "93bca20b9739bf6e",
   "screens/panel/home.luau": "8528568826c72862",
   "screens/panel/init.luau": "1122b2f886ee47d5",
+  "screens/settings/activity.luau": "2c58f76b1eddeed3",
   "screens/settings/general.luau": "bc02e76b7b932a93",
   "screens/settings/prefs.luau": "58cb1be439015f9a",
   "screens/shell/init.luau": "0b3e4c0e2fab4c47",
