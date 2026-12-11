@@ -411,6 +411,9 @@ local PIN_BAND = 44
 local GROUP_LIFTED = 0.4
 -- Slate: the line where a dragged group would land (its thickness).
 local GROUP_LINE = 2
+-- Slate: how far under a group heading's middle its rail starts (its
+-- chevron's foot and a little room).
+local RAIL_FROM = 6
 -- Slate: where each of your groups stands in Activity's list (this
 -- device's own; by the group's id). `pin`: pinned, its order among the
 -- pinned groups (under the pinned chats, always there). Else `at`: the
@@ -4862,6 +4865,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end,
 			ui.row {
 				class = "activity-group",
+				relative = true,
 				-- Slate: dragged by its heading anywhere in the list, or among
 				-- the pinned (hold.gover).
 				on_drag = function(): any
@@ -4878,8 +4882,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return lifted(
 						GROUP_HEAD,
 						ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "alt-arrow-down", size = 12 } },
-						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
-						hint(tostring(#chats()), "$text.secondary", "$font.size.sm")
+						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" }
 					)
 				end,
 				-- (A button, as T3's heading is: its name its label.)
@@ -4906,6 +4909,25 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end
 					fold_set(f(), not open())
 				end,
+				-- Slate: open, its chats' rail starting under its chevron, on the
+				-- chevron's middle (the rail the cards hang off, carried up to
+				-- it).
+				ui.canvas {
+					absolute = true,
+					left = 0,
+					top = 0,
+					bottom = 0,
+					w = GROUP_INDENT,
+					pointer_events = "none",
+					aria_hidden = true,
+					draw = function(c, w, h)
+						if not open() or #chats() == 0 then
+							return
+						end
+						local from = math.floor(h / 2) + RAIL_FROM
+						c:stroke(ui.path():move(GROUP_RAIL, from):line(GROUP_RAIL, h), "$border.strong", 1, { cap = "round" })
+					end,
+				},
 				ui.div {
 					w = 12,
 					h = 12,
@@ -4982,22 +5004,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end),
 					ui.div { grow = 1 },
 				}),
-				-- Slate: pinned, its pin before its count (or its "…"), in a
-				-- pinned card's pin's ink and size.
+				-- Slate: pinned, its pin at the row's end (under the pointer, its
+				-- "…" there instead), in a pinned card's pin's ink and size.
 				ui.show(function(): boolean
 					local m = GROUP_META:get()[id]
-					return m ~= nil and m.pin ~= nil
-				end, ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "pin", size = 12 } }),
-				-- Slate: how many it holds at the row's end, as Activity's shelves
-				-- count theirs (Archived's: its size and ink), on the cards'
-				-- times' column; under the pointer its "…" in its place.
-				ui.show(function(): boolean
-					return not hovered:get() and not menu_open:get() and not editing()
-				end, ui.row {
+					return m ~= nil and m.pin ~= nil and not hovered:get() and not menu_open:get() and not editing()
+				end, ui.div {
 					shrink = 0,
-					hint(function(): string
-						return tostring(#chats())
-					end, "$text.secondary", "$font.size.sm"),
+					color = "$text.tertiary",
+					-- (Its ink ending on the cards' times' column, its glyph's own
+					-- side room taken back. Measured.)
+					mr = ui.raw(-2.5, "the pin's ink on the cards' times' end"),
+					Icon { name = "pin", size = 12 },
 				}),
 				-- (Its "…", the popover's own anchor, under the pointer or while
 				-- its menu is open: its dots ending where the count does, the
@@ -5006,7 +5024,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return (hovered:get() or menu_open:get()) and not editing()
 				end, ui.div {
 					shrink = 0,
-					mr = ui.raw(-5.5, "the dots' end on the count's, the button's inset taken back"),
+					mr = ui.raw(-4.5, "the dots' end on the cards' times' end, the button's inset taken back"),
 					menu,
 				}),
 			},
@@ -5043,7 +5061,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				draw = function(c, w, h)
 					-- (The elbow meets the card at its middle, the gap under
 					-- the card not counted.)
-					local x, r = GROUP_RAIL + 0.5, 5
+					-- (Slate: on the chevron's middle, GROUP_RAIL in, as the
+					-- heading's rail stub over it is.)
+					local x, r = GROUP_RAIL, 5
 					local y = math.floor((h - FEED_ROW_GAP) / 2) + 0.5
 					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w - 3, y)
 					if not is_last:get() then
