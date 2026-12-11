@@ -929,6 +929,9 @@ return ui.component(function(props: Props): Node
 	local function approval(): ask.Approval?
 		return if props.approval then props.approval:get() else nil
 	end
+	local function deciding(): boolean
+		return approval() ~= nil
+	end
 	local function asking(): boolean
 		return question() ~= nil or approval() ~= nil
 	end
@@ -1005,7 +1008,7 @@ return ui.component(function(props: Props): Node
 		key = props.draft_key,
 		sections = props.mention_sections,
 		in_view = function(): boolean
-			return (pill_w:get() or 0) > 0
+			return not deciding() and (pill_w:get() or 0) > 0
 		end,
 	}
 	if props.atoms then
@@ -1056,9 +1059,20 @@ return ui.component(function(props: Props): Node
 			multiline = Draft.multiline(value),
 		}
 	end
-	local target_geometry = ui.use_state(Layout.calculate(layout_input(), previous_text_expanded:peek()))
+	-- The permission row already contains its actions. It needs no editor
+	-- space, even if the user has a multi-line draft waiting underneath.
+	local function geometry(): Layout.Geometry
+		local g = Layout.calculate(layout_input(), previous_text_expanded:peek())
+		if deciding() then
+			g.height = math.max(52, g.header_height) + 2 * Layout.BORDER
+			g.natural_height = g.height
+			g.text.height = 0
+		end
+		return g
+	end
+	local target_geometry = ui.use_state(geometry())
 	ui.effect(function()
-		local next = Layout.calculate(layout_input(), previous_text_expanded:peek())
+		local next = geometry()
 		ui.batch(function()
 			previous_text_expanded:set(next.next_text_expanded)
 			if not Layout.same_target(target_geometry:peek(), next) then
@@ -1459,43 +1473,48 @@ return ui.component(function(props: Props): Node
 					end,
 				},
 			}),
-			ui.show(function()
-				return approval() ~= nil
-			end, ui.row {
-				hook = false,
-				gap = "$space.2",
+		}
+	end
+
+	local function permission(a: ask.Approval): Node
+		-- An outgoing card must never respond to its replacement.
+		local function current(): boolean
+			local now = approval()
+			return now ~= nil and now.request == a.request and now.title == a.title and now.source == a.source
+				and now.command == a.command and now.detail == a.detail and now.cwd == a.cwd
+		end
+		local function allow(scope: "once" | "always")
+			if current() and props.on_approve then
+				props.on_approve(scope)
+			end
+		end
+		return ask.Approval {
+			approval = a,
+			narrow = narrow(),
+			actions = ui.row {
+				shrink = 0,
 				items = "center",
-				Button { locale.t("ds.composer.deny"), size = "sm", tone = "ghost", on_click = props.on_deny },
-				ui.show(
-					function(): boolean
-						local always = props.can_always
-						if type(always) == "function" then
-							return always()
-						end
-						return always ~= false
-					end,
-					Button {
-						locale.t("ds.composer.always_allow"),
-						size = "sm",
-						tone = "secondary",
-						on_click = function()
-							if props.on_approve then
-								props.on_approve("always")
-							end
-						end,
-					}
-				),
+				gap = "$space.2",
 				Button {
-					locale.t("ds.composer.allow"),
-					size = "sm",
-					shape = "pill",
+					locale.t("ds.composer.deny"), size = "md", tone = "secondary",
 					on_click = function()
-						if props.on_approve then
-							props.on_approve("once")
+						if current() and props.on_deny then
+							props.on_deny()
 						end
 					end,
 				},
-			}),
+				ui.show(function(): boolean
+					local always = props.can_always
+					return not a.source and (if type(always) == "function" then always() else always ~= false)
+				end, Button {
+					locale.t("ds.composer.always_allow"), size = "md", tone = "secondary",
+					on_click = function() allow("always") end,
+				}),
+				Button {
+					locale.t("ds.composer.allow"), size = "md",
+					on_click = function() allow("once") end,
+				},
+			},
 		}
 	end
 
@@ -1663,8 +1682,10 @@ return ui.component(function(props: Props): Node
 			local q = question()
 			if q then
 				return `question:{q.text}:{q.page or 1}:{if q.multi then 1 else 0}`
-			elseif approval() then
-				return "approval"
+			end
+			local a = approval()
+			if a then
+				return `approval:{a.request or ""}:{a.title}:{a.command or ""}:{a.cwd or ""}:{a.detail or ""}:{a.source or ""}:{if narrow() then 1 else 0}`
 			end
 			return nil
 		end, function(key: string): Node
@@ -1681,7 +1702,7 @@ return ui.component(function(props: Props): Node
 					end,
 				}
 			end
-			return ask.Approval { approval = approval() :: ask.Approval }
+			return permission(approval() :: ask.Approval)
 		end, {
 			w_full = true,
 			enter = { opacity = { 0, 1 }, duration = 200, ease = "outCubic" },
@@ -1693,8 +1714,6 @@ return ui.component(function(props: Props): Node
 	local function placeholder(): string
 		if question() then
 			return locale.s(if picked() > 0 then "ds.composer.placeholder.answer_picked" else "ds.composer.placeholder.answer")
-		elseif approval() then
-			return locale.s("ds.composer.placeholder.instead")
 		end
 		local own = props.placeholder :: any
 		if own == nil then
@@ -1805,6 +1824,7 @@ return ui.component(function(props: Props): Node
 			right = 0,
 			top = 0,
 			bottom = 0,
+			hidden = deciding,
 			cursor = "text",
 			focus_on_press = false,
 			on_press = to_draft,
@@ -1817,6 +1837,7 @@ return ui.component(function(props: Props): Node
 		},
 		ui.div {
 			absolute = true,
+			hidden = deciding,
 			left = presented(function(g) return g.text.left end),
 			right = presented(function(g) return g.text.right end),
 			top = presented(function(g) return g.text.top end),
@@ -1888,7 +1909,9 @@ return ui.component(function(props: Props): Node
 				label = locale.t("ds.composer.message"),
 				placeholder = placeholder,
 				placeholder_color = "$text.tertiary",
-				read_only = disabled,
+				read_only = function(): boolean
+					return deciding() or disabled()
+				end,
 				absolute = true,
 				left = 0,
 				top = 0,
@@ -1946,6 +1969,9 @@ return ui.component(function(props: Props): Node
 					return false
 				end,
 				on_key = function(e)
+					if deciding() then
+						return e.key == "Enter"
+					end
 					if spoken and spoken.on_key and spoken.on_key(e) then
 						return true
 					end
@@ -2040,7 +2066,7 @@ return ui.component(function(props: Props): Node
 			h = presented(function(g) return g.controls.trailing.height end),
 			items = "center",
 			gap = "$space.2",
-			ui.show(asking, ask_controls()),
+			ui.show(function(): boolean return question() ~= nil end, ask_controls()),
 			ui.show(function()
 				return not asking()
 			end, ui.row {
