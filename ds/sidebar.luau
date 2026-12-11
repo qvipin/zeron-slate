@@ -414,6 +414,9 @@ local RAIL_FROM = 6
 -- Slate: Activity's place to pin while a chat or group is dragged and none
 -- is pinned: a card's width at the list's top, this tall.
 local PIN_DROP = 40
+-- Slate: how near the list's top a drag comes before the place to pin
+-- opens; and how far past its foot it goes again before it shuts.
+local PIN_NEAR, PIN_LEAVE = 28, 16
 -- Slate: where each of your groups stands in Activity's list (this
 -- device's own; by the group's id). `pin`: pinned, its order among the
 -- pinned groups (under the pinned chats, always there). Else `at`: the
@@ -1130,6 +1133,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		gstart: (id: string) -> (),
 		gend: () -> (),
 		gover: (sh: any, heights: { number }, top_y: number, y: number) -> (),
+		near_top: (cy: number) -> (),
+		rail_ink: (group: string?) -> string,
 		gdrop: () -> (),
 	}
 	local hold: Hold = {
@@ -1148,6 +1153,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		gstart = function() end,
 		gend = function() end,
 		gover = function() end,
+		near_top = function() end,
+		rail_ink = function(): string
+			return "$border.strong"
+		end,
 		gdrop = function() end,
 	}
 
@@ -3513,12 +3522,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return true
 				end,
 				write = function() end,
-				h = anim(still(0), 1, DRAG_SLIDE.duration),
-				o = anim(still(0), 1, DRAG_SLIDE.duration),
+				h = still(0),
+				o = still(0),
 				present = true,
 				together = true,
 			};
-			(drag_zone :: any).opened = true
+			(drag_zone :: any).opened = false
 			drag:set(d)
 			gaps_changed()
 		end)
@@ -3550,15 +3559,36 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return true
 				end,
 				write = function() end,
-				h = anim(still(0), 1, DRAG_SLIDE.duration),
-				o = anim(still(0), 1, DRAG_SLIDE.duration),
+				h = still(0),
+				o = still(0),
 				present = true,
 				together = true,
 			};
-			(drag_zone :: any).opened = true
+			(drag_zone :: any).opened = false
 			hold.gdrag:set(id)
 			gaps_changed()
 		end)
+	end
+	-- Slate: the place to pin opening as a drag comes near the list's top,
+	-- and shutting as it goes back down past it, so a drag anywhere else
+	-- isn't met by it.
+	-- (A group's rail: the accent's while a dragged chat would join it.)
+	hold.rail_ink = function(group: string?): string
+		local o = over:get()
+		return if group ~= nil and o ~= nil and o.list == group and drag:get() ~= nil then "$accent" else "$border.strong"
+	end
+	hold.near_top = function(cy: number)
+		if not drag_zone or not act_peek() then
+			return
+		end
+		local z = drag_zone :: any
+		local near = cy < (if z.opened then PIN_DROP + FEED_ROW_GAP + PIN_LEAVE else PIN_NEAR)
+		if near ~= z.opened then
+			z.opened = near
+			z.h = anim(z.h, if near then 1 else 0, DRAG_SLIDE.duration)
+			z.o = anim(z.o, if near then 1 else 0, DRAG_SLIDE.duration)
+			gaps_changed()
+		end
 	end
 	hold.gend = function()
 		hold.gpend = nil
@@ -4464,6 +4494,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- groups, back to its group.
 	local function hover_at(sh: Shape, heights: { number }, top_y: number, y: number)
 		local cy = y - top_y + list_offset:peek()
+		hold.near_top(cy)
 		local top = 0
 		local hit: Item? = nil
 		local dy, hh = 0, 0
@@ -4526,6 +4557,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local cy = y - top_y + list_offset:peek()
+		hold.near_top(cy)
 		local gm = GROUP_META:peek()
 		-- (Each block's top and foot, and the room its first row keeps over
 		-- it (a group's heading's) and its last under it (a card's gap): its
@@ -4953,6 +4985,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				rounded = "$radius.sm",
 				cursor = "pointer",
 				hover = { bg = "$hover" },
+				-- Slate: a chat dragged over it or its chats, the group it
+				-- would join lit (its heading washed, its rail the accent's).
+				bg = function(): string
+					local o = over:get()
+					return if o ~= nil and o.list == id and drag:get() ~= nil then "$hover" else "#00000000"
+				end,
 				on_hover = function(inside: boolean)
 					hovered:set(inside)
 				end,
@@ -4978,13 +5016,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							return
 						end
 						local from = math.floor(h / 2) + RAIL_FROM
-						c:stroke(ui.path():move(GROUP_RAIL, from):line(GROUP_RAIL, h), "$border.strong", 1, { cap = "round" })
+						c:stroke(ui.path():move(GROUP_RAIL, from):line(GROUP_RAIL, h), hold.rail_ink(id), 1, { cap = "round" })
 					end,
 				},
 				ui.div {
 					w = 12,
 					h = 12,
 					shrink = 0,
+					-- Slate: its name on its chats' cards' words' line (their
+					-- tiles' and titles' left edge, GROUP_INDENT + TOP in), the
+					-- row's gap counted.
+					mr = ui.raw(GROUP_INDENT + TOP - (GROUP_RAIL + 6) - 8, "the name on the cards' words' line"),
 					items = "center",
 					justify = "center",
 					color = "$text.tertiary",
@@ -5088,7 +5130,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- card, a rounded elbow off it to the card's first line, as T3 Code's
 	-- grouped rows hang (SidebarThreadRow's connector: the rail left out
 	-- past the last one).
-	local function on_rail(card: Node, last: () -> boolean): Node
+	local function on_rail(card: Node, last: () -> boolean, group: string?): Node
 		-- (Whether it's the group's last, kept as a plain value by an effect:
 		-- read in the drawing it would have the list's whole shape worked
 		-- out again mid-paint, every frame of a drag.)
@@ -5122,7 +5164,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					if not is_last:get() then
 						path = path:move(x, y - r):line(x, h)
 					end
-					c:stroke(path, "$border.strong", 1, { cap = "round", join = "round" })
+					c:stroke(path, hold.rail_ink(group), 1, { cap = "round", join = "round" })
 				end,
 			},
 			card,
@@ -6105,7 +6147,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					node = on_rail(node, function(): boolean
 						local cur = item_of(key)
 						return cur ~= nil and cur.last == true
-					end)
+					end, it.place)
 				end
 			elseif it.kind == "drop" then
 				node = drop_here(it.text :: string)
