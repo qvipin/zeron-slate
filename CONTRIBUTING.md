@@ -9,6 +9,8 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `zeron-template.json` | The template's manifest: id, name, version, description. |
 | `theme.luau`, `ds/themes/` | The palette, dark and light. |
 | `ds/sidebar.luau`, `ds/session_row.luau` | The sidebar: its grid, headings, rows, usage strip and bottom bar. |
+| `ds/context_usage.luau`, `ds/composer.luau`, `ds/model_picker.luau`, `ds/provider_card.luau` | Shared usage display preference, percentages, meters and context counts. |
+| `screens/chat/shared.luau`, `screens/settings/general.luau` | Model account details and the Usage display control in General. |
 | `ds/account_row.luau`, `ds/settings.luau` | The bottom bar in the settings pane. |
 | `ds/surface.luau`, `ds/dropdown.luau` | Highlights and the composer's chips. |
 | `ds/badge.luau` | A pull request's mark, one look everywhere (the sidebar, the panel, the GitHub plugin's board, branch and History): Synara's chip, its state's glyph and `#N` in its state's colour, no wash. |
@@ -62,6 +64,8 @@ git config core.hooksPath .githooks
 | Attribution | `python3 scripts/lint_attribution.py` | Fails on an AI agent's co-author trailer or a "generated with" footer naming one (people's and plain bots' trailers are fine). It looks in tracked files and in every commit message. The `commit-msg` hook runs it on each new message. |
 | Template | `python3 scripts/check_template.py` | Checks that the manifest is valid JSON and has its fields. Checks that both themes parse and that every `assets/...` path the code names exists. Checks that the license and credits are present and that every `.luau` file has balanced brackets and closed strings. |
 | Luau | CI only | Compiles every `.luau` file with `luau-compile` (Luau 0.747), which catches syntax errors. Type-checking isn't possible outside Zeron, since `ui` and the rest come from the app. |
+
+To test Usage display, copy `scripts/slate_usage.test.luau` into the `tests/` directory of a temporary copy of Zeron's UI with Slate applied. Run `zgx test <ui-directory> "Slate usage"` to exercise both modes in settings, the sidebar, provider cards, the model picker and both composers.
 
 CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
 

@@ -41,7 +41,7 @@ local shared = {
 		harness = ui.persist("shell_sidebar_show_harness", true),
 		project_icon = ui.persist("shell_sidebar_show_project_icon", true),
 		location = ui.persist("shell_sidebar_show_location", true),
-		archived = ui.persist("shell_sidebar_show_archived", false),
+		archived = ui.persist("shell_sidebar_show_archived", true),
 		project_filter = ui.persist("shell_sidebar_show_project_filter", false),
 		empty_projects = ui.persist("shell_sidebar_show_empty_projects", false),
 		keep_active = ui.persist("shell_sidebar_keep_active", true),
@@ -448,6 +448,8 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
+			-- A child asking for input can mask its parent's running status.
+			busy = c.status == "working" or c.status == "waiting" or c.status == "connecting",
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
 			shelf = on_shelf,
 			rank = rank,
