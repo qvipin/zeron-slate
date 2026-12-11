@@ -1167,11 +1167,13 @@ return ui.component(function(props: Props): Node
 	-- open), and half a control, less a chip's own inset and where its
 	-- glyph's middle stands in it. Its pl and pr, and what its folds
 	-- measure room by.)
-	-- (The + a 28 control, send a 32; the access glyph's ink centred 6 in
-	-- from its chip's edge, the ring's 5.5 (its chip pulled in a step):
-	-- measured.)
-	local PLUS_HALF, SEND_HALF = 14, 16
-	local GLYPH_IN, RING_IN = 6, 5.5
+	-- (The + and send each a 28 control (send's 32 is the row it stands in,
+	-- not the button); the access glyph's ink centred 6 in from its chip's
+	-- edge, and the ring's 6, half its 12 circle, its faint track and all:
+	-- its lit arc alone stands right of its middle. Measured, on the tray
+	-- and off it.)
+	local PLUS_HALF, SEND_HALF = 14, 14
+	local GLYPH_IN, RING_IN = 6, 6
 	local function footer_sides(): (number, number)
 		local g = view_geometry:get()
 		local chip = (ui.theme.get("zeron.space.tight") :: number?) or 6
