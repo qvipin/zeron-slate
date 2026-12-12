@@ -264,14 +264,17 @@ test("New chat in group keeps the open running chat under its folder with Workin
 end)
 
 local CHAT_GROUP = 'role:button "Chat group"'
+local WORK = 'role:button "Branch"'
+local GROUP_ROW = 'role:menuitem "Chat group"'
+local function visible(app: any, selector: string): boolean
+	return app:has(selector) and not app:tree(selector):match("^[^\n]* hidden")
+end
 local function group_menu(app: any)
-	if app:state("slate_new_chat_group") then
-		app:click(CHAT_GROUP)
-	else
-		app:click('role:button "Branch"')
+	if not visible(app, GROUP_ROW) then
+		app:click(WORK)
 		settle(app)
-		app:click('role:menuitem "Add to group"')
 	end
+	app:click(GROUP_ROW)
 	settle(app)
 end
 local function set_group(app: any, name: string)
@@ -342,7 +345,7 @@ test("New chat in group hides the composer picker without folders or in an exist
 	expect(app:has(CHAT_GROUP)).to_be(false)
 	app:click('role:button "Branch"')
 	settle(app)
-	expect(app:has('role:menuitem "Add to group"')).to_be(false)
+	expect(visible(app, GROUP_ROW)).to_be(false)
 	expect(app:error()).to_be(nil)
 end)
 
@@ -389,50 +392,39 @@ test("New chat in group tracks a renamed destination and ignores a deleted one",
 	expect(app:error()).to_be(nil)
 end)
 
-test("New chat in group sits between access and the workspace at both footer widths", function()
-	local app = open()
-	app:command("shell.new_chat")
-	settle(app)
-	local function bounds(selector: string): (number, number)
-		local x, width = app:tree(selector):match(" (%d+),%d+ (%d+)x%d+")
-		local left = tonumber(x) :: number
-		return left, left + (tonumber(width) :: number)
+test("New chat in group keeps the workspace fixed throughout selection and removal", function()
+	for _, width in {1200, 748} do
+		local app = open()
+		app:resize(width, 795)
+		settle(app)
+		local function bounds(): string
+			return app:tree(WORK):match(" %d+,%d+ %d+x%d+") :: string
+		end
+		local before = bounds()
+		local function stable()
+			expect(app:has(CHAT_GROUP)).to_be(false)
+			expect(bounds()).to_be(before)
+		end
+		stable()
+		group_menu(app)
+		stable()
+		app:key("Escape")
+		settle(app)
+		stable()
+		group_menu(app)
+		expect(app:has('role:option "No group"')).to_be(false)
+		expect(visible(app, '"Remove from group"')).to_be(false)
+		app:click('role:option "Docs"')
+		settle(app)
+		expect(app:state("slate_new_chat_group")).to_be("docs")
+		stable()
+		group_menu(app)
+		app:click('"Remove from group"')
+		settle(app)
+		expect(app:state("slate_new_chat_group")).to_be_nil()
+		stable()
+		expect(app:error()).to_be(nil)
 	end
-	local function check_order()
-		local _, access_end = bounds('role:button "Access"')
-		local start, finish = bounds(CHAT_GROUP)
-		local workspace = bounds('role:button "Branch"')
-		expect(access_end <= start and start < finish and finish <= workspace).to_be(true)
-	end
-	set_group(app, "Release")
-	check_order()
-	app:resize(748, 795)
-	settle(app)
-	check_order()
-	expect(app:error()).to_be(nil)
-end)
-
-test("New chat in group only shows the footer control for a chosen group", function()
-	local app = open()
-	local function visible(): boolean
-		return app:has(CHAT_GROUP) and not app:tree(CHAT_GROUP):match("^[^\n]* hidden")
-	end
-	expect(visible()).to_be(false)
-	group_menu(app)
-	app:key("Escape")
-	settle(app)
-	expect(visible()).to_be(false)
-	group_menu(app)
-	expect(app:has('role:option "No group"')).to_be(false)
-	expect(app:has('"Remove from group"')).to_be(false)
-	app:click('role:option "Docs"')
-	settle(app)
-	expect(visible()).to_be(true)
-	group_menu(app)
-	app:click('"Remove from group"')
-	settle(app)
-	expect(visible()).to_be(false)
-	expect(app:error()).to_be(nil)
 end)
 
 local NAME = 'role:textbox "Group name"'
@@ -569,5 +561,26 @@ test("New chat in group can pin an empty folder and drag a chat into it", functi
 	local p = app:state("shell_places") :: any
 	expect(p.sections[1].name).to_be("Design")
 	expect(p.sections[1].sessions[1]).to_be("a3")
+	expect(app:error()).to_be(nil)
+end)
+
+test("New chat in group opens on hover and shows its destination inside Work in", function()
+	local app = open()
+	app:click(WORK)
+	settle(app)
+	app:hover(GROUP_ROW)
+	settle(app)
+	expect(visible(app, 'role:textbox "Search groups…"')).to_be(true)
+	expect(app:has(CHAT_GROUP)).to_be(false)
+	app:click('role:option "Release"')
+	settle(app)
+	expect(app:state("slate_new_chat_group")).to_be("release")
+	expect(app:tree(BOX)).to_contain("focused")
+	app:click(WORK)
+	settle(app)
+	expect(app:tree(GROUP_ROW)).to_contain("Release")
+	app:hover(GROUP_ROW)
+	settle(app)
+	expect(visible(app, '"Remove from group"')).to_be(true)
 	expect(app:error()).to_be(nil)
 end)

@@ -368,14 +368,16 @@ end
 
 local function submenu(
 	corridor: Menu.Corridor,
-	label: Message,
+	label: Message | string,
 	value: State<string?>,
 	choices: { Choice } | () -> { Choice },
-	fallback: number | () -> number,
+	fallback: number | Choice | () -> number,
 	search: string?,
 	actions: { Dropdown.Action }?,
 	unlisted: ({ Choice } | () -> { Choice })?,
-	on_choose: ((v: string) -> ())?
+	on_choose: ((v: string) -> ())?,
+	open_with: State<number>?,
+	shortcut: (() -> string)?
 ): Node
 	local current_state = ui.computed(function(): Choice
 		local v = value:get()
@@ -392,6 +394,7 @@ local function submenu(
 				end
 			end
 		end
+		if type(fallback) == "table" then return fallback end
 		local at: number = if type(fallback) == "function" then fallback() else fallback
 		return listed[at] or listed[1] or { value = "", label = "" }
 	end)
@@ -401,6 +404,7 @@ local function submenu(
 	return Dropdown {
 		corridor = corridor,
 		on_choose = on_choose,
+		open_with = open_with,
 		value = value,
 		items = choices,
 		actions = actions,
@@ -436,6 +440,15 @@ local function submenu(
 					color = "$warning",
 					Icon { name = "wifi-off", size = 12 },
 				}),
+				if shortcut then ui.show(function(): boolean
+					return shortcut() ~= ""
+				end, ui.text {
+					function(): string
+						return ui.shortcut_text(shortcut())
+					end,
+					text_size = "$font.size.sm",
+					color = "$text.tertiary",
+				}) else nil,
 				Menu.chevron(),
 			})
 		end,
@@ -884,25 +897,6 @@ return ui.component(function(props: Props): Node
 	local model_w = kept("model_w", 0)
 	local access_w = kept("access_w", 0)
 	local where_w = kept("where_w", 0)
-	local group_w = ui.use_state(0)
-	local group_items = ui.computed(function(): { Dropdown.Item }
-		local groups = props.groups
-		return if groups and props.group then groups() else {}
-	end)
-	local group_showing = ui.use_state(false)
-	local opening_group = ui.use_state(false)
-	local selected_group = ui.computed(function(): string?
-		local id = if props.group then props.group:get() else nil
-		if id then
-			for _, item in group_items:get() do
-				if item.value == id then return item.label end
-			end
-		end
-		return nil
-	end)
-	local function group_visible(): boolean
-		return selected_group:get() ~= nil or opening_group:get() or group_showing:get()
-	end
 	local name_w = kept("name_w", 0)
 	local branch_w = kept("branch_w", 0)
 	local device_w = kept("device_w", 0)
@@ -1267,9 +1261,7 @@ return ui.component(function(props: Props): Node
 		end
 		model_at[model_fold(level)] = m
 		local chips = (if props.branch then 1 else 0) + (if props.access then 1 else 0)
-		local group = if group_visible() then group_w:get() else 0
-		if group > 0 then chips += 1 end
-		local room = f - group - footer_pad() * 2 - ((ui.theme.get("space.1") :: number?) or FOOTER_GAP) * math.max(chips, 1) - math.max(0, r - m)
+		local room = f - footer_pad() * 2 - ((ui.theme.get("space.1") :: number?) or FOOTER_GAP) * math.max(chips, 1) - math.max(0, r - m)
 		local function needs(lv: number): number?
 			local left = left_fold(lv)
 			local access_w = access_at[math.min(left, 2)]
@@ -2135,83 +2127,63 @@ return ui.component(function(props: Props): Node
 		if access then
 			table.insert(left, ui.div { on_resize = measure(access_w, "w"), shrink = 0, hook = false, access })
 		end
-		local group = props.group
-		local open_group = props.open_group or ui.use_state(0)
-		if group then
-			table.insert(left, ui.show(function(): boolean
-				return #group_items:get() > 0
-			end, function(): Node
-				-- Mount the anchor before opening from Work in or the shortcut.
-				local show_picker = ui.use_state(0)
-				local seen = open_group:peek()
-				ui.effect(function()
-					local n = open_group:get()
-					if n ~= seen then
-						seen = n
-						opening_group:set(true)
-						ui.after(0, function() show_picker:add(1) end)
-					end
-					if group_showing:get() then opening_group:set(false) end
-				end)
-				ui.on_cleanup(function() opening_group:set(false) end)
-				local function refocus()
+		if props.branch then
+			local checkout = props.checkout
+			local picker_corridor = if checkout or props.device or props.project then Menu.corridor() else nil
+			local work_menu: Dropdown.Menu? = nil
+			local function group_row(corridor: Menu.Corridor): Node?
+				local group, groups = props.group, props.groups
+				if not group or not groups then return nil end
+				local items = ui.computed(groups)
+				local function choices(): { Choice }
+					return items:get()
+				end
+				local function finish()
+					if work_menu then work_menu.open:set(false) end
 					ui.after(0, function()
 						local el = field:peek()
 						if el then el:focus() end
 					end)
 				end
-				return ui.show(group_visible, ui.row {
-					shrink = 0,
-					max_w = 130,
-					on_resize = measure(group_w, "w"),
-					tooltip = ui.show(function(): boolean
-						return not group_showing:get()
-					end, Tooltip {
-						function(): string
-							local name = selected_group:get()
-							local label = if name then `Change group ({name})` else "Choose group"
-							local key = if props.group_shortcut then props.group_shortcut() else ""
-							return if key == "" then label else `{label}  {ui.shortcut_text(key)}`
-						end,
-					}),
-					Dropdown {
-						value = group,
-						open_with = show_picker,
-						showing = group_showing,
-						label = "Chat group",
-						tone = "chip",
-						icon = "folder",
-						width = 232,
-						check = true,
-						search = "Search groups…",
-						items = function(): { Dropdown.Item }
-							return group_items:get()
-						end,
-						fold = function(): number
-							return if selected_group:get() == nil or footer_w:get() < 540 then 2 else 0
-						end,
-						on_choose = refocus,
-						actions = {
-							{
-								label = "Remove from group",
-								icon = "close",
-								shown = function(): boolean
-									return selected_group:get() ~= nil
-								end,
-								on_click = function()
-									group:set(nil)
-									refocus()
-								end,
-							},
+				local request = props.open_group
+				local show = ui.use_state(0)
+				if request then
+					local seen = request:peek()
+					ui.effect(function()
+						local n = request:get()
+						if n == seen then return end
+						seen = n
+						local parent = work_menu
+						if not parent or #items:peek() == 0 then return end
+						-- Mount Work in before asking its submenu to take focus.
+						if not parent.open:peek() then parent.toggle() end
+						ui.after(0, function()
+							if parent.open:peek() then show:add(1) end
+						end)
+					end)
+				end
+				return ui.show(function(): boolean
+					return #choices() > 0
+				end, submenu(corridor, "Chat group", group, choices,
+					{ value = "", label = "Add to group", icon = "folder" },
+					"Search groups…", {
+						{
+							label = "Remove from group",
+							icon = "close",
+							shown = function(): boolean
+								local id = group:get()
+								for _, item in choices() do
+									if item.value == id then return true end
+								end
+								return false
+							end,
+							on_click = function()
+								group:set(nil)
+								finish()
+							end,
 						},
-					},
-				})
-			end))
-		end
-		if props.branch then
-			local checkout = props.checkout
-			local picker_corridor = if checkout or props.device or props.project then Menu.corridor() else nil
-			local work_menu: Dropdown.Menu? = nil
+					}, nil, finish, show, props.group_shortcut))
+			end
 			local function head_node(): Node?
 				return if picker_corridor
 					then work_in(
@@ -2224,17 +2196,7 @@ return ui.component(function(props: Props): Node
 						props.devices :: any,
 						props.reach,
 						props.reach_default,
-						if group then ui.show(function(): boolean
-							return #group_items:get() > 0 and selected_group:get() == nil
-						end, ui.menu_item(Menu.look {
-							label = "Add to group",
-							on_click = function()
-								if work_menu then work_menu.open:set(false) end
-								open_group:add(1)
-							end,
-							Menu.glyph("folder"),
-							ui.text { "Add to group…", text_size = "$font.size.md", color = "$text.primary" },
-						})) else nil
+						group_row(picker_corridor)
 					)
 					else nil
 			end
