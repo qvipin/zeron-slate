@@ -543,7 +543,7 @@ end
 -- system's (ds/tabs, its `pill` look at `sm`): each as wide as its label,
 -- the chosen one on the flat selected wash; a long title fades at
 -- LABEL_MAX. (Their end keeps a slot for ×, the unsaved dot and a side chat's
--- state.)
+-- state. A PR tab shares its leading slot with the close button.)
 local CHIP_H = 28
 local LABEL_MAX = 160
 local SLOT = 20
@@ -1045,9 +1045,27 @@ M.Panel = ui.component(function(props: Props): Node
 		local function is_active(): boolean
 			return active() == id
 		end
+		-- PR links arrive with either a short number or the full title.
+		-- Keep the original tab data for the viewer and disambiguate in the tooltip.
+		local pr = tab.kind == "plugin" and tab.plugin_kind == "github-pr"
+		local data = if pr and type(tab.data) == "table" then tab.data else {}
+		local url = if type(data.url) == "string" then data.url else ""
+		local number = tonumber(data.number) or tonumber(url:match("/pull/(%d+)"))
+		local short = if number then `#{number}` else nil
 		local function title(): string
+			if short then
+				return short
+			end
 			local t = title_of(tab)
 			return t
+		end
+		local function pr_hint(): string
+			local repo = url:match("^https://github%.com/([^/]+/[^/]+)/pull/") or ""
+			local ref = repo .. (short or "")
+			if tab.title and tab.title ~= short and tab.title ~= "" then
+				return if ref ~= "" then `{ref} · {tab.title}` else tab.title
+			end
+			return if ref ~= "" then ref else title()
 		end
 		local function dirty(): boolean
 			local _, d = title_of(tab)
@@ -1093,14 +1111,33 @@ M.Panel = ui.component(function(props: Props): Node
 			end
 			return ui.div { w = SLOT, h = SLOT, shrink = 0, items = "center", justify = "center", make_icon() }
 		end
+		local function close_button(): Node
+			return IconButton {
+				label = ui.t("panel.tab.close"),
+				-- zgx-lint: allow(untracked-get)
+				tooltip = ui.t("panel.tab.close_tooltip", { key = ui.shortcut_text("cmd+w") }):get(),
+				tooltip_side = "bottom",
+				size = "sm",
+				tone = "quiet",
+				w = SLOT,
+				h = SLOT,
+				rounded = "$radius.sm",
+				on_click = function()
+					close(id)
+				end,
+				Icon { name = "close", size = 12 },
+			}
+		end
+		local inset = if pr then "$space.2" else ui.raw(CHIP_INSET, "the tab's inset")
+		local gap = if pr then "$space.1" else "$zeron.space.tight"
 		chip_faces[id] = function(): Node
 			return ui.row {
 				grow = 1,
 				min_w = 0,
 				h_full = true,
 				pl = ui.raw(CHIP_INSET, "as far in as the tile is from its top"),
-				pr = ui.raw(CHIP_INSET, "the tab's inset"),
-				gap = "$zeron.space.tight",
+				pr = inset,
+				gap = gap,
 				items = "center",
 				make_tile(),
 				FadeText {
@@ -1177,12 +1214,13 @@ M.Panel = ui.component(function(props: Props): Node
 					else { panel = id },
 				role = "tab",
 				label = title,
+				tooltip = if pr then pr_hint() else nil,
 				selected = is_active,
 				h = CHIP_H,
 				shrink = 0,
 				pl = ui.raw(CHIP_INSET, "as far in as the tile is from its top"),
-				pr = ui.raw(CHIP_INSET, "the tab's inset"),
-				gap = "$zeron.space.tight",
+				pr = inset,
+				gap = gap,
 				items = "center",
 				rounded = "$radius.lg",
 				cursor = "pointer",
@@ -1261,7 +1299,7 @@ M.Panel = ui.component(function(props: Props): Node
 				TabStrip.Wash(function(): boolean
 					return hovered:get() and not is_active()
 				end),
-				make_tile(),
+				if pr then ui.show(hovered, close_button, make_tile) else make_tile(),
 				FadeText {
 					title,
 					max_w = LABEL_MAX,
@@ -1271,7 +1309,7 @@ M.Panel = ui.component(function(props: Props): Node
 				},
 				-- Its end: × under the pointer; else a dot while unsaved, or
 				-- whether a side chat awaits a person or is at work.
-				ui.row {
+				if not pr then ui.row {
 					w = SLOT,
 					h = SLOT,
 					shrink = 0,
@@ -1288,21 +1326,7 @@ M.Panel = ui.component(function(props: Props): Node
 						if which == "" then
 							return ui.div {}
 						elseif which == "close" then
-							return IconButton {
-								label = ui.t("panel.tab.close"),
-								-- zgx-lint: allow(untracked-get)
-								tooltip = ui.t("panel.tab.close_tooltip", { key = ui.shortcut_text("cmd+w") }):get(),
-								tooltip_side = "bottom",
-								size = "sm",
-								tone = "quiet",
-								w = SLOT,
-								h = SLOT,
-								rounded = "$radius.sm",
-								on_click = function()
-									close(id)
-								end,
-								Icon { name = "close", size = 12 },
-							}
+							return close_button()
 						elseif which == "dirty" then
 							return ui.div {
 								role = "img",
@@ -1315,7 +1339,7 @@ M.Panel = ui.component(function(props: Props): Node
 						end
 						return ui.div { id = `panel-tab-{id}-state`, SessionRow.state(which :: any) }
 					end, { shrink = 0 }),
-				},
+				} else nil,
 			},
 		}
 	end
