@@ -69,7 +69,7 @@ export type Sizes = { rest: number, target: number, presented: number, active: b
 export type Props = {
 	on_sizes: ((sizes: Sizes) -> ())?,
 	value: State<string>,
-	placeholder: (string | Message)?,
+	placeholder: (string | Message | ReadOnlyState<string>)?,
 	send_with: (() -> string)?,
 	keep: string?,
 	expanded: (boolean | () -> boolean)?,

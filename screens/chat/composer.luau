@@ -1126,6 +1126,14 @@ local function Composer(): Node
 			return
 		end
 		local plan = where.plan()
+		-- Capture the destination before either asynchronous create. Cloud
+		-- opens its provisional session before the host confirms creation.
+		local group = route.new_chat_group:peek()
+		local function place_new(id: string)
+			if group then
+				require("@app/screens/shell/sidebar").place_new_chat(group, id)
+			end
+		end
 		-- (`why`: what to say instead, a Cloud chat's reason in words.)
 		local failed = function(why: string?)
 			own_notice:set { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true }
@@ -1162,6 +1170,7 @@ local function Composer(): Node
 					req.cwd = if type(cwd) == "string" and cwd ~= "" then cwd else nil
 					-- (The next new chat starts from the default again.)
 					reach:set(nil)
+					place_new(chat_id)
 					store.created(chat_id)
 					store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(_e: any) end)
 				end, function(e: any)
@@ -1173,7 +1182,7 @@ local function Composer(): Node
 					-- why are said. (Gone to another chat meanwhile, that
 					-- chat's composer is left alone.)
 					if route.current:peek().name == "session" and route.current:peek().session == chat_id then
-						route.new_chat(plan.project)
+						route.new_chat(plan.project, nil, group)
 						-- (Said once the new chat is back: a chat moving
 						-- clears the composer's own line.)
 						ui.after(0, function()
@@ -1217,6 +1226,7 @@ local function Composer(): Node
 				if plan.cloud then
 					plan.cwd = if type(made.cwd) == "string" and made.cwd ~= "" then made.cwd else nil
 				end
+				place_new(id)
 				req.session = id
 				req.fresh = true
 				-- Sent from here: its turn holds the runway as it opens.
@@ -1392,7 +1402,17 @@ local function Composer(): Node
 			end,
 			value = shared.text,
 			atoms = shared.atoms,
-			placeholder = ui.t("chat.composer.placeholder"),
+			placeholder = ui.computed(function(): string
+				local group = route.new_chat_group:get()
+				if group and new_chat() then
+					for _, sec in sessions.places:get().sections do
+						if sec.id == group then
+							return ds.Locale.s("ds.sidebar.new_chat_in", { name = sec.name }) .. "…"
+						end
+					end
+				end
+				return ui.t("chat.composer.placeholder"):get()
+			end),
 			expanded = shown_new,
 			snap = snap,
 			menus_below = shown_new,

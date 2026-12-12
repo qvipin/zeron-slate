@@ -931,6 +931,17 @@ M.account = {
 
 
 M.options = shared
+
+-- The group can be renamed or removed while the host creates the chat.
+-- Use its stable id and the latest membership, never a saved section list.
+function M.place_new_chat(group: string, id: string)
+	for _, sec in shared.places:peek().sections do
+		if sec.id == group then
+			put({ id }, group)
+			return
+		end
+	end
+end
 local sidebar_view = ui.shared("sidebar.view", {} :: { [string]: any })
 ui.effect(function()
 	local v = shared.organize:get()
@@ -1721,6 +1732,16 @@ M.Sidebar = ui.component(function(props: Props): Node
 		user = user,
 		top = props.top,
 		card = card,
+		on_new_in_group = function(group: string, example: string?)
+			local c = if example then chat(example) else nil
+			route.new_chat(if c then c.project or "none" else nil, if c then c.device else nil, group)
+			ui.after(0, function()
+				local draft = boundary.load("@app/screens/chat/shared") :: any
+				if draft and route.new_chat_group:peek() == group then
+					draft.focus:add(1)
+				end
+			end)
+		end,
 		on_new = function(project: string?, device: string?)
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,

@@ -202,6 +202,7 @@ export type Props = {
 	-- from a device's header inside a project's (or a project's inside a
 	-- device's), on that device too (its name, as the sessions have it).
 	on_new: ((project: string?, device: string?) -> ())?,
+	on_new_in_group: ((group: string, example: string?) -> ())?,
 	on_search: (() -> ())?,
 	-- Plugins' pages ("pages.add"), each a row under Search: `{ plugin, id,
 	-- title, icon? }` as a state of a list, and what choosing one does.
@@ -5375,6 +5376,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				name:set(sec_now().name)
 			end
 		end
+		local function new_in_group()
+			local start = props.on_new_in_group
+			if not start or editing() then return end
+			local members = chats()
+			local example = members[1]
+			for _, member in members do
+				if member.id == selected:peek() then
+					example = member
+					break
+				end
+			end
+			menu_open:set(false)
+			if not open() then fold_set(f(), true) end
+			start(id, if example then example.id else nil)
+		end
 		local dots = IconButton {
 			icon = "more-horizontal",
 			label = locale.t("ds.sidebar.section_options"),
@@ -5396,6 +5412,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			rounded = "$radius.lg",
 			build = function()
 				return Menu.Group {
+					if props.on_new_in_group then menu_item("plus", "New chat in group", new_in_group) else nil,
 					menu_item("pen", locale.s("ds.sidebar.rename"), function()
 						menu_open:set(false)
 						name:set(sec_now().name)
@@ -5664,9 +5681,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- button's own inset taken back. Measured.)
 				ui.show(function(): boolean
 					return (hovered:get() or menu_open:get()) and not editing()
-				end, ui.div {
+				end, ui.row {
 					shrink = 0,
+					items = "center",
+					gap = "$zeron.space.hair",
 					mr = ui.raw(-4.5, "the dots' end on the cards' times' end, the button's inset taken back"),
+					if props.on_new_in_group then IconButton {
+						icon = "plus",
+						label = "New chat in group",
+						tooltip = function(): string
+							return locale.s("ds.sidebar.new_chat_in", { name = sec_now().name })
+						end,
+						size = "sm",
+						tone = "quiet",
+						on_click = new_in_group,
+					} else nil,
 					menu,
 				}),
 			},
