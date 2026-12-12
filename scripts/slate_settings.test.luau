@@ -47,3 +47,30 @@ test("Slate settings retain the same controls and order in both themes", functio
 		expect(app:error()).to_be(nil)
 	end
 end)
+
+test("Slate settings align the Account header with the form when the preview is beside it", function()
+	local app = open("dark", 1200)
+	app:click('#settings-nav >> role:tab "Account"')
+	app:frames(40)
+	local function box(selector: string): (number, number, number)
+		local first = app:tree(PAGE .. " >> " .. selector):match("[^\n]+") :: string
+		local x, y, w = first:match(" (%-?%d+),(%-?%d+) (%d+)x%d+")
+		return tonumber(x) :: number, tonumber(y) :: number, tonumber(w) :: number
+	end
+	for _, w in { 1200, 760, 1200 } do
+		app:resize(w, 900)
+		app:frames(40)
+		-- The photo row starts inside the card's one-point border.
+		local x, y, width = box("#setting-photo")
+		local edge = if w == 760 then x + 16 else x - 1
+		local card, top, size = box("#setting-card")
+		if w == 760 then
+			expect(top < y and math.abs(card + size / 2 - x - width / 2) <= 1).to_be(true)
+		else
+			expect(card > x + width and math.abs(top - y) <= 1).to_be(true)
+		end
+		expect(box('role:heading "Account"')).to_be(edge)
+		expect(box('"How you appear to everyone in Analytical Engines."')).to_be(edge)
+	end
+	expect(app:error()).to_be(nil)
+end)

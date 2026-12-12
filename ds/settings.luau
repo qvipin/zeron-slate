@@ -49,7 +49,7 @@ local CHEVRON = 14
 local SEARCH_INK = 1.5
 
 -- Where a row's words start, from a card's outer edge: its 16 inset, past
--- the card's 1 edge. A page's title, a section's, and whatever else stands
+-- the card's 1 edge. Section headings and the other labels that stand
 -- over or under a card (a page's tabs, a hint) start their words here, so
 -- the words line up down one edge and the cards hang past it.
 M.TEXT_INSET = 17
@@ -141,9 +141,12 @@ function M.Page(props: PageProps): Node
 		max_w = ui.theme.get("zeron.settings.measure") :: number?,
 		gap = spacing,
 		ui.row {
-			-- Inset to the rows' text, as a section's title is: the page's
-			-- words line up down one edge, the cards hang past it.
-			px = M.inset(),
+			-- With a profile preview beside the form, the title and
+			-- description start at the card edge. In the stacked layout
+			-- the preview sits between the header and the form.
+			px = if props.aside then function(): any
+				return if top() then M.inset() else 0
+			end else M.inset(),
 			gap = "$space.3",
 			items = "end",
 			-- Short of room, what's at its end goes under the title.
