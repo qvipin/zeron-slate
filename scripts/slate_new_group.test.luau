@@ -265,7 +265,13 @@ end)
 
 local CHAT_GROUP = 'role:button "Chat group"'
 local function group_menu(app: any)
-	app:click(CHAT_GROUP)
+	if app:state("slate_new_chat_group") then
+		app:click(CHAT_GROUP)
+	else
+		app:click('role:button "Branch"')
+		settle(app)
+		app:click('role:menuitem "Add to group"')
+	end
 	settle(app)
 end
 local function set_group(app: any, name: string)
@@ -331,10 +337,12 @@ test("New chat in group hides the composer picker without folders or in an exist
 	expect(app:has(CHAT_GROUP)).to_be(false)
 	app:command("shell.new_chat")
 	settle(app)
-	expect(app:has(CHAT_GROUP)).to_be(true)
 	app:set_state("shell_places", { pinned = {}, sections = {} })
 	settle(app)
 	expect(app:has(CHAT_GROUP)).to_be(false)
+	app:click('role:button "Branch"')
+	settle(app)
+	expect(app:has('role:menuitem "Add to group"')).to_be(false)
 	expect(app:error()).to_be(nil)
 end)
 
@@ -396,31 +404,34 @@ test("New chat in group sits between access and the workspace at both footer wid
 		local workspace = bounds('role:button "Branch"')
 		expect(access_end <= start and start < finish and finish <= workspace).to_be(true)
 	end
-	check_order()
 	set_group(app, "Release")
+	check_order()
 	app:resize(748, 795)
 	settle(app)
 	check_order()
 	expect(app:error()).to_be(nil)
 end)
 
-test("New chat in group uses an icon until a folder is selected", function()
+test("New chat in group only shows the footer control for a chosen group", function()
 	local app = open()
-	local function width(): number
-		return tonumber(app:tree(CHAT_GROUP):match(" %d+,%d+ (%d+)x")) :: number
+	local function visible(): boolean
+		return app:has(CHAT_GROUP) and not app:tree(CHAT_GROUP):match("^[^\n]* hidden")
 	end
-	local icon = width()
-	expect(icon <= 28).to_be(true)
+	expect(visible()).to_be(false)
+	group_menu(app)
+	app:key("Escape")
+	settle(app)
+	expect(visible()).to_be(false)
 	group_menu(app)
 	expect(app:has('role:option "No group"')).to_be(false)
 	expect(app:has('"Remove from group"')).to_be(false)
 	app:click('role:option "Docs"')
 	settle(app)
-	expect(width() > icon).to_be(true)
+	expect(visible()).to_be(true)
 	group_menu(app)
 	app:click('"Remove from group"')
 	settle(app)
-	expect(width()).to_be(icon)
+	expect(visible()).to_be(false)
 	expect(app:error()).to_be(nil)
 end)
 

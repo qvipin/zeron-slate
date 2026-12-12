@@ -477,7 +477,8 @@ local function work_in(
 	device: State<string?>?,
 	devices: ({ Device } | State<{ Device }> | () -> { Device })?,
 	reach: State<string?>?,
-	reach_default: (() -> string?)?
+	reach_default: (() -> string?)?,
+	add_group: Node?
 ): Node
 	local rows: { Node } = {
 		Menu.Heading { locale.t("ds.composer.work_in") },
@@ -579,6 +580,9 @@ local function work_in(
 				return if reach_default() == "isolated" then 2 else 1
 			end))
 		)
+	end
+	if add_group then
+		table.insert(rows, add_group)
 	end
 	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
 end
@@ -885,8 +889,19 @@ return ui.component(function(props: Props): Node
 		local groups = props.groups
 		return if groups and props.group then groups() else {}
 	end)
-	local function has_groups(): boolean
-		return #group_items:get() > 0
+	local group_showing = ui.use_state(false)
+	local opening_group = ui.use_state(false)
+	local selected_group = ui.computed(function(): string?
+		local id = if props.group then props.group:get() else nil
+		if id then
+			for _, item in group_items:get() do
+				if item.value == id then return item.label end
+			end
+		end
+		return nil
+	end)
+	local function group_visible(): boolean
+		return selected_group:get() ~= nil or opening_group:get() or group_showing:get()
 	end
 	local name_w = kept("name_w", 0)
 	local branch_w = kept("branch_w", 0)
@@ -1252,7 +1267,7 @@ return ui.component(function(props: Props): Node
 		end
 		model_at[model_fold(level)] = m
 		local chips = (if props.branch then 1 else 0) + (if props.access then 1 else 0)
-		local group = if has_groups() then group_w:get() else 0
+		local group = if group_visible() then group_w:get() else 0
 		if group > 0 then chips += 1 end
 		local room = f - group - footer_pad() * 2 - ((ui.theme.get("space.1") :: number?) or FOOTER_GAP) * math.max(chips, 1) - math.max(0, r - m)
 		local function needs(lv: number): number?
@@ -2121,31 +2136,39 @@ return ui.component(function(props: Props): Node
 			table.insert(left, ui.div { on_resize = measure(access_w, "w"), shrink = 0, hook = false, access })
 		end
 		local group = props.group
+		local open_group = props.open_group or ui.use_state(0)
 		if group then
-			table.insert(left, ui.show(has_groups, function(): Node
-				local showing = ui.use_state(false)
-				local selected = ui.computed(function(): string?
-					local id = group:get()
-					for _, item in group_items:get() do
-						if item.value == id then return item.label end
+			table.insert(left, ui.show(function(): boolean
+				return #group_items:get() > 0
+			end, function(): Node
+				-- Mount the anchor before opening from Work in or the shortcut.
+				local show_picker = ui.use_state(0)
+				local seen = open_group:peek()
+				ui.effect(function()
+					local n = open_group:get()
+					if n ~= seen then
+						seen = n
+						opening_group:set(true)
+						ui.after(0, function() show_picker:add(1) end)
 					end
-					return nil
+					if group_showing:get() then opening_group:set(false) end
 				end)
+				ui.on_cleanup(function() opening_group:set(false) end)
 				local function refocus()
 					ui.after(0, function()
 						local el = field:peek()
 						if el then el:focus() end
 					end)
 				end
-				return ui.row {
+				return ui.show(group_visible, ui.row {
 					shrink = 0,
 					max_w = 130,
 					on_resize = measure(group_w, "w"),
 					tooltip = ui.show(function(): boolean
-						return not showing:get()
+						return not group_showing:get()
 					end, Tooltip {
 						function(): string
-							local name = selected:get()
+							local name = selected_group:get()
 							local label = if name then `Change group ({name})` else "Choose group"
 							local key = if props.group_shortcut then props.group_shortcut() else ""
 							return if key == "" then label else `{label}  {ui.shortcut_text(key)}`
@@ -2153,8 +2176,8 @@ return ui.component(function(props: Props): Node
 					}),
 					Dropdown {
 						value = group,
-						open_with = props.open_group,
-						showing = showing,
+						open_with = show_picker,
+						showing = group_showing,
 						label = "Chat group",
 						tone = "chip",
 						icon = "folder",
@@ -2165,7 +2188,7 @@ return ui.component(function(props: Props): Node
 							return group_items:get()
 						end,
 						fold = function(): number
-							return if selected:get() == nil or footer_w:get() < 540 then 2 else 0
+							return if selected_group:get() == nil or footer_w:get() < 540 then 2 else 0
 						end,
 						on_choose = refocus,
 						actions = {
@@ -2173,7 +2196,7 @@ return ui.component(function(props: Props): Node
 								label = "Remove from group",
 								icon = "close",
 								shown = function(): boolean
-									return selected:get() ~= nil
+									return selected_group:get() ~= nil
 								end,
 								on_click = function()
 									group:set(nil)
@@ -2182,12 +2205,13 @@ return ui.component(function(props: Props): Node
 							},
 						},
 					},
-				}
+				})
 			end))
 		end
 		if props.branch then
 			local checkout = props.checkout
 			local picker_corridor = if checkout or props.device or props.project then Menu.corridor() else nil
+			local work_menu: Dropdown.Menu? = nil
 			local function head_node(): Node?
 				return if picker_corridor
 					then work_in(
@@ -2199,7 +2223,18 @@ return ui.component(function(props: Props): Node
 						props.device,
 						props.devices :: any,
 						props.reach,
-						props.reach_default
+						props.reach_default,
+						if group then ui.show(function(): boolean
+							return #group_items:get() > 0 and selected_group:get() == nil
+						end, ui.menu_item(Menu.look {
+							label = "Add to group",
+							on_click = function()
+								if work_menu then work_menu.open:set(false) end
+								open_group:add(1)
+							end,
+							Menu.glyph("folder"),
+							ui.text { "Add to group…", text_size = "$font.size.md", color = "$text.primary" },
+						})) else nil
 					)
 					else nil
 			end
@@ -2295,6 +2330,7 @@ return ui.component(function(props: Props): Node
 				corridor = picker_corridor,
 				head = head_node(),
 				trigger = function(menu: Dropdown.Menu): Node
+					work_menu = menu
 					return chip(menu, locale.t("ds.composer.branch.label"), {
 						device = chosen_device,
 						project = chosen_project,
