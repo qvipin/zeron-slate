@@ -468,9 +468,8 @@ local PIN_NEAR, PIN_LEAVE = 28, 16
 -- where it was put (the rest by activity round them).
 local GROUP_ORDER = ui.persist("slate_group_order", "recent")
 
--- Zeron owns the order of individual pins. Only the slots occupied by
--- folders in Custom order are local. Use the list's row keys to distinguish
--- folders from chats and include pins hidden by the project filter.
+-- Zeron owns pin membership and Recent's chat order. Custom stores its
+-- own sequence of chat and folder keys, including filtered-out pins.
 local PIN_LAYOUT = ui.persist("slate_pin_layout", {} :: { string })
 type PinTarget = { key: string?, after: boolean? }
 
@@ -485,19 +484,17 @@ local function pin_layout(p: Places, meta: { [string]: GroupMeta }, saved: { str
 		end
 	end
 	local out: { string } = {}
-	local next_chat = 1
 	for _, key in saved do
 		if live[key] then
 			live[key] = nil
-			if string.sub(key, 1, 2) == "s:" then
-				table.insert(out, `s:{p.pinned[next_chat]}`)
-				next_chat += 1
-			else
-				table.insert(out, key)
-			end
+			table.insert(out, key)
 		end
 	end
-	for i = next_chat, #p.pinned do table.insert(out, `s:{p.pinned[i]}`) end
+	-- Pins added through a menu or another device keep their native order.
+	for _, id in p.pinned do
+		local key = `s:{id}`
+		if live[key] then table.insert(out, key) end
+	end
 	table.sort(folders, function(a: string, b: string): boolean
 		return (meta[a].pin :: number) < (meta[b].pin :: number)
 	end)
@@ -508,22 +505,17 @@ local function pin_layout(p: Places, meta: { [string]: GroupMeta }, saved: { str
 	return out
 end
 
--- A target is a neighbour, never a filtered row index. Return the chat
--- insertion index separately, since folders are not native chat pins.
-local function insert_pin(p: Places, key: string, target: PinTarget): number?
+-- Resolve the neighbour against the full list at drop time.
+local function insert_pin(p: Places, key: string, target: PinTarget): boolean
 	local order = pin_layout(p, GROUP_META:peek(), PIN_LAYOUT:peek())
 	local was = table.find(order, key)
 	if was then table.remove(order, was) end
 	local at = if target.key then table.find(order, target.key) else 1
-	if not at then return nil end
+	if not at then return false end
 	if target.after then at += 1 end
 	table.insert(order, at, key)
 	PIN_LAYOUT:set(order)
-	local index = 1
-	for i = 1, at - 1 do
-		if string.sub(order[i], 1, 2) == "s:" then index += 1 end
-	end
-	return index
+	return true
 end
 -- Slate: Activity's cards compact (the view menu's Compact): two lines, its
 -- project's tile and its title, then where it runs and its marks, as a
@@ -4369,7 +4361,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end
 			end
 		end
-		if next(pinned_sec) and GROUP_ORDER:get() == "custom" then
+		if feed and GROUP_ORDER:get() == "custom" and (#pins > 0 or next(pinned_sec)) then
 			-- Reorder whole blocks before building the row index and keyboard
 			-- order. A folded group's selected child travels with its heading.
 			local blocks: { [string]: { Item } } = {}
@@ -7220,8 +7212,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 						props.on_archive(payload.session)
 					end
 				elseif o and o.pin then
-					local index = insert_pin(places:peek(), `s:{payload.session}`, o.pin)
-					if index then place(payload.session, "pinned", index) end
+					local p = places:peek()
+					if insert_pin(p, `s:{payload.session}`, o.pin) and not table.find(p.pinned, payload.session) then
+						-- Only a new pin changes synced membership.
+						place(payload.session, "pinned")
+					end
 				elseif o then
 					place(payload.session, if o.list == "regular" then nil else o.list, o.index)
 					if o.list == "regular" and at and act_peek() and GROUP_ORDER:peek() == "custom" then

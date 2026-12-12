@@ -40,6 +40,7 @@ end
 
 function M.view(): Node
 	return ds.Settings.Page {
+		compact_sections = true,
 		title = ui.t("settings.activity.title"),
 		ds.Settings.Section {
 			title = SECTIONS,

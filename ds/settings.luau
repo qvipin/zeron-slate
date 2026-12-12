@@ -63,6 +63,7 @@ end
 -- (Each word a component here takes may be a message, `ui.t`: drawn as it
 -- is, or read where only a string will do, so it follows the locale.)
 export type PageProps = {
+	compact_sections: boolean?,
 	title: control.Live<string> | Message,
 	description: (control.Live<string> | Message)?,
 	-- Something at the title's end (a search, a Reset): beside the
@@ -95,11 +96,12 @@ function M.Page(props: PageProps): Node
 	local function top(): boolean
 		return control.value(props.aside_top) == true
 	end
+	local spacing = if props.compact_sections then "$space.5" else "$space.6"
 	local groups = ui.column {
 		grow = 1,
 		min_w = 0,
 		w_full = if props.aside then top else true,
-		gap = "$space.6",
+		gap = spacing,
 		table.unpack(children),
 	}
 	local body: Node
@@ -137,7 +139,7 @@ function M.Page(props: PageProps): Node
 		w_full = true,
 		-- (A theme number, read as it is built: max_w takes points.)
 		max_w = ui.theme.get("zeron.settings.measure") :: number?,
-		gap = "$space.6",
+		gap = spacing,
 		ui.row {
 			-- Inset to the rows' text, as a section's title is: the page's
 			-- words line up down one edge, the cards hang past it.

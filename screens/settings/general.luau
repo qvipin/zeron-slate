@@ -236,6 +236,7 @@ function M.view(): Node
 		end
 	end)
 	return ds.Settings.Page {
+		compact_sections = true,
 		title = ui.t("settings.general.title"),
 		ds.Settings.Section {
 			title = ui.t("shell.keys.group.app"),
