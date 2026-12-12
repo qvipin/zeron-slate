@@ -2072,7 +2072,7 @@ return ui.component(function(props: Props): Node
 			end, ui.row {
 				items = "center",
 				gap = "$space.2",
-				if spoken then spoken.mic() else mic,
+				if spoken then spoken.mic() elseif props.on_dictate then mic else nil,
 				ui.show(stopping, stop_button),
 				ui.show(function()
 					return not stopping()
