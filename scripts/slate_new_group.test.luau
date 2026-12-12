@@ -378,3 +378,26 @@ test("New chat in group tracks a renamed destination and ignores a deleted one",
 	expect(#p.sections[1].sessions).to_be(1)
 	expect(app:error()).to_be(nil)
 end)
+
+test("New chat in group sits between access and the workspace at both footer widths", function()
+	local app = open()
+	app:command("shell.new_chat")
+	settle(app)
+	local function bounds(selector: string): (number, number)
+		local x, width = app:tree(selector):match(" (%d+),%d+ (%d+)x%d+")
+		local left = tonumber(x) :: number
+		return left, left + (tonumber(width) :: number)
+	end
+	local function check_order()
+		local _, access_end = bounds('role:button "Access"')
+		local start, finish = bounds(CHAT_GROUP)
+		local workspace = bounds('role:button "Branch"')
+		expect(access_end <= start and start < finish and finish <= workspace).to_be(true)
+	end
+	check_order()
+	set_group(app, "Release")
+	app:resize(748, 795)
+	settle(app)
+	check_order()
+	expect(app:error()).to_be(nil)
+end)

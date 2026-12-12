@@ -2112,6 +2112,52 @@ return ui.component(function(props: Props): Node
 		if access then
 			table.insert(left, ui.div { on_resize = measure(access_w, "w"), shrink = 0, hook = false, access })
 		end
+		local group = props.group
+		if group then
+			table.insert(left, ui.show(has_groups, function(): Node
+				-- The draft stores nil for an ungrouped chat. Dropdown rows need string keys.
+				local value = ui.use_state(nil :: string?)
+				ui.effect(function()
+					local id = group:get()
+					for _, item in group_items:get() do
+						if item.value == id then
+							value:set(id)
+							return
+						end
+					end
+					value:set("")
+				end)
+				return ui.row {
+					shrink = 0,
+					max_w = 130,
+					on_resize = measure(group_w, "w"),
+					Dropdown {
+						value = value,
+						label = "Chat group",
+						tone = "chip",
+						icon = "folder",
+						width = 232,
+						check = true,
+						search = "Search groups…",
+						items = function(): { Dropdown.Item }
+							local items = table.clone(group_items:get())
+							table.insert(items, 1, { value = "", label = "No group", icon = "chat-round-line" })
+							return items
+						end,
+						fold = function(): number
+							return if footer_w:get() < 540 then 2 else 0
+						end,
+						on_choose = function(id: string)
+							group:set(if id == "" then nil else id)
+							ui.after(0, function()
+								local el = field:peek()
+								if el then el:focus() end
+							end)
+						end,
+					},
+				}
+			end))
+		end
 		if props.branch then
 			local checkout = props.checkout
 			local picker_corridor = if checkout or props.device or props.project then Menu.corridor() else nil
@@ -2301,52 +2347,6 @@ return ui.component(function(props: Props): Node
 						else picker,
 				}
 			)
-		end
-		local group = props.group
-		if group then
-			table.insert(left, ui.show(has_groups, function(): Node
-				-- The draft stores nil for an ungrouped chat. Dropdown rows need string keys.
-				local value = ui.use_state(nil :: string?)
-				ui.effect(function()
-					local id = group:get()
-					for _, item in group_items:get() do
-						if item.value == id then
-							value:set(id)
-							return
-						end
-					end
-					value:set("")
-				end)
-				return ui.row {
-					shrink = 0,
-					max_w = 130,
-					on_resize = measure(group_w, "w"),
-					Dropdown {
-						value = value,
-						label = "Chat group",
-						tone = "chip",
-						icon = "folder",
-						width = 232,
-						check = true,
-						search = "Search groups…",
-						items = function(): { Dropdown.Item }
-							local items = table.clone(group_items:get())
-							table.insert(items, 1, { value = "", label = "No group", icon = "chat-round-line" })
-							return items
-						end,
-						fold = function(): number
-							return if footer_w:get() < 540 then 2 else 0
-						end,
-						on_choose = function(id: string)
-							group:set(if id == "" then nil else id)
-							ui.after(0, function()
-								local el = field:peek()
-								if el then el:focus() end
-							end)
-						end,
-					},
-				}
-			end))
 		end
 		footer = ui.row {
 			id = props.toolbar_id,
