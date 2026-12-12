@@ -109,6 +109,8 @@ export type Props = {
 	on_escape: (() -> boolean)?,
 	on_attach: (() -> ())?,
 	menus_below: (boolean | () -> boolean)?,
+	group: State<string?>?,
+	groups: (() -> { Dropdown.Item })?,
 	project: State<string?>?,
 	projects: ({ Project } | State<{ Project }> | () -> { Project })?,
 	on_new_project: (() -> ())?,
@@ -876,6 +878,14 @@ return ui.component(function(props: Props): Node
 	local model_w = kept("model_w", 0)
 	local access_w = kept("access_w", 0)
 	local where_w = kept("where_w", 0)
+	local group_w = ui.use_state(0)
+	local group_items = ui.computed(function(): { Dropdown.Item }
+		local groups = props.groups
+		return if groups and props.group then groups() else {}
+	end)
+	local function has_groups(): boolean
+		return #group_items:get() > 0
+	end
 	local name_w = kept("name_w", 0)
 	local branch_w = kept("branch_w", 0)
 	local device_w = kept("device_w", 0)
@@ -1234,7 +1244,9 @@ return ui.component(function(props: Props): Node
 		end
 		model_at[model_fold(level)] = m
 		local chips = (if props.branch then 1 else 0) + (if props.access then 1 else 0)
-		local room = f - footer_pad() * 2 - ((ui.theme.get("space.1") :: number?) or FOOTER_GAP) * math.max(chips, 1) - math.max(0, r - m)
+		local group = if has_groups() then group_w:get() else 0
+		if group > 0 then chips += 1 end
+		local room = f - group - footer_pad() * 2 - ((ui.theme.get("space.1") :: number?) or FOOTER_GAP) * math.max(chips, 1) - math.max(0, r - m)
 		local function needs(lv: number): number?
 			local left = left_fold(lv)
 			local access_w = access_at[math.min(left, 2)]
@@ -2289,6 +2301,52 @@ return ui.component(function(props: Props): Node
 						else picker,
 				}
 			)
+		end
+		local group = props.group
+		if group then
+			table.insert(left, ui.show(has_groups, function(): Node
+				-- The draft stores nil for an ungrouped chat. Dropdown rows need string keys.
+				local value = ui.use_state(nil :: string?)
+				ui.effect(function()
+					local id = group:get()
+					for _, item in group_items:get() do
+						if item.value == id then
+							value:set(id)
+							return
+						end
+					end
+					value:set("")
+				end)
+				return ui.row {
+					shrink = 0,
+					max_w = 130,
+					on_resize = measure(group_w, "w"),
+					Dropdown {
+						value = value,
+						label = "Chat group",
+						tone = "chip",
+						icon = "folder",
+						width = 232,
+						check = true,
+						search = "Search groups…",
+						items = function(): { Dropdown.Item }
+							local items = table.clone(group_items:get())
+							table.insert(items, 1, { value = "", label = "No group", icon = "chat-round-line" })
+							return items
+						end,
+						fold = function(): number
+							return if footer_w:get() < 540 then 2 else 0
+						end,
+						on_choose = function(id: string)
+							group:set(if id == "" then nil else id)
+							ui.after(0, function()
+								local el = field:peek()
+								if el then el:focus() end
+							end)
+						end,
+					},
+				}
+			end))
 		end
 		footer = ui.row {
 			id = props.toolbar_id,

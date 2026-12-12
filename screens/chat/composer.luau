@@ -1131,7 +1131,7 @@ local function Composer(): Node
 		local group = route.new_chat_group:peek()
 		local function place_new(id: string)
 			if group then
-				require("@app/screens/shell/sidebar").place_new_chat(group, id)
+				require("@app/screens/shell/sidebar").place_new_chat(group, id, plan.project)
 			end
 		end
 		-- (`why`: what to say instead, a Cloud chat's reason in words.)
@@ -1402,6 +1402,16 @@ local function Composer(): Node
 			end,
 			value = shared.text,
 			atoms = shared.atoms,
+			group = route.new_chat_group,
+			groups = function()
+				local items = {}
+				if new_chat() then
+					for _, sec in sessions.places:get().sections do
+						table.insert(items, { value = sec.id, label = sec.name, icon = "folder" })
+					end
+				end
+				return items
+			end,
 			placeholder = ui.computed(function(): string
 				local group = route.new_chat_group:get()
 				if group and new_chat() then

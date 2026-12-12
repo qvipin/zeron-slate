@@ -933,11 +933,25 @@ M.account = {
 
 M.options = shared
 
+local function reveal_project(project: string?)
+	local filter = only_project()
+	local of = groups:peek().of
+	if filter and (not project or of[filter] ~= of[project]) then
+		shared.project:set(nil)
+	end
+end
+
 -- The group can be renamed or removed while the host creates the chat.
 -- Use its stable id and the latest membership, never a saved section list.
-function M.place_new_chat(group: string, id: string)
+function M.place_new_chat(group: string, id: string, project: string?)
 	for _, sec in shared.places:peek().sections do
 		if sec.id == group then
+			reveal_project(project)
+			if shared.folded:peek()[group] then
+				local folded = table.clone(shared.folded:peek())
+				folded[group] = nil
+				shared.folded:set(folded)
+			end
 			put({ id }, group)
 			return
 		end
@@ -1740,11 +1754,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 				for _, sec in shared.places:peek().sections do
 					if sec.id == group then
 						reveal()
-						local filter = only_project()
-						local of = groups:peek().of
-						if filter and of[filter] ~= of[project] then
-							shared.project:set(nil)
-						end
+						reveal_project(project)
 						route.new_chat(project, nil, group)
 						return true
 					end
