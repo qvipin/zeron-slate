@@ -20,6 +20,8 @@ local locale = require("@self/locale")
 -- (By the alias the shell mounts the menus' host by: one instance per path.)
 local Links = require("@ds/links")
 local Icon = require("@self/icon")
+local Tooltip = require("@self/tooltip")
+local Menu = require("@self/menu")
 local Tile = require("@self/tile")
 local control = require("@self/control")
 local material = require("@self/material")
@@ -446,6 +448,7 @@ end
 
 export type RowProps = {
 	label: string | Message | () -> string,
+	help: (string | Message | () -> string)?,
 	description: (string | Message | () -> string)?,
 	icon: Icon.Name?,
 	-- In the icon's place: anything of the row's own (a tile, a face).
@@ -485,13 +488,45 @@ export type RowProps = {
 	detail_action: Node?,
 }
 
+-- Short explanations are available on hover, or on click/Enter for
+-- keyboard and touch. Important state and errors stay in the row.
+local function row_help(label: string | Message | () -> string, help: string | Message | () -> string): Node
+	local open = ui.use_state(false)
+	local function title(): string
+		local name = control.text(label) or ""
+		return if ui.locale.current == "zh-Hans" then `关于{name}` else `About {name}`
+	end
+	return ui.popover(Menu.panel {
+		open = open,
+		label = title,
+		placement = { side = "bottom", align = "start", offset = 4 },
+		w = 280,
+		p = "$space.3",
+		anchor = ui.button {
+			label = title,
+			w = 20, h = 20, p = 0, shrink = 0,
+			rounded = "$radius.full",
+			items = "center", justify = "center",
+			color = "$text.secondary", bg = "#00000000",
+			hover = { color = "$text.primary", bg = "$hover" },
+			focus = control.ring,
+			tooltip = ui.show(function(): boolean return not open:get() end, Tooltip { help }),
+			on_click = function() open:set(true) end,
+			Icon { name = "info-circle", size = 14 },
+		},
+		build = function(): Node
+			return ui.text { help, literal = true, wrap = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.primary" }
+		end,
+	})
+end
+
 function M.Row(props: RowProps): Node
 	local text = ui.column {
 		grow = 1,
 		min_w = 0,
 		gap = "$zeron.space.hair",
 		ui.row {
-			gap = "$space.2",
+			gap = if props.help then "$space.1" else "$space.2",
 			items = "center",
 			min_w = 0,
 			if props.private_label
@@ -509,7 +544,7 @@ function M.Row(props: RowProps): Node
 					props.label,
 					-- (With a badge, only as wide as the name, so the badge sits
 					-- right after it; it still shrinks to fade.)
-					grow = if props.badge then nil else 1,
+					grow = if props.badge or props.help then nil else 1,
 					shrink = 1,
 					min_w = 0,
 					text_size = "$font.size.md",
@@ -527,6 +562,7 @@ function M.Row(props: RowProps): Node
 					wrap = true,
 				},
 			props.badge,
+			if props.help then row_help(props.label, props.help) else nil,
 		},
 		if props.byline and props.truncate
 			then FadeText { props.byline, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }

@@ -2037,9 +2037,8 @@ local function Composer(): Node
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, focus_hint()),
 				-- Slate: on a new chat, Zeron's mark and name over the box's top-left
-				-- corner, on its edge (as Devin signs its own), over a soft dark
-				-- halo of themselves (their own shapes, blurred) so they read over
-				-- the wallpaper's bright snow.
+				-- corner. Only wallpaper needs a halo. Use the window colour
+				-- so dark lettering stays crisp on light backgrounds too.
 				ui.show(function(): boolean
 					return new_chat() and not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, ui.div {
@@ -2058,9 +2057,11 @@ local function Composer(): Node
 							gap = 9,
 							items = "center",
 							blur = 6,
-							opacity = 0.85,
-							ds.Icon { name = "zeron-logo", size = 24, color = "#000000" },
-							ui.text { "Zeron", text_size = "$font.size.xl", weight = 600, color = "#000000" },
+							opacity = function(): number
+								return if art.showing:get() then 0.85 else 0
+							end,
+							ds.Icon { name = "zeron-logo", size = 24, color = "$zeron.window" },
+							ui.text { "Zeron", text_size = "$font.size.xl", weight = "$font.weight.semibold", color = "$zeron.window" },
 						},
 						ui.row {
 							gap = 9,

@@ -15,17 +15,17 @@ M.ID = "general"
 M.TITLE = "General"
 
 search.index(M.ID, ui.t("settings.general.title"), ui.t("settings.general.terms"), {
-	{ key = "language", title = ui.t("settings.general.language.label"), terms = ui.t("settings.general.language.terms") },
-	{ key = "send_with", title = ui.t("settings.general.send_with.label"), terms = ui.t("settings.general.send_with.terms") },
-	{ key = "usage_display", title = "Usage display", terms = "left used remaining limits percentages provider model context tokens sidebar" },
-	{ key = "compact_mode", title = ui.t("settings.general.compact_mode.label"), terms = ui.t("settings.general.compact_mode.terms") },
-	{ key = "escape_stops", title = ui.t("settings.general.escape_stops.label"), terms = ui.t("settings.general.escape_stops.terms") },
-	{ key = "close_panel", title = ui.t("settings.general.close_panel.label"), terms = ui.t("settings.general.close_panel.terms") },
-	{ key = "keep_running", title = ui.t("settings.general.keep_running.label"), terms = ui.t("settings.general.keep_running.terms") },
+	{ key = "language", title = ui.t("settings.general.language.label"), section = ui.t("shell.keys.group.app"), terms = ui.t("settings.general.language.terms") },
+	{ key = "close_panel", title = ui.t("settings.general.close_panel.label"), section = ui.t("shell.keys.group.app"), terms = ui.t("settings.general.close_panel.terms") },
+	{ key = "keep_running", title = ui.t("settings.general.keep_running.label"), section = ui.t("shell.keys.group.app"), terms = ui.t("settings.general.keep_running.terms") },
+	{ key = "send_with", title = ui.t("settings.general.send_with.label"), section = ui.t("shell.sidebar.chats"), terms = ui.t("settings.general.send_with.terms") },
+	{ key = "escape_stops", title = ui.t("settings.general.escape_stops.label"), section = ui.t("shell.sidebar.chats"), terms = ui.t("settings.general.escape_stops.terms") },
+	{ key = "compact_mode", title = ui.t("settings.general.compact_mode.label"), section = ui.t("shell.sidebar.chats"), terms = ui.t("settings.general.compact_mode.terms") },
+	{ key = "usage_display", title = "Usage display", section = ui.t("shell.sidebar.chats"), terms = "left used remaining limits percentages provider model context tokens sidebar" },
+	{ key = "thread_naming", title = ui.t("settings.general.thread_naming.label"), section = ui.t("shell.sidebar.chats"), terms = ui.t("settings.general.thread_naming.terms") },
 	{ key = "hide_emails", title = ui.t("settings.general.hide_emails.label"), section = ui.t("settings.general.privacy"), terms = ui.t("settings.general.hide_emails.terms") },
 	{ key = "keep_chats_local", title = ui.t("settings.general.keep_chats_local.label"), section = ui.t("settings.general.privacy"), terms = ui.t("settings.general.keep_chats_local.terms") },
 	{ key = "error_reporting", title = ui.t("settings.general.error_reporting.label"), section = ui.t("settings.general.privacy"), terms = ui.t("settings.general.error_reporting.terms") },
-	{ key = "thread_naming", title = ui.t("settings.general.thread_naming.label"), terms = ui.t("settings.general.thread_naming.terms") },
 	{ key = "worktrees", title = ui.t("settings.general.worktrees.label"), section = ui.t("settings.general.git"), terms = ui.t("settings.general.worktrees.terms") },
 	{ key = "commit_credit", title = ui.t("settings.general.commit_credit.label"), section = ui.t("settings.general.git"), terms = ui.t("settings.general.commit_credit.terms") },
 })
@@ -238,6 +238,7 @@ function M.view(): Node
 	return ds.Settings.Page {
 		title = ui.t("settings.general.title"),
 		ds.Settings.Section {
+			title = ui.t("shell.keys.group.app"),
 			ds.Settings.Group {
 				row("language", {
 					label = ui.t("settings.general.language.label"),
@@ -251,42 +252,8 @@ function M.view(): Node
 						ds.Select { value = language.chosen, name = ui.t("settings.general.language.label"), w = 180, options = language.options },
 					},
 				}),
-				row("send_with", {
-					label = ui.t("settings.general.send_with.label"),
-					description = function()
-						return if prefs.send_with:get() == "enter"
-							then ui.t("settings.general.send_with.enter"):get()
-							else ui.t("settings.general.send_with.mod_enter"):get()
-					end,
-					control = ds.Select { value = prefs.send_with, name = ui.t("settings.general.send_with.label"), w = 128, options = prefs.SEND_WITH },
-				}),
-				row("usage_display", {
-					label = "Usage display",
-					description = "Show how much of each provider limit and context window is left or used.",
-					control = ds.Segmented {
-						id = "settings-usage-display",
-						label = "Usage display",
-						value = ds.context_usage.mode,
-						segment = 64,
-						options = {
-							{ value = "left", label = "Left" },
-							{ value = "used", label = "Used" },
-						},
-					},
-				}),
-				row("compact_mode", {
-					label = ui.t("settings.general.compact_mode.label"),
-					description = ui.t("settings.general.compact_mode.description"),
-					control = ds.Switch { value = prefs.compact_transcript, label = ui.t("settings.general.compact_mode.label") },
-				}),
-				row("escape_stops", {
-					label = ui.t("settings.general.escape_stops.label"),
-					description = ui.t("settings.general.escape_stops.description"),
-					control = ds.Switch { value = prefs.escape_stops, label = ui.t("settings.general.escape_stops.label") },
-				}),
 				row("close_panel", {
 					label = ui.t("settings.general.close_panel.label"),
-					description = ui.t("settings.general.close_panel.description"),
 					control = ds.Switch { value = prefs.close_panel_with_last_tab, label = ui.t("settings.general.close_panel.label") },
 				}),
 				row("keep_running", {
@@ -312,16 +279,70 @@ function M.view(): Node
 			},
 		},
 		ds.Settings.Section {
+			title = ui.t("shell.sidebar.chats"),
+			ds.Settings.Group {
+				row("send_with", {
+					label = ui.t("settings.general.send_with.label"),
+					help = function()
+						return if prefs.send_with:get() == "enter"
+							then ui.t("settings.general.send_with.enter"):get()
+							else ui.t("settings.general.send_with.mod_enter"):get()
+					end,
+					control = ds.Select { value = prefs.send_with, name = ui.t("settings.general.send_with.label"), w = 128, options = prefs.SEND_WITH },
+				}),
+				row("escape_stops", {
+					label = ui.t("settings.general.escape_stops.label"),
+					help = ui.t("settings.general.escape_stops.description"),
+					control = ds.Switch { value = prefs.escape_stops, label = ui.t("settings.general.escape_stops.label") },
+				}),
+				row("compact_mode", {
+					label = ui.t("settings.general.compact_mode.label"),
+					help = ui.t("settings.general.compact_mode.description"),
+					control = ds.Switch { value = prefs.compact_transcript, label = ui.t("settings.general.compact_mode.label") },
+				}),
+				row("usage_display", {
+					label = "Usage display",
+					help = "Applies to model limits and chat context windows.",
+					control = ds.Segmented {
+						id = "settings-usage-display",
+						label = "Usage display",
+						value = ds.context_usage.mode,
+						segment = 64,
+						options = {
+							{ value = "left", label = "Left" },
+							{ value = "used", label = "Used" },
+						},
+					},
+				}),
+				row("thread_naming", {
+					label = ui.t("settings.general.thread_naming.label"),
+					detail = function()
+						if failed:get().titles then return says(failed:get().titles):get() end
+						return nil
+					end,
+					help = function()
+						return if title_value() == AUTO
+							then ui.t("settings.general.thread_naming.auto"):get()
+							else ui.t("settings.general.thread_naming.model"):get()
+					end,
+					control = naming(),
+				}),
+			},
+		},
+		ds.Settings.Section {
 			title = ui.t("settings.general.privacy"),
 			ds.Settings.Group {
 				row("hide_emails", {
 					label = ui.t("settings.general.hide_emails.label"),
-					description = ui.t("settings.general.hide_emails.description"),
+					help = ui.t("settings.general.hide_emails.description"),
 					control = ds.Switch { value = prefs.hide_emails, label = ui.t("settings.general.hide_emails.label") },
 				}),
 				row("keep_chats_local", {
 					label = ui.t("settings.general.keep_chats_local.label"),
-					description = ui.t("settings.general.keep_chats_local.description"),
+					description = function(): string
+						return if ui.locale.current == "zh-Hans" then "停止同步聊天和项目，并重启引擎。" else "Stops syncing chats and projects. Restarts the engine."
+					end,
+					help = ui.t("settings.general.keep_chats_local.description"),
 					control = engine_switch(ui.t("settings.general.keep_chats_local.label"), function(): boolean?
 						return keep_local:get()
 					end, set_keep_local),
@@ -333,7 +354,7 @@ function M.view(): Node
 						if e and e.envDisabled then
 							return ui.t("settings.general.error_reporting.env"):get()
 						end
-						return ui.t("settings.general.error_reporting.description"):get()
+						return if ui.locale.current == "zh-Hans" then "退出登录后仍会发送已脱敏的报告。" else "Automatically send scrubbed crash and error reports to Zeron, even when signed out."
 					end,
 					control = engine_switch(ui.t("settings.general.error_reporting.label"), function(): boolean?
 						local e = error_reporting:get()
@@ -342,22 +363,6 @@ function M.view(): Node
 						local e = error_reporting:get()
 						return e == nil or e.envDisabled == true
 					end),
-				}),
-			},
-		},
-		ds.Settings.Section {
-			ds.Settings.Group {
-				row("thread_naming", {
-					label = ui.t("settings.general.thread_naming.label"),
-					description = function()
-						if failed:get().titles then
-							return says(failed:get().titles):get()
-						end
-						return if title_value() == AUTO
-							then ui.t("settings.general.thread_naming.auto"):get()
-							else ui.t("settings.general.thread_naming.model"):get()
-					end,
-					control = naming(),
 				}),
 			},
 		},

@@ -30,8 +30,8 @@
 			"primary": "#1b1b1d",
 			// Muted text is the primary at less opacity, not a grey: it takes
 			// the colour of whatever is behind it, glass or opaque.
-			"secondary": "alpha({text.primary}, 0.64)",
-			"tertiary": "alpha({text.primary}, 0.45)",
+			"secondary": "alpha({text.primary}, 0.74)",
+			"tertiary": "alpha({text.primary}, 0.64)",
 			"disabled": "alpha({text.primary}, 0.28)"
 		},
 		"border": "#00000024",
@@ -96,12 +96,7 @@
 
 		"zeron": {
 			"window": "#f6f6f7",
-			// Where nothing shows through: the window, sidebar and page one
-			// colour (#f6f6f7), and muted text that holds on it and on the
-			// washes over it, where glass's tones fall under 3:1: secondary
-			// 7.0:1 on the page; tertiary 5.0:1 on the page and at least
-			// 4.68:1 on the darkest wash it sits on (a chip under the
-			// pointer, #00000014; a selected sidebar row, #00000012, 4.71).
+			// Match the glass text contrast on opaque windows.
 			"solid": {
 				"secondary": "alpha({text.primary}, 0.74)",
 				"tertiary": "alpha({text.primary}, 0.64)"
