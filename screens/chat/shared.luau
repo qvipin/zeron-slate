@@ -528,6 +528,7 @@ function M.add_to_chat(paths: { string }, root: string?, key: string?): { any }
 end
 
 M.open_model = ui.shared("chat.composer.open_model", 0)
+M.open_group = ui.shared("chat.composer.open_group", 0)
 M.composer_shown = ui.shared("chat.composer.shown", 0)
 local function composers(): number
 	local n: any = M.composer_shown:peek()

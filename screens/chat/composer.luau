@@ -1404,6 +1404,8 @@ local function Composer(): Node
 			value = shared.text,
 			atoms = shared.atoms,
 			group = route.new_chat_group,
+			open_group = shared.open_group,
+			group_shortcut = keys.key("shell.group_picker"),
 			groups = function()
 				local items = {}
 				if new_chat() then

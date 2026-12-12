@@ -326,6 +326,19 @@ return function(): Node
 	end
 	runs["shell.toggle_files_tab"] = panel_call("toggle_files")
 	runs["shell.toggle_terminal"] = panel_call("toggle_terminal")
+	runs["shell.group_picker"] = function()
+		if route.current:peek().name ~= "home" or route.needs_project:peek() or #sessions.places:peek().sections == 0 then
+			return
+		end
+		local add: any = boundary.load("@app/screens/shell/add_project")
+		if view.palette:peek() or picking:peek() or (add and add.shown:peek()) then
+			return
+		end
+		local shared: any = boundary.load("@app/screens/chat/shared")
+		if shared and shared.open_group then
+			shared.open_group:add(1)
+		end
+	end
 	runs["shell.model_picker"] = function()
 		-- (A side chat with the keyboard: its own.)
 		local panel: any = boundary.load("@app/screens/panel")

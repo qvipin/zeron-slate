@@ -174,6 +174,8 @@ export type Props = {
 	toolbar_id: string?,
 	drop_overlay: boolean?,
 	open_model: State<number>?,
+	open_group: State<number>?,
+	group_shortcut: (() -> string)?,
 	model_open: State<boolean>?,
 	mention_enabled: ((trigger: string) -> boolean)?,
 	on_mention: ((item: any, trigger: string, token: string) -> ())?,
@@ -2121,24 +2123,38 @@ return ui.component(function(props: Props): Node
 		local group = props.group
 		if group then
 			table.insert(left, ui.show(has_groups, function(): Node
-				-- The draft stores nil for an ungrouped chat. Dropdown rows need string keys.
-				local value = ui.use_state(nil :: string?)
-				ui.effect(function()
+				local showing = ui.use_state(false)
+				local selected = ui.computed(function(): string?
 					local id = group:get()
 					for _, item in group_items:get() do
-						if item.value == id then
-							value:set(id)
-							return
-						end
+						if item.value == id then return item.label end
 					end
-					value:set("")
+					return nil
 				end)
+				local function refocus()
+					ui.after(0, function()
+						local el = field:peek()
+						if el then el:focus() end
+					end)
+				end
 				return ui.row {
 					shrink = 0,
 					max_w = 130,
 					on_resize = measure(group_w, "w"),
+					tooltip = ui.show(function(): boolean
+						return not showing:get()
+					end, Tooltip {
+						function(): string
+							local name = selected:get()
+							local label = if name then `Change group ({name})` else "Choose group"
+							local key = if props.group_shortcut then props.group_shortcut() else ""
+							return if key == "" then label else `{label}  {ui.shortcut_text(key)}`
+						end,
+					}),
 					Dropdown {
-						value = value,
+						value = group,
+						open_with = props.open_group,
+						showing = showing,
 						label = "Chat group",
 						tone = "chip",
 						icon = "folder",
@@ -2146,20 +2162,25 @@ return ui.component(function(props: Props): Node
 						check = true,
 						search = "Search groups…",
 						items = function(): { Dropdown.Item }
-							local items = table.clone(group_items:get())
-							table.insert(items, 1, { value = "", label = "No group", icon = "chat-round-line" })
-							return items
+							return group_items:get()
 						end,
 						fold = function(): number
-							return if footer_w:get() < 540 then 2 else 0
+							return if selected:get() == nil or footer_w:get() < 540 then 2 else 0
 						end,
-						on_choose = function(id: string)
-							group:set(if id == "" then nil else id)
-							ui.after(0, function()
-								local el = field:peek()
-								if el then el:focus() end
-							end)
-						end,
+						on_choose = refocus,
+						actions = {
+							{
+								label = "Remove from group",
+								icon = "close",
+								shown = function(): boolean
+									return selected:get() ~= nil
+								end,
+								on_click = function()
+									group:set(nil)
+									refocus()
+								end,
+							},
+						},
 					},
 				}
 			end))

@@ -24,7 +24,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `screens/chat/lane_tab.luau` | A side chat's project tile in its panel tab. |
 | `screens/shell/page.luau` | The default wallpaper. |
 | `screens/shell/init.luau` | The new-chat panel's toggle, shortcuts and title-bar placement. |
-| `screens/shell/keys.luau` | Zeron's own, carried for ⌘L (Focus composer): see below. |
+| `screens/shell/keys.luau` | Slate’s project picker (⇧⌘O), group picker (⌥⌘G), and temporary Focus composer shortcut (⌘L). |
 | `screens/settings/prefs.luau` | Settings' stored choices; Slate's file viewer shows every file by default. |
 | `screens/files/init.luau` | Zeron's own, its tree's eye wired to Show hidden and ignored files (until Zeron ships it). |
 | `screens/shell/view.luau` | The new-chat page's own panel state. |
@@ -39,12 +39,13 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 
 Slate carries ⌘L (Focus composer, as Paseo's) until Zeron's focus-composer pull request ([zeronsh/zeron#1734](https://github.com/zeronsh/zeron/pull/1734)) is in a Zeron release. Every region it adds is marked with a comment starting `Slate (until Zeron's focus-composer PR ships; then remove):`. Once the release Slate moves to has it:
 
-- Delete `screens/shell/keys.luau` and `screens/panel/browser.luau` (Zeron's own files with only the marked regions changed), and their lines in `.base.json` and in the table above.
+- Keep `screens/shell/keys.luau` for the project and group shortcuts. Update its Focus composer and browser address entries to match Zeron.
+- Remove `screens/panel/browser.luau` and its entries in `.base.json` and the table above if it has no other Slate changes.
 - Remove the marked regions in the files Slate already replaces:
   - `screens/shell/init.luau`: `runs["shell.focus_composer"]`.
   - `screens/panel/init.luau`: `focus_composer` in the `LaneModule` type, `focus_address` and `page_has_keyboard` in the `BrowserModule` type, and `M.focus_composer`.
   - `screens/chat/lane_tab.luau`: `focusers`, `composing` and `M.focus_composer`, where `composer()` sets `composing[focus]`, and where `M.Tab` sets `focusers[slot]`.
-  - `screens/chat/composer.luau`: the `keys` require, `draft_focused` and the wrapped dictation focus and blur, `on_escape` back to `store.escape`, `composer_box`, `composer_w` and `focus_hint`, the `ref` and `on_resize` on `#chat-composer`, and the hint's `ui.show` after `composer()`.
+  - `screens/chat/composer.luau`: `draft_focused` and the wrapped dictation focus and blur, `on_escape` back to `store.escape`, `composer_box`, `composer_w` and `focus_hint`, the `ref` and `on_resize` on `#chat-composer`, and the hint's `ui.show` after `composer()`. Keep the `keys` require for the group picker tooltip.
 - Then check that Zeron's own versions of these do what the regions did (its own ⌘L, its own hint), and run the checks.
 
 ## Working on it
@@ -66,6 +67,8 @@ git config core.hooksPath .githooks
 | Attribution | `python3 scripts/lint_attribution.py` | Fails on an AI agent's co-author trailer or a "generated with" footer naming one (people's and plain bots' trailers are fine). It looks in tracked files and in every commit message. The `commit-msg` hook runs it on each new message. |
 | Template | `python3 scripts/check_template.py` | Checks that the manifest is valid JSON and has its fields. Checks that both themes parse and that every `assets/...` path the code names exists. Checks that the license and credits are present and that every `.luau` file has balanced brackets and closed strings. |
 | Luau | CI only | Compiles every `.luau` file with `luau-compile` (Luau 0.747), which catches syntax errors. Type-checking isn't possible outside Zeron, since `ui` and the rest come from the app. |
+
+To test the new-chat group picker, copy `scripts/slate_new_group_fixture.luau` to the test UI root and `scripts/slate_new_group.test.luau` to its `tests/` directory. Run `zgx test <ui-directory> "New chat in group"` to check folder placement, keyboard selection, and shortcut rebinding.
 
 To test Usage display, copy `scripts/slate_usage.test.luau` into the `tests/` directory of a temporary copy of Zeron's UI with Slate applied. Run `zgx test <ui-directory> "Slate usage"` to exercise both modes in settings, the sidebar, provider cards, the model picker and both composers.
 

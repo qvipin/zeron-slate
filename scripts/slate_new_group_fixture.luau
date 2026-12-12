@@ -28,4 +28,13 @@ ui.command {
 		pending(request:peek().id or "fresh")
 	end,
 }
+local combo = ui.state("test_group_combo", "")
+local owner = ui.state("test_group_owner", "")
+ui.command {
+	id = "check_group_shortcut",
+	title = "Check group shortcut",
+	run = function()
+		owner:set(ui.shortcut_owner(combo:peek()) or "")
+	end,
+}
 return root
