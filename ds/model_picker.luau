@@ -665,6 +665,8 @@ return ui.component(function(props: Props): Node
 			return a ~= nil and a.used ~= nil and (props.fold == nil or props.fold() < 2)
 		end, ui.div {
 			id = "model-picker-usage",
+			-- Add to the chip gap to match the two insets between rings.
+			ml = "$zeron.space.tight",
 			self = "center",
 			shrink = 0,
 			tooltip = Tooltip {

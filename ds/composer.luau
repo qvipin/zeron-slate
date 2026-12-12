@@ -1228,7 +1228,13 @@ return ui.component(function(props: Props): Node
 		end
 		local a = if props.access then access_w:get() else 0
 		local w = if props.branch then where_w:get() else 0
-		if (props.access and a <= 0) or (props.branch and w <= 0) then
+		if props.access and a <= 0 then
+			return level
+		end
+		-- A large resize can squeeze the workspace down to zero before
+		-- it reports a width. Show the icons so it can measure again.
+		if props.branch and w <= 0 then
+			level = math.max(level, 3)
 			return level
 		end
 		local says = `{props.model:get()}/{props.effort:get()}`
@@ -2411,16 +2417,14 @@ return ui.component(function(props: Props): Node
 				items = "center",
 				shrink = 0,
 				ui.row { on_resize = measure(model_w, "w"), items = "center", shrink = 0, model },
-				-- (Slate: the ring a chip's own gap after the model's words, as
-				-- the model chip's own parts stand apart: the two chips'
-				-- insets overlap, so their glyphs don't stand two insets
-				-- apart.)
+				-- Keep both controls' insets so their hit areas meet at the
+				-- midpoint between the usage rings.
 				if props.usage
 					then ui.show(function(): boolean
 						local u = (props.usage :: () -> Usage?)()
 						return u ~= nil and u.window ~= nil and u.window > 0
-					end, ui.div { ml = ui.raw(-6, "the model chip's inset, overlapped"), ring(0, props.usage, side) })
-					elseif props.context then ui.div { ml = ui.raw(-6, "the model chip's inset, overlapped"), ring(props.context, nil, side) }
+					end, ring(0, props.usage, side))
+					elseif props.context then ring(props.context, nil, side)
 					else nil,
 			},
 		}
