@@ -202,7 +202,7 @@ export type Props = {
 	-- from a device's header inside a project's (or a project's inside a
 	-- device's), on that device too (its name, as the sessions have it).
 	on_new: ((project: string?, device: string?) -> ())?,
-	on_new_in_group: ((group: string, example: string?) -> ())?,
+	on_new_in_group: ((group: string, name: string, reveal: () -> ()) -> ())?,
 	on_search: (() -> ())?,
 	-- Plugins' pages ("pages.add"), each a row under Search: `{ plugin, id,
 	-- title, icon? }` as a state of a list, and what choosing one does.
@@ -4356,6 +4356,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				if s.shelf == "asleep" then
 					return "asleep"
 				end
+				-- Keep the open chat under its folder through the first send.
+				-- Other running chats still follow the Working preference.
+				if s.id == open_id and placed[s.id] ~= nil then
+					return nil
+				end
 				if gather and s.status ~= nil and UNDER_WAY[s.status] then
 					return "working"
 				end
@@ -5379,17 +5384,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local function new_in_group()
 			local start = props.on_new_in_group
 			if not start or editing() then return end
-			local members = chats()
-			local example = members[1]
-			for _, member in members do
-				if member.id == selected:peek() then
-					example = member
-					break
-				end
-			end
 			menu_open:set(false)
-			if not open() then fold_set(f(), true) end
-			start(id, if example then example.id else nil)
+			start(id, sec_now().name, function()
+				if not open() then fold_set(f(), true) end
+			end)
 		end
 		local dots = IconButton {
 			icon = "more-horizontal",

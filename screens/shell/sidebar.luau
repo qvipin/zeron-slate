@@ -24,6 +24,7 @@ Pulls.follow(sessions.now)
 
 export type Props = {
 	collapsed: State<boolean>,
+	pick_group_project: ((name: string, choose: (string) -> boolean) -> ())?,
 	limit: (() -> number)?,
 	direct: (() -> boolean)?,
 	island: boolean?,
@@ -1702,6 +1703,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		M.card:set(nil)
 	end
 	local card = not props.island and props.card ~= false
+	local pick = props.pick_group_project
 	local bar = ds.Sidebar {
 		compact = shared.compact,
 		organize = shared.organize :: any,
@@ -1732,16 +1734,24 @@ M.Sidebar = ui.component(function(props: Props): Node
 		user = user,
 		top = props.top,
 		card = card,
-		on_new_in_group = function(group: string, example: string?)
-			local c = if example then chat(example) else nil
-			route.new_chat(if c then c.project or "none" else nil, if c then c.device else nil, group)
-			ui.after(0, function()
-				local draft = boundary.load("@app/screens/chat/shared") :: any
-				if draft and route.new_chat_group:peek() == group then
-					draft.focus:add(1)
+		on_new_in_group = if pick then function(group: string, name: string, reveal: () -> ())
+			pick(name, function(project: string)
+				-- The folder might have been removed while the picker was open.
+				for _, sec in shared.places:peek().sections do
+					if sec.id == group then
+						reveal()
+						local filter = only_project()
+						local of = groups:peek().of
+						if filter and of[filter] ~= of[project] then
+							shared.project:set(nil)
+						end
+						route.new_chat(project, nil, group)
+						return true
+					end
 				end
+				return false
 			end)
-		end,
+		end else nil,
 		on_new = function(project: string?, device: string?)
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
