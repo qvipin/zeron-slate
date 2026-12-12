@@ -933,6 +933,20 @@ M.account = {
 
 M.options = shared
 
+function M.create_group(name: string)
+	local p = plain(shared.places:peek())
+	local id = `section-{os.time()}-{math.random(1, 1e6)}`
+	table.insert(p.sections, 1, { id = id, name = name, sessions = {} })
+	shared.places:set(p)
+	if view.collapsed:peek() or not fit.current:peek().sidebar then
+		fit.toggle_sidebar()
+	end
+	shared.offset:set(0)
+	if route.current:peek().name == "settings" or not fit.current:peek().sidebar then
+		ds.toast.show { title = `Created group “{name}”`, tone = "success" }
+	end
+end
+
 local function reveal_project(project: string?)
 	local filter = only_project()
 	local of = groups:peek().of

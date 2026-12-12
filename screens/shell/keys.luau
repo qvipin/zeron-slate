@@ -41,7 +41,8 @@ M.LIST = {
 	{ id = "shell.new_project", title = "New project", key = "cmd+shift+n", group = "Sessions", menu = "File", reserved = true },
 	{ id = "shell.archive", title = "Archive session", key = "cmd+shift+a", group = "Sessions", menu = "File", reserved = true },
 	{ id = "shell.pin", title = "Pin or unpin this session", key = "cmd+shift+p", group = "Sessions", menu = "File", reserved = true },
-	{ id = "shell.group_picker", title = "Choose chat group", key = "alt+cmd+g", group = "Sessions", menu = "View", reserved = true },
+	{ id = "shell.new_group", title = "New group", key = "alt+cmd+g", group = "Sessions", menu = "File", reserved = true },
+	{ id = "shell.group_picker", title = "Choose chat group", key = "", group = "Sessions", menu = "View", reserved = true },
 	{ id = "shell.model_picker", title = "Choose model", key = "cmd+/", group = "Sessions", menu = "View", reserved = true },
 	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L the
 	-- composer, as Paseo's (screens/shell/init: a browser tab with the

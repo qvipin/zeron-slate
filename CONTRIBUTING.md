@@ -24,7 +24,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `screens/chat/lane_tab.luau` | A side chat's project tile in its panel tab. |
 | `screens/shell/page.luau` | The default wallpaper. |
 | `screens/shell/init.luau` | The new-chat panel's toggle, shortcuts and title-bar placement. |
-| `screens/shell/keys.luau` | Slate’s project picker (⇧⌘O), group picker (⌥⌘G), and temporary Focus composer shortcut (⌘L). |
+| `screens/shell/keys.luau` | Slate’s project picker (⇧⌘O), New group (⌥⌘G), optional composer group picker, and temporary Focus composer shortcut (⌘L). |
 | `screens/settings/prefs.luau` | Settings' stored choices; Slate's file viewer shows every file by default. |
 | `screens/files/init.luau` | Zeron's own, its tree's eye wired to Show hidden and ignored files (until Zeron ships it). |
 | `screens/shell/view.luau` | The new-chat page's own panel state. |

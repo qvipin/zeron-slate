@@ -4294,7 +4294,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end
 					return a.id < b.id
 				end)
-				if #own > 0 then
+				if #own > 0 or #sec.sessions == 0 then
 					local gf = section_fold(sec.id)
 					add({ kind = "agroup", key = `agroup:{sec.id}`, place = sec.id, chain = {}, sec = sec, n = #own, members = own, base = function(): number
 						return GROUP_ROOM + GROUP_HEAD
@@ -4494,6 +4494,23 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							r = frozen[`agroup:{sec.id}`]
 						end
 						table.insert(blocks, { rank = r, n = i, sec = sec })
+					end
+				end
+				-- A newly created folder has no chat to supply its rank yet.
+				-- Keep empty folders above regular chats until filled or moved.
+				-- A folder whose chats are on a shelf is not empty.
+				local top = 0
+				for _, block in blocks do
+					top = math.max(top, block.rank)
+				end
+				for i, sec in p.sections do
+					if #sec.sessions == 0 and not pinned_sec[sec.id] then
+						local meta = gm[sec.id]
+						local custom = if meta and GROUP_ORDER:get() == "custom" then meta.at else nil
+						local frozen = if d or gd then hold.frozen else nil
+						local rank = (frozen and frozen[`agroup:{sec.id}`]) or custom or (top + #p.sections - i + 1)
+						members[sec.id] = {}
+						table.insert(blocks, { rank = rank, n = #all + i, sec = sec })
 					end
 				end
 				table.sort(blocks, function(a: Block, b: Block): boolean
@@ -8087,7 +8104,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			local ix = index:get()
 			local grouped = SessionRow.levels(organize:get())[1] == "project" and #ix.projects > 0
 			local loading = props.loading ~= nil and props.loading()
-			return not is_island and not loading and not grouped and #ix.everything == 0 and #ix.pinned_ids == 0
+			return not is_island and not loading and not grouped and #ix.everything == 0 and #ix.pinned_ids == 0 and #places:get().sections == 0
 		end, ui.text {
 			locale.t("ds.sidebar.empty"),
 			id = "sidebar-empty",

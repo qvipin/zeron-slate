@@ -326,6 +326,20 @@ return function(): Node
 	end
 	runs["shell.toggle_files_tab"] = panel_call("toggle_files")
 	runs["shell.toggle_terminal"] = panel_call("toggle_terminal")
+	-- Keep the naming dialog outside the sidebar so it works on Settings
+	-- and with the sidebar hidden. Only commit a section on confirmation.
+	local creating_group = ui.state("slate_new_group_open", false)
+	local group_name = ui.state("slate_new_group_name", "")
+	local function trimmed_group_name(): string
+		return string.match(group_name:get(), "^%s*(.-)%s*$") or ""
+	end
+	runs["shell.new_group"] = function()
+		if creating_group:peek() then return end
+		view.palette:set(false)
+		picking:set(false)
+		group_name:set("")
+		creating_group:set(true)
+	end
 	runs["shell.group_picker"] = function()
 		if route.current:peek().name ~= "home" or route.needs_project:peek() or #sessions.places:peek().sections == 0 then
 			return
@@ -743,6 +757,33 @@ return function(): Node
 				end),
 			}
 		),
+		ds.Dialog {
+			open = creating_group,
+			title = "New group",
+			size = "sm",
+			confirm = {
+				label = "Create group",
+				disabled = function(): boolean
+					local length = utf8.len(trimmed_group_name()) or 0
+					return length == 0 or length > 120 or sessions.now:get().state ~= "ready"
+				end,
+				on_click = function()
+					local sidebar = boundary.load("@app/screens/shell/sidebar")
+					if sidebar then sidebar.create_group(trimmed_group_name()) end
+				end,
+			},
+			ds.TextField {
+				value = group_name,
+				name = "Group name",
+				placeholder = "Group name",
+				icon = "folder",
+				autofocus = true,
+				w_full = true,
+				error = function(): string?
+					return if (utf8.len(trimmed_group_name()) or 0) > 120 then "Use 120 characters or fewer" else nil
+				end,
+			},
+		},
 		ds.toast.Host {},
 		MenuAt.Host {},
 		boundary.screen(boundary.named("shell.boundary.screen.update_watch"), "@app/screens/engine/update", function(update): Node
