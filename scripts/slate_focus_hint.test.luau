@@ -1,0 +1,30 @@
+test("Slate focus hint gives Send room on a single line and keeps the expanded inset", function()
+	local app = mount("chat_fixture.luau")
+	app:resize(940, 700)
+	local function show_hint(cmd: string)
+		app:command(cmd)
+		app:frames(50)
+		app:key("Escape")
+		app:frames(30)
+	end
+	local function edges(selector: string): (number, number)
+		local x, width = app:tree(selector):match(" (%d+),%d+ (%d+)x%d+")
+		local start = tonumber(x) :: number
+		return start, start + (tonumber(width) :: number)
+	end
+	local hint = "#chat-composer-focus-hint"
+	local box = 'role:textbox "Message"'
+	show_hint("go_s2")
+	local _, right = edges(hint)
+	local send = edges('role:button "Send message"')
+	expect(math.abs(send - right - 16) <= 1).to_be(true)
+	app:resize(380, 700)
+	app:frames(40)
+	expect(app:has(hint)).to_be(false)
+	app:resize(940, 700)
+	show_hint("go_new")
+	local _, expanded = edges(hint)
+	local _, field = edges(box)
+	expect(math.abs(field - expanded) <= 1).to_be(true)
+	expect(app:error()).to_be(nil)
+end)

@@ -2417,14 +2417,16 @@ return ui.component(function(props: Props): Node
 				items = "center",
 				shrink = 0,
 				ui.row { on_resize = measure(model_w, "w"), items = "center", shrink = 0, model },
-				-- Keep both controls' insets so their hit areas meet at the
-				-- midpoint between the usage rings.
+				-- (Slate: the ring a chip's own gap after the model's words, as
+				-- the model chip's own parts stand apart: the two chips'
+				-- insets overlap, so their glyphs don't stand two insets
+				-- apart.)
 				if props.usage
 					then ui.show(function(): boolean
 						local u = (props.usage :: () -> Usage?)()
 						return u ~= nil and u.window ~= nil and u.window > 0
-					end, ring(0, props.usage, side))
-					elseif props.context then ring(props.context, nil, side)
+					end, ui.div { ml = ui.raw(-6, "the model chip's inset, overlapped"), ring(0, props.usage, side) })
+					elseif props.context then ui.div { ml = ui.raw(-6, "the model chip's inset, overlapped"), ring(props.context, nil, side) }
 					else nil,
 			},
 		}

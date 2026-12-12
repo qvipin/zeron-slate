@@ -45,6 +45,7 @@ local ZeronCommands = require("@app/screens/chat/zeron_commands")
 local Appshots = require("@app/screens/chat/appshots")
 local Carried = require("@app/screens/chat/carried")
 local ComposerAtoms = require("@ds/composer_atoms")
+local ComposerLayout = require("@ds/composer_layout")
 local Completions = require("@app/screens/chat/completions")
 -- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's key,
 -- for its hint.
@@ -1731,12 +1732,17 @@ local function Composer(): Node
 				return nil, nil
 			end
 			local bx, bw, by, fx, fw, fy = box.x, box.width, box.y, field.x, field.width, field.y
-			-- (Nor in a draft's box too narrow for the placeholder and it
-			-- both: it would lie over the placeholder's words.)
-			if not (bx and bw and by and fx and fw and fy) or fw < 320 then
+			local height = field.height
+			if not (bx and bw and by and fx and fw and fy and height) then
 				return nil, nil
 			end
-			return bx + bw - (fx + fw), fy - by
+			-- On one line the field already stops 8pt before Send. Leave
+			-- another 8pt for the hint. Expanded, Send sits on its own row.
+			local gap = if height < ComposerLayout.TEXT_MIN_VIEWPORT then (ui.theme.get("space.2") :: number?) or 8 else 0
+			if fw - gap < 320 then
+				return nil, nil
+			end
+			return bx + bw - (fx + fw) + gap, fy - by
 		end
 		return ui.show(function(): boolean
 			-- (Nor over a question, an approval or dictation in its place.)

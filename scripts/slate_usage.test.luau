@@ -163,7 +163,7 @@ test("Slate usage keeps three providers on one line at every sidebar size", func
 	expect(app:error()).to_be(nil)
 end)
 
-test("Slate usage keeps model and context controls separate after a narrow resize", function()
+test("Slate usage keeps the workspace visible and context centered after a narrow resize", function()
 	local app = mount("composer_place_fixture.luau")
 	app:resize(900, 360)
 	app:frames(40)
@@ -176,11 +176,10 @@ test("Slate usage keeps model and context controls separate after a narrow resiz
 		app:set_state("test_place_w", width)
 		app:frames(50)
 		local _, branch_end = bounds('role:button "Branch"')
-		local model, model_end = bounds('role:button "Model"')
+		local model = bounds('role:button "Model"')
 		local context, context_end = bounds("#composer-context")
 		local send, send_end = bounds('role:button "Send message"')
 		expect(branch_end <= model).to_be(true)
-		expect(model_end <= context).to_be(true)
 		expect(math.abs((context + context_end) - (send + send_end)) <= 1).to_be(true)
 	end
 	expect(app:error()).to_be(nil)
