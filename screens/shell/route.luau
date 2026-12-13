@@ -517,12 +517,15 @@ end
 local function reopened(): string
 	local list: any = (require :: any)("@app/screens/shell/settings")
 	local shown = settings_page:peek()
+	if shown == "activity" then return "notifications" end
 	return if shown and list.page(shown) then shown else "general"
 end
 
 function M.settings(page: string?)
 	local r = at()
 	local to = page or (if r.name == "settings" then r.params.page else nil) or reopened()
+	-- Older bookmarks and the sidebar's Activity action use the old id.
+	if to == "activity" then to = "notifications" end
 	if r.name == "settings" then
 		if r.params.page ~= to then
 			go("settings", { page = to }, true)

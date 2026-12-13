@@ -40,7 +40,7 @@ test("Slate settings retain the same controls and order in both themes", functio
 			last = at :: number
 		end
 		expect(page).to_contain("Restarts the engine")
-		app:click('#settings-nav >> role:tab "Activity"')
+		app:click('#settings-nav >> role:tab "Activity & Notifications"')
 		app:frames(40)
 		expect(app:has('role:button "About Archive idle chats"')).to_be(true)
 		expect(app:tree(PAGE)).to_contain("Sleep")
@@ -48,7 +48,7 @@ test("Slate settings retain the same controls and order in both themes", functio
 	end
 end)
 
-test("Slate settings align the Account header with the form when the preview is beside it", function()
+test("Slate settings align Account headings with the form at both widths", function()
 	local app = open("dark", 1200)
 	app:click('#settings-nav >> role:tab "Account"')
 	app:frames(40)
@@ -62,7 +62,7 @@ test("Slate settings align the Account header with the form when the preview is 
 		app:frames(40)
 		-- The photo row starts inside the card's one-point border.
 		local x, y, width = box("#setting-photo")
-		local edge = if w == 760 then x + 16 else x - 1
+		local edge = x - 1
 		local card, top, size = box("#setting-card")
 		if w == 760 then
 			expect(top < y and math.abs(card + size / 2 - x - width / 2) <= 1).to_be(true)
@@ -70,7 +70,75 @@ test("Slate settings align the Account header with the form when the preview is 
 			expect(card > x + width and math.abs(top - y) <= 1).to_be(true)
 		end
 		expect(box('role:heading "Account"')).to_be(edge)
+		expect(box('role:heading "Signed in as"')).to_be(edge)
 		expect(box('"How you appear to everyone in Analytical Engines."')).to_be(edge)
+	end
+	expect(app:error()).to_be(nil)
+end)
+
+local COMBINED = "Activity & Notifications"
+local function nav(name: string): string
+	return `#settings-nav >> role:tab "{name}"`
+end
+
+test("Slate settings put Activity links and notification search on a single page", function()
+	local app = open("dark", 1200)
+	expect(app:has(nav(COMBINED))).to_be(true)
+	expect(app:has(nav("Activity"))).to_be(false)
+	expect(app:has(nav("Notifications"))).to_be(false)
+	app:set_state("app.link", { seq = 52, settings = "activity" })
+	app:frames(40)
+	expect(app:state("shell_route_path")).to_be("/settings/notifications")
+	expect(app:has('role:switch "Separate working chats"')).to_be(true)
+	expect(app:has('role:switch "Desktop notifications"')).to_be(true)
+	app:click(nav("General"))
+	app:frames(25)
+	app:type("#settings-search", "task completed")
+	app:frames(15)
+	app:key("Enter")
+	app:frames(35)
+	expect(app:state("settings_search_lit")).to_be("sound_done")
+	expect(app:state("shell_route_path")).to_be("/settings/notifications")
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate settings retain notification retry and keep unread switches locked", function()
+	local app = open("light", 1200)
+	app:click(nav("General"))
+	app:frames(30)
+	app:command("settings_stub.refuse_next")
+	app:click(nav(COMBINED))
+	app:frames(40)
+	local warning = "Couldn't read this computer's notification settings"
+	expect(app:tree(PAGE)).to_contain(warning)
+	app:click('role:switch "Desktop notifications"')
+	app:frames(20)
+	expect(table.find(app:state("settings_stub_calls"), "notifications.set")).to_be_nil()
+	app:click('role:button "Try again"')
+	app:frames(40)
+	expect(app:tree(PAGE)).never.to_contain(warning)
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate settings line up page titles, section headings and outer edges", function()
+	local app = open("light", 1200)
+	local function left(selector: string): number
+		local x = app:tree(PAGE .. " >> " .. selector):match(" (%-?%d+),%-?%d+ %d+x%d+")
+		return tonumber(x) :: number
+	end
+	app:command("archived_days")
+	for _, item in {
+		{ "General", "App", "#setting-language", 1 },
+		{ COMBINED, "Sidebar sections", "#setting-working", 1 },
+		{ "Files", "Editor", "#setting-autosave", 1 },
+		{ "Archived", "Today", 'role:group "Today"', 0 },
+	} do
+		local name, heading, body, border = item[1], item[2], item[3], item[4]
+		app:click(nav(name))
+		app:frames(35)
+		local edge = left(body) - border
+		expect(left(`role:heading "{name}"`)).to_be(edge)
+		expect(left(`role:heading "{heading}"`)).to_be(edge)
 	end
 	expect(app:error()).to_be(nil)
 end)

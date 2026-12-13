@@ -48,16 +48,13 @@ local CHEVRON = 14
 -- moves it by to stand its ink on the rows' edge.
 local SEARCH_INK = 1.5
 
--- Where a row's words start, from a card's outer edge: its 16 inset, past
--- the card's 1 edge. Section headings and the other labels that stand
--- over or under a card (a page's tabs, a hint) start their words here, so
--- the words line up down one edge and the cards hang past it.
+-- Inside a card the content starts after its border and padding.
 M.TEXT_INSET = 17
 
--- That inset as a padding, less `pad` (points of the node's own between its
--- edge and its words: a tab's label pad), so its ink lands on the edge.
-function M.inset(pad: number?): any
-	return ui.raw(M.TEXT_INSET - (pad or 0), "a row's 16 inset, past the card's 1 edge")
+-- Custom headings in Projects, Browsing and History share this edge with
+-- Page and Section. Keep the helper for inherited Zeron settings pages.
+function M.inset(_pad: number?): number
+	return 0
 end
 
 -- (Each word a component here takes may be a message, `ui.t`: drawn as it
@@ -141,12 +138,7 @@ function M.Page(props: PageProps): Node
 		max_w = ui.theme.get("zeron.settings.measure") :: number?,
 		gap = spacing,
 		ui.row {
-			-- With a profile preview beside the form, the title and
-			-- description start at the card edge. In the stacked layout
-			-- the preview sits between the header and the form.
-			px = if props.aside then function(): any
-				return if top() then M.inset() else 0
-			end else M.inset(),
+			px = M.inset(),
 			gap = "$space.3",
 			items = "end",
 			-- Short of room, what's at its end goes under the title.
@@ -194,8 +186,6 @@ function M.Section(props: SectionProps): Node
 	local head: Node? = nil
 	if props.title or props.description then
 		head = ui.column {
-			-- Inset to the rows' text (past the card's edge), so a section's
-			-- title stands over what it names.
 			px = M.inset(),
 			gap = "$space.1",
 			if props.title then SectionTitle { props.title, trail = props.trail, heading = 2 } else nil,
@@ -1178,15 +1168,12 @@ function M.Catalog(props: CatalogProps): Node
 			w_full = true,
 			items = "end",
 			gap = "$space.2",
-			-- In to the rows' words, as the title is: the tab's label (its
-			-- space.1 inside the tab) on that edge, its underline hanging
-			-- past it as a wash does.
 			Tabs {
 				value = tab,
 				label = props.tabs.label,
 				rule = true,
 				-- (The rule runs the card's width, as the board's does.)
-				inset = M.inset(ui.theme.get("space.1") :: number?),
+				inset = M.inset(),
 				options = props.tabs.options,
 				trail = trail(props),
 			},
@@ -1206,7 +1193,6 @@ function M.Catalog(props: CatalogProps): Node
 		table.insert(column, ui.text {
 			id = props.hint.id,
 			props.hint.text,
-			-- In to the rows' words, as the title is.
 			px = M.inset(),
 			w_full = true,
 			wrap = true,

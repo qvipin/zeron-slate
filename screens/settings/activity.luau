@@ -11,15 +11,13 @@ local ARCHIVED = "Show archived chats"
 local SECTIONS = "Sidebar sections"
 local INACTIVE = if ui.locale.current == "zh-Hans" then "非活跃聊天" else "Inactive chats"
 
-M.ID = "activity"
-M.TITLE = "Activity"
-
-search.index(M.ID, ui.t("settings.activity.title"), ui.t("settings.activity.terms"), {
+-- Rendered inside the combined Activity and Notifications page.
+M.rows = {
 	{ key = "working", title = WORKING, section = SECTIONS, terms = "working running agent sidebar section tab" },
 	{ key = "archived", title = ARCHIVED, section = SECTIONS, terms = "archive archived sidebar section hide" },
 	{ key = "sleep", title = ui.t("settings.activity.sleep.label"), section = INACTIVE, terms = ui.t("settings.activity.sleep.terms") },
 	{ key = "archive_after", title = ui.t("settings.activity.archive_after.label"), section = INACTIVE, terms = ui.t("settings.activity.archive_after.terms") },
-})
+}
 
 local function row(key: string, props: any): Node
 	return search.anchor(key, ds.Settings.Row(props))
@@ -38,10 +36,8 @@ local function archive_options(): { { value: number, label: string } }
 	return out
 end
 
-function M.view(): Node
-	return ds.Settings.Page {
-		compact_sections = true,
-		title = ui.t("settings.activity.title"),
+function M.sections(): { Node }
+	return {
 		ds.Settings.Section {
 			title = SECTIONS,
 			ds.Settings.Group {

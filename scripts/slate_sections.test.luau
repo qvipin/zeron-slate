@@ -24,7 +24,7 @@ local function settings(app: any)
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(40)
-	click(app, '#settings-nav >> role:tab "Activity"')
+	click(app, '#settings-nav >> role:tab "Activity & Notifications"')
 end
 
 test("Slate sections can hide and restore an open archive independently of working chats", function()

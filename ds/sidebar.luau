@@ -724,8 +724,8 @@ return ui.component(function(props: Props): Node
 		end
 	end)
 	local selected = props.selected
-	-- The sessions picked out together (⇧-clicked), where the caller keeps
-	-- them.
+	-- Keep the selection in the caller's state. Cmd (Ctrl elsewhere)
+	-- toggles individual rows and Shift extends from the last anchor.
 	local marked = props.marked
 	local function is_marked(id: string): boolean
 		return marked ~= nil and marked:get()[id] == true
@@ -742,16 +742,27 @@ return ui.component(function(props: Props): Node
 	-- picking began, the end every ⇧-click keeps.
 	local pickable: { string } = {}
 	local anchor: string? = nil
-	local function mark_through(id: string)
+	local function mark(id: string, range: boolean, additive: boolean)
 		local to = table.find(pickable, id)
 		if not marked or not to then
 			return
 		end
-		local from = if next(marked:peek()) ~= nil then anchor else selected:peek()
+		local current = marked:peek()
+		local from = if next(current) ~= nil then anchor else selected:peek()
+		if not range then
+			local next_set = table.clone(current)
+			if next(current) == nil and from and table.find(pickable, from) then
+				next_set[from] = true
+			end
+			next_set[id] = if next_set[id] then nil else true
+			anchor = id
+			marked:set(next_set)
+			return
+		end
 		-- (Not in the list, a new chat's or one folded away: from here.)
 		local at = (if from then table.find(pickable, from) else nil) or to
 		anchor = pickable[at]
-		local through: { [string]: boolean } = {}
+		local through: { [string]: boolean } = if additive then table.clone(current) else {}
 		for i = math.min(at, to), math.max(at, to) do
 			through[pickable[i]] = true
 		end
@@ -2462,7 +2473,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- (Once the click is over, as Zeron's starts on the second
 					-- click: nothing of the press left to take focus back.)
 					-- (⇧ held, it's picked out, however many clicks.)
-					if e.clicks == 2 and not e.shift and props.on_rename then
+					if e.clicks == 2 and not e.shift and not e.cmd and props.on_rename then
 						ui.after(0, function()
 							session_renaming:set(s.id)
 						end)
@@ -2531,8 +2542,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end,
 			current = if marked and not in_flyout then is_open else nil,
 			on_click = function(e: ClickEvent)
-				if markable() and e.shift then
-					mark_through(s.id)
+				if markable() and (e.shift or e.cmd) then
+					mark(s.id, e.shift, e.cmd)
 					return
 				end
 				unmark_all()
