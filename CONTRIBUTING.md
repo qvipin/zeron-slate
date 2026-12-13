@@ -22,6 +22,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `screens/shell/plugin_links.luau`, `screens/chat/pr_activity.luau`, `screens/chat/link_menu.luau` | Per-chat GitHub references, command detection and transcript link actions. |
 | `screens/chat/composer.luau` | The new-chat composer and the Zeron mark over it. |
 | `screens/chat/lane_tab.luau` | A side chat's project tile in its panel tab. |
+| `screens/shell/related_chats.luau` | Live sidebar menu for side chats and subagents, including panel routing. |
 | `screens/shell/page.luau` | The default wallpaper. |
 | `screens/shell/init.luau` | The new-chat panel's toggle, shortcuts and title-bar placement. |
 | `screens/shell/keys.luau` | Slate’s project picker (⇧⌘O), New group (⌥⌘G), optional composer group picker, and temporary Focus composer shortcut (⌘L). |
@@ -69,6 +70,8 @@ git config core.hooksPath .githooks
 | Luau | CI only | Compiles every `.luau` file with `luau-compile` (Luau 0.747), which catches syntax errors. Type-checking isn't possible outside Zeron, since `ui` and the rest come from the app. |
 
 To test the new-chat group picker, copy `scripts/slate_new_group_fixture.luau` to the test UI root and `scripts/slate_new_group.test.luau` to its `tests/` directory. Run `zgx test <ui-directory> "New chat in group"` to check folder placement, keyboard selection, and shortcut rebinding.
+
+To test the sidebar popover, copy `scripts/slate_related_fixture.luau` into the test UI root and `scripts/slate_related.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "Related chats"`.
 
 To test Usage display, copy `scripts/slate_usage.test.luau` into the `tests/` directory of a temporary copy of Zeron's UI with Slate applied. Run `zgx test <ui-directory> "Slate usage"` to exercise both modes in settings, the sidebar, provider cards, the model picker and both composers.
 

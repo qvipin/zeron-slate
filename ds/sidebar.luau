@@ -211,6 +211,7 @@ export type Props = {
 	on_archive: ((id: string) -> ())?,
 	on_pr: ((id: string) -> ())?,
 	pr_choices: ((id: string) -> { ContextMenu.Entry })?,
+	related: ((id: string, count: () -> number, hovered: State<boolean>, open: State<boolean>) -> Node)?,
 	-- The Activity view: on, one list of what needs you (each session by its
 	-- `rank`, those on a `shelf` left out), pinned above it, and at its foot
 	-- its shelves, folded until opened: Working, Asleep (as the sessions say)
@@ -1896,10 +1897,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- Its card, as the pointer rests on it or leaves (not on the rail,
 		-- nor in a flyout).
 		local card_ref = ui.ref()
+		local related_open = ui.use_state(false)
 		if not in_flyout then
 			local was = false
 			ui.effect(function()
-				local on = hovered:get() and not railed()
+				local on = hovered:get() and not railed() and not related_open:get()
 				if on and not was then
 					card_rest(s.id, card_ref)
 				elseif was and not on then
@@ -2373,7 +2375,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end),
 					ui.div { grow = 1 },
 					-- (Slate: subagents of both kinds; side chats aren't counted.)
-					subagents_pill(function(): number
+					if props.related then props.related(s.id, function(): number
+						return SessionRow.subagents_of(cur())
+					end, hovered, related_open) else subagents_pill(function(): number
 						return SessionRow.subagents_of(cur())
 					end, true),
 					-- (Its pull request as it stands now: one opened after the

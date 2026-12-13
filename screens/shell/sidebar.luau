@@ -20,6 +20,7 @@ local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
 local Pulls = require("@app/screens/shell/plugin_links")
+local Related = require("@app/screens/shell/related_chats")
 Pulls.follow(sessions.now)
 
 export type Props = {
@@ -1365,6 +1366,7 @@ local function menu_of(wanted: { string }): { any }?
 			icon = "copy",
 			submenu = copies_menu(one),
 		},
+		one ~= nil and not side and Related.entry(one.id),
 		one ~= nil and #links == 1 and {
 			label = `Open PR #{links[1].number}`,
 			icon = "pull-request",
@@ -1781,6 +1783,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end,
 		on_archive = M.archive,
 		on_pr = Pulls.open,
+		related = Related.button,
 		pr_choices = function(id: string): { any }
 			local entries = {}
 			for _, pr in Pulls.list(id) do
