@@ -64,7 +64,7 @@ return function(open: (target: string) -> (), session: () -> any?): (target: str
 			return Links.file { path = path }
 		end
 		local here = s ~= nil and (s.device == nil or s.device == sessions.now:peek().here)
-		return Links.file {
+		local items = Links.file {
 			open = function()
 				open(target)
 			end,
@@ -77,5 +77,19 @@ return function(open: (target: string) -> (), session: () -> any?): (target: str
 				else nil,
 			path = if cwd then `{(string.gsub(cwd, "/+$", ""))}/{path}` else path,
 		}
+		-- Local HTML demos may exceed the viewer limit. Opening them with
+		-- the OS requires an explicit selection, never a normal link click.
+		if here and s and cwd and string.match(string.lower(path), "%.html?$") then
+			table.insert(items, 2, {
+				label = ds.Locale.s("ds.file_viewer.binary.open_default"),
+				icon = "arrow-up-right",
+				on_select = function()
+					files.open_external({ chat = s.id, device = s.device, root = cwd }, path):after(function() end, function()
+						ds.toast.show { title = ui.t("files.workspace.not_opened", { name = base_name(path) }), tone = "danger" }
+					end)
+				end,
+			})
+		end
+		return items
 	end
 end

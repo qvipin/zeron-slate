@@ -3169,11 +3169,10 @@ local function Transcript(props: Props): Node
 					end
 					show_end()
 				end
-				pill[1] = ui.show(writing, status.StatusDot { kind = "working" })
-				pill[2] = ui.text(function()
+				pill[1] = ui.text(function()
 					return if writing:get() then locale.s("ds.transcript.new_reply") else locale.s("ds.transcript.jump_to_latest")
 				end)
-				pill[3] = Icon { name = "arrow-down", size = 14 }
+				pill[2] = Icon { name = "arrow-down", size = 14 }
 				return ui.button(pill)
 			end, {
 				enter = { opacity = { 0, 1 }, y = { 8, 0 }, duration = 180, ease = "outQuad" },
