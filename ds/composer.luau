@@ -102,6 +102,8 @@ export type Props = {
 	branches_empty: ((query: string) -> Dropdown.Empty)?,
 	branch_fixed: (() -> Fixed?)?,
 	on_reach: ((reach: string) -> ())?,
+	-- Slate: where an open chat could go on to (see Move).
+	branch_move: Move?,
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
 	on_send: ((text: string) -> ())?,
@@ -347,20 +349,22 @@ local function choice_mark(current: () -> Choice, ink: string?): Node
 	end)
 end
 
+-- Slate: what an open chat can't change (its checkout; its device with no
+-- other to go to) read as a fact of the chat, not an option turned off:
+-- its glyph and words a step quieter than a choice's, no chevron.
 local function fixed_row(label: Message, current: () -> Choice): Node
 	return ui.menu_item(Menu.look {
 		label = label,
-		disabled = true,
 		cursor = "default",
 		hover = {},
 		active = {},
-		choice_mark(current, "$text.disabled"),
+		choice_mark(current, "$text.tertiary"),
 		FadeText {
 			function()
 				return current().label
 			end,
 			text_size = "$font.size.md",
-			color = "$text.disabled",
+			color = "$text.secondary",
 			grow = 1,
 		},
 	})
@@ -467,6 +471,20 @@ export type Project = {
 	plain: boolean?,
 }
 local NO_PROJECT = "none"
+-- Slate: an open chat's device and project, pickable as a new chat's are:
+-- a chat stays where it started (Zeron moves none), so picking another
+-- place carries on in a new chat there, this one handed to it (T3 Code's
+-- "Continue on another machine…", Synara's hand-off). `to` is given the
+-- place picked: a device, or a project on the chat's device.
+export type Move = {
+	devices: () -> { Device },
+	projects: () -> { Project },
+	device: () -> string?,
+	project: () -> string?,
+	-- Whether it stays where it is (on Cloud, or setting up there).
+	fixed: () -> boolean,
+	to: (where: { device: string?, project: string? }) -> (),
+}
 
 local function on_cloud(device: State<string?>?, devices: any): boolean
 	if not device or not devices then
@@ -600,28 +618,133 @@ local function work_in(
 	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
 end
 
-local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?): Node
+local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?, move: Move?): Node
 	local f_state = ui.computed(function(): Fixed
 		return fixed() or { worktree = false }
 	end)
 	local function f(): Fixed
 		return f_state:get()
 	end
+	local function device_now(): Choice
+		local it = f()
+		return { value = it.device or "", label = it.device or "", icon = if it.cloud then "cloud" else "monitor" }
+	end
+	local function project_now(): Choice
+		local it = f()
+		if it.project then
+			return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
+		end
+		return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
+	end
+	local device_row: Node = fixed_row(locale.t("ds.composer.device.label"), device_now)
+	local project_row: Node = fixed_row(locale.t("ds.composer.project.label"), project_now)
+	-- Slate: on a chat that can go on elsewhere (not on Cloud), its device
+	-- and project as a new chat's: the place it's in marked, another picked
+	-- going on there (the mark staying on this chat's own).
+	local function movable(): boolean
+		return move ~= nil and f().cloud ~= true and not (move :: Move).fixed()
+	end
+	-- (Whether its device can be picked: shown then though its name isn't
+	-- known to the chat yet.)
+	local pick_device = function(): boolean
+		return false
+	end
+	if move then
+		local m = move :: Move
+		local dev = ui.use_state(m.device())
+		local proj = ui.use_state((m.project() or NO_PROJECT) :: string?)
+		ui.effect(function()
+			local d, p = m.device(), m.project() or NO_PROJECT
+			if dev:peek() ~= d then
+				dev:set(d)
+			end
+			if proj:peek() ~= p then
+				proj:set(p)
+			end
+		end)
+		local devices_state = ui.computed(function(): { Choice }
+			local out: { Choice } = {}
+			for _, d in m.devices() do
+				if not d.cloud then
+					table.insert(out, {
+						value = d.value,
+						label = d.label,
+						icon = "monitor",
+						tag = if d.you then locale.s("ds.composer.device.you") else nil,
+						warn = d.offline,
+						description = d.description,
+						disabled = d.disabled,
+					})
+				end
+			end
+			return out
+		end)
+		local function devices(): { Choice }
+			return devices_state:get()
+		end
+		local projects_state = ui.computed(function(): { Choice }
+			local out: { Choice } = {}
+			for _, p in m.projects() do
+				table.insert(out, {
+					value = p.value,
+					label = p.label,
+					hue = p.hue,
+					src = p.src,
+					emoji = p.emoji,
+					icon = if p.hue or p.src or p.emoji then nil else "folder",
+					warn = p.warn,
+					disabled = p.disabled,
+					description = p.description,
+				})
+			end
+			return out
+		end)
+		local function projects(): { Choice }
+			return projects_state:get()
+		end
+		local function go(where: { device: string?, project: string? })
+			dev:set(m.device())
+			proj:set(m.project() or NO_PROJECT)
+			m.to(where)
+		end
+		local picked_device = submenu(corridor, locale.t("ds.composer.device.label"), dev, devices, 1, locale.s("ds.composer.device.search"), nil, nil, function(v: string)
+			if v ~= m.device() then
+				go({ device = v })
+			else
+				dev:set(v)
+			end
+		end)
+		-- (Another device: shown while there's one to go to.)
+		pick_device = function(): boolean
+			return movable() and #devices() > 1
+		end
+		device_row = ui.show(pick_device, picked_device, device_row)
+		local picked_project = submenu(corridor, locale.t("ds.composer.project.label"), proj, projects, 1, locale.s("ds.composer.project.search"), {
+			worded({
+				icon = "close",
+				on_click = function()
+					if (m.project() or NO_PROJECT) ~= NO_PROJECT then
+						go({ project = NO_PROJECT })
+					end
+				end,
+			}, { label = "ds.composer.project.none_action" }),
+		}, function(): { Choice }
+			return { worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" }) }
+		end, function(v: string)
+			if v ~= (m.project() or NO_PROJECT) then
+				go({ project = v })
+			else
+				proj:set(v)
+			end
+		end)
+		project_row = ui.show(movable, picked_project, project_row)
+	end
 	local rows: { Node } = {
 		Menu.Heading { locale.t("ds.composer.work_in") },
 		ui.show(function(): boolean
-			return f().device ~= nil
-		end, fixed_row(locale.t("ds.composer.device.label"), function(): Choice
-			local it = f()
-			return { value = it.device or "", label = it.device or "", icon = if it.cloud then "cloud" else "monitor" }
-		end)),
-		fixed_row(locale.t("ds.composer.project.label"), function(): Choice
-			local it = f()
-			if it.project then
-				return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
-			end
-			return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
-		end),
+			return f().device ~= nil or pick_device()
+		end, device_row),
+		project_row,
 		ui.show(function(): boolean
 			local it = f()
 			return it.project ~= nil and not it.cloud
@@ -629,6 +752,29 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 			return CHECKOUTS()[if f().worktree then 2 else 1]
 		end)),
 	}
+	-- Slate: what picking another place does, under them, in the hint's
+	-- words (on the rows' words' line).
+	if move then
+		table.insert(
+			rows,
+			ui.show(
+				movable,
+				ui.row {
+					w_full = true,
+					shrink = 0,
+					px = "$space.2",
+					pt = "$space.1",
+					pb = "$space.1",
+					ui.text {
+						"Another place carries on in a new chat there.",
+						text_size = "$font.size.sm",
+						color = "$text.tertiary",
+						wrap = true,
+					},
+				}
+			)
+		)
+	end
 	if on_reach then
 		local reach = ui.use_state(nil :: string?)
 		ui.effect(function()
@@ -2323,7 +2469,7 @@ return ui.component(function(props: Props): Node
 					end,
 					width = 280,
 					corridor = static_corridor,
-					head = fixed_work_in(static_corridor, fixed, props.on_reach),
+					head = fixed_work_in(static_corridor, fixed, props.on_reach, props.branch_move),
 					trigger = function(menu: Dropdown.Menu): Node
 						return chip(menu, function(): string
 							local f = fixed()

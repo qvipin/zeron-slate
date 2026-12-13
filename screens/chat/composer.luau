@@ -1297,6 +1297,41 @@ local function Composer(): Node
 	end)
 	-- (The catalog's device, a new chat's project's host included.)
 	local accounts = shared.model_accounts(run_device)
+	-- Slate: the device a chat runs on: the open session's, else its row's
+	-- in the chats list (the open session read before it carries one), else
+	-- its project's.
+	local function device_of(s: store.Session): string?
+		local d = (s :: any).device
+		if d then
+			return d
+		end
+		for _, c in sessions.now:get().chats do
+			if c.id == s.id and (c :: any).device then
+				return (c :: any).device
+			end
+		end
+		if s.project then
+			for _, p in sessions.projects:get() do
+				if p.id == s.project then
+					return p.device
+				end
+			end
+		end
+		return nil
+	end
+	-- Slate: whether a device is up now, as the new chat's picker tells
+	-- (seen within the last 70 s), on a clock of its own that ticks while a
+	-- chat is open (the picker's ticks only on the new chat's page).
+	local up_clock = ui.state("slate_move_clock", os.time())
+	ui.effect(function()
+		if new_chat() then
+			return
+		end
+		up_clock:set(os.time())
+		ui.every(15000, function()
+			up_clock:set(os.time())
+		end)
+	end)
 	local branch_fixed_state = ui.computed(function(): ds.ComposerFixed?
 		local s = open()
 		if not s then
@@ -1505,6 +1540,76 @@ local function Composer(): Node
 			branches = where.branches,
 			branches_empty = where.branches_empty,
 			branch_fixed = branch_fixed,
+			-- Slate: the open chat's device and project pickable, another place
+			-- carrying on in a new chat there: its page opened at that place
+			-- (route.new_chat finds the project's copy on another device), this
+			-- chat attached to its draft (as a chat dropped on the composer is:
+			-- its agent reads it, as Synara's hand-off has its hub's read the
+			-- thread), and words asking it to carry on, if the draft has none.
+			branch_move = {
+				devices = function(): { any }
+					local now = up_clock:get()
+					local out = {}
+					for _, d in sessions.computers(sessions.devices:get()) do
+						local up = d.here or (if d.seen then now - d.seen <= 70 else d.online == true)
+						table.insert(out, { value = d.id, label = d.name, you = d.here or nil, offline = not up or nil, disabled = not up or nil, description = if up then nil else ui.t("chat.where.device.offline"):get() })
+					end
+					return out
+				end,
+				-- (On Cloud, or setting up there, it stays where it is.)
+				fixed = function(): boolean
+					local s = open()
+					if not s then
+						return true
+					end
+					local dev = device_of(s)
+					return (s :: any).cloud == true or (dev ~= nil and cloud.on_device(dev))
+				end,
+				projects = function(): { any }
+					local s = open()
+					local out = {}
+					if not s then
+						return out
+					end
+					local dev = device_of(s)
+					local found = false
+					for _, p in sessions.projects:get() do
+						if p.device == dev then
+							local l = route.look(p.id) or { hue = route.hue(p.id) }
+							table.insert(out, { value = p.id, label = p.name, hue = l.hue, src = l.src, emoji = l.emoji })
+							found = found or p.id == s.project
+						end
+					end
+					-- (Its own, gone from the list since: shown as it stands, not
+					-- some other one in its place.)
+					if s.project and not found then
+						table.insert(out, { value = s.project, label = ui.t("chat.where.project.missing"):get(), warn = true, disabled = true })
+					end
+					return out
+				end,
+				device = function(): string?
+					local s = open()
+					return if s then device_of(s) else nil
+				end,
+				project = function(): string?
+					local s = open()
+					return if s then s.project else nil
+				end,
+				to = function(place: { device: string?, project: string? })
+					local s = open()
+					if not s then
+						return
+					end
+					local from = s.id
+					local dev = place.device or device_of(s)
+					local project = if place.device then (s.project or "none") else place.project
+					route.new_chat(project, dev)
+					shared.mention_chat(from, "")
+					if shared.peek_text_of("") == "" then
+						shared.set_draft_of("", "text", "Carry on from this chat: read it and pick up where it left off.")
+					end
+				end,
+			},
 			-- (Only ever the person's: the engine takes it from this app alone.)
 			on_reach = function(r: string)
 				local s = open()
