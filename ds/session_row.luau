@@ -905,6 +905,7 @@ function M.header_words(name: () -> string, count: () -> string, folded: () -> b
 end
 
 export type SectionProps = {
+	icon: Node?,
 	title: string | Message | () -> string,
 	-- Folds (a click on it; folded, how many it holds at its end).
 	open: (() -> boolean)?,
@@ -957,7 +958,14 @@ function M.Section(props: SectionProps): Node
 		hover = if foldable then { color = "$text.primary", bg = "$hover" } else nil,
 		active = if foldable then { bg = "$pressed" } else nil,
 		on_click = if foldable then props.on_toggle else nil,
-		-- Slate: a heading you can read (Paseo's "Sessions"), not a whisper.
+		-- Use the card's 16-point tile column and its six-point text gap.
+		if props.icon then ui.div {
+			class = "section-icon",
+			w = 16, h = 16, shrink = 0,
+			items = "center", justify = "center",
+			mr = "$zeron.space.tight",
+			props.icon,
+		} else nil,
 		FadeText {
 			props.title,
 			shrink = 1,

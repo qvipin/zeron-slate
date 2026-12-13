@@ -69,7 +69,7 @@ export type Sizes = { rest: number, target: number, presented: number, active: b
 export type Props = {
 	on_sizes: ((sizes: Sizes) -> ())?,
 	value: State<string>,
-	placeholder: (string | Message)?,
+	placeholder: (string | Message | ReadOnlyState<string>)?,
 	send_with: (() -> string)?,
 	keep: string?,
 	expanded: (boolean | () -> boolean)?,
@@ -102,6 +102,8 @@ export type Props = {
 	branches_empty: ((query: string) -> Dropdown.Empty)?,
 	branch_fixed: (() -> Fixed?)?,
 	on_reach: ((reach: string) -> ())?,
+	-- Slate: where an open chat could go on to (see Move).
+	branch_move: Move?,
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
 	on_send: ((text: string) -> ())?,
@@ -109,6 +111,8 @@ export type Props = {
 	on_escape: (() -> boolean)?,
 	on_attach: (() -> ())?,
 	menus_below: (boolean | () -> boolean)?,
+	group: State<string?>?,
+	groups: (() -> { Dropdown.Item })?,
 	project: State<string?>?,
 	projects: ({ Project } | State<{ Project }> | () -> { Project })?,
 	on_new_project: (() -> ())?,
@@ -172,6 +176,8 @@ export type Props = {
 	toolbar_id: string?,
 	drop_overlay: boolean?,
 	open_model: State<number>?,
+	open_group: State<number>?,
+	group_shortcut: (() -> string)?,
 	model_open: State<boolean>?,
 	mention_enabled: ((trigger: string) -> boolean)?,
 	on_mention: ((item: any, trigger: string, token: string) -> ())?,
@@ -343,20 +349,22 @@ local function choice_mark(current: () -> Choice, ink: string?): Node
 	end)
 end
 
+-- Slate: what an open chat can't change (its checkout; its device with no
+-- other to go to) read as a fact of the chat, not an option turned off:
+-- its glyph and words a step quieter than a choice's, no chevron.
 local function fixed_row(label: Message, current: () -> Choice): Node
 	return ui.menu_item(Menu.look {
 		label = label,
-		disabled = true,
 		cursor = "default",
 		hover = {},
 		active = {},
-		choice_mark(current, "$text.disabled"),
+		choice_mark(current, "$text.tertiary"),
 		FadeText {
 			function()
 				return current().label
 			end,
 			text_size = "$font.size.md",
-			color = "$text.disabled",
+			color = "$text.secondary",
 			grow = 1,
 		},
 	})
@@ -364,14 +372,16 @@ end
 
 local function submenu(
 	corridor: Menu.Corridor,
-	label: Message,
+	label: Message | string,
 	value: State<string?>,
 	choices: { Choice } | () -> { Choice },
-	fallback: number | () -> number,
+	fallback: number | Choice | () -> number,
 	search: string?,
 	actions: { Dropdown.Action }?,
 	unlisted: ({ Choice } | () -> { Choice })?,
-	on_choose: ((v: string) -> ())?
+	on_choose: ((v: string) -> ())?,
+	open_with: State<number>?,
+	shortcut: (() -> string)?
 ): Node
 	local current_state = ui.computed(function(): Choice
 		local v = value:get()
@@ -388,6 +398,7 @@ local function submenu(
 				end
 			end
 		end
+		if type(fallback) == "table" then return fallback end
 		local at: number = if type(fallback) == "function" then fallback() else fallback
 		return listed[at] or listed[1] or { value = "", label = "" }
 	end)
@@ -397,6 +408,7 @@ local function submenu(
 	return Dropdown {
 		corridor = corridor,
 		on_choose = on_choose,
+		open_with = open_with,
 		value = value,
 		items = choices,
 		actions = actions,
@@ -432,6 +444,15 @@ local function submenu(
 					color = "$warning",
 					Icon { name = "wifi-off", size = 12 },
 				}),
+				if shortcut then ui.show(function(): boolean
+					return shortcut() ~= ""
+				end, ui.text {
+					function(): string
+						return ui.shortcut_text(shortcut())
+					end,
+					text_size = "$font.size.sm",
+					color = "$text.tertiary",
+				}) else nil,
 				Menu.chevron(),
 			})
 		end,
@@ -450,6 +471,20 @@ export type Project = {
 	plain: boolean?,
 }
 local NO_PROJECT = "none"
+-- Slate: an open chat's device and project, pickable as a new chat's are:
+-- a chat stays where it started (Zeron moves none), so picking another
+-- place carries on in a new chat there, this one handed to it (T3 Code's
+-- "Continue on another machine…", Synara's hand-off). `to` is given the
+-- place picked: a device, or a project on the chat's device.
+export type Move = {
+	devices: () -> { Device },
+	projects: () -> { Project },
+	device: () -> string?,
+	project: () -> string?,
+	-- Whether it stays where it is (on Cloud, or setting up there).
+	fixed: () -> boolean,
+	to: (where: { device: string?, project: string? }) -> (),
+}
 
 local function on_cloud(device: State<string?>?, devices: any): boolean
 	if not device or not devices then
@@ -473,7 +508,8 @@ local function work_in(
 	device: State<string?>?,
 	devices: ({ Device } | State<{ Device }> | () -> { Device })?,
 	reach: State<string?>?,
-	reach_default: (() -> string?)?
+	reach_default: (() -> string?)?,
+	add_group: Node?
 ): Node
 	local rows: { Node } = {
 		Menu.Heading { locale.t("ds.composer.work_in") },
@@ -576,31 +612,139 @@ local function work_in(
 			end))
 		)
 	end
+	if add_group then
+		table.insert(rows, add_group)
+	end
 	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
 end
 
-local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?): Node
+local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?, move: Move?): Node
 	local f_state = ui.computed(function(): Fixed
 		return fixed() or { worktree = false }
 	end)
 	local function f(): Fixed
 		return f_state:get()
 	end
+	local function device_now(): Choice
+		local it = f()
+		return { value = it.device or "", label = it.device or "", icon = if it.cloud then "cloud" else "monitor" }
+	end
+	local function project_now(): Choice
+		local it = f()
+		if it.project then
+			return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
+		end
+		return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
+	end
+	local device_row: Node = fixed_row(locale.t("ds.composer.device.label"), device_now)
+	local project_row: Node = fixed_row(locale.t("ds.composer.project.label"), project_now)
+	-- Slate: on a chat that can go on elsewhere (not on Cloud), its device
+	-- and project as a new chat's: the place it's in marked, another picked
+	-- going on there (the mark staying on this chat's own).
+	local function movable(): boolean
+		return move ~= nil and f().cloud ~= true and not (move :: Move).fixed()
+	end
+	-- (Whether its device can be picked: shown then though its name isn't
+	-- known to the chat yet.)
+	local pick_device = function(): boolean
+		return false
+	end
+	if move then
+		local m = move :: Move
+		local dev = ui.use_state(m.device())
+		local proj = ui.use_state((m.project() or NO_PROJECT) :: string?)
+		ui.effect(function()
+			local d, p = m.device(), m.project() or NO_PROJECT
+			if dev:peek() ~= d then
+				dev:set(d)
+			end
+			if proj:peek() ~= p then
+				proj:set(p)
+			end
+		end)
+		local devices_state = ui.computed(function(): { Choice }
+			local out: { Choice } = {}
+			for _, d in m.devices() do
+				if not d.cloud then
+					table.insert(out, {
+						value = d.value,
+						label = d.label,
+						icon = "monitor",
+						tag = if d.you then locale.s("ds.composer.device.you") else nil,
+						warn = d.offline,
+						description = d.description,
+						disabled = d.disabled,
+					})
+				end
+			end
+			return out
+		end)
+		local function devices(): { Choice }
+			return devices_state:get()
+		end
+		local projects_state = ui.computed(function(): { Choice }
+			local out: { Choice } = {}
+			for _, p in m.projects() do
+				table.insert(out, {
+					value = p.value,
+					label = p.label,
+					hue = p.hue,
+					src = p.src,
+					emoji = p.emoji,
+					icon = if p.hue or p.src or p.emoji then nil else "folder",
+					warn = p.warn,
+					disabled = p.disabled,
+					description = p.description,
+				})
+			end
+			return out
+		end)
+		local function projects(): { Choice }
+			return projects_state:get()
+		end
+		local function go(where: { device: string?, project: string? })
+			dev:set(m.device())
+			proj:set(m.project() or NO_PROJECT)
+			m.to(where)
+		end
+		local picked_device = submenu(corridor, locale.t("ds.composer.device.label"), dev, devices, 1, locale.s("ds.composer.device.search"), nil, nil, function(v: string)
+			if v ~= m.device() then
+				go({ device = v })
+			else
+				dev:set(v)
+			end
+		end)
+		-- (Another device: shown while there's one to go to.)
+		pick_device = function(): boolean
+			return movable() and #devices() > 1
+		end
+		device_row = ui.show(pick_device, picked_device, device_row)
+		local picked_project = submenu(corridor, locale.t("ds.composer.project.label"), proj, projects, 1, locale.s("ds.composer.project.search"), {
+			worded({
+				icon = "close",
+				on_click = function()
+					if (m.project() or NO_PROJECT) ~= NO_PROJECT then
+						go({ project = NO_PROJECT })
+					end
+				end,
+			}, { label = "ds.composer.project.none_action" }),
+		}, function(): { Choice }
+			return { worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" }) }
+		end, function(v: string)
+			if v ~= (m.project() or NO_PROJECT) then
+				go({ project = v })
+			else
+				proj:set(v)
+			end
+		end)
+		project_row = ui.show(movable, picked_project, project_row)
+	end
 	local rows: { Node } = {
 		Menu.Heading { locale.t("ds.composer.work_in") },
 		ui.show(function(): boolean
-			return f().device ~= nil
-		end, fixed_row(locale.t("ds.composer.device.label"), function(): Choice
-			local it = f()
-			return { value = it.device or "", label = it.device or "", icon = if it.cloud then "cloud" else "monitor" }
-		end)),
-		fixed_row(locale.t("ds.composer.project.label"), function(): Choice
-			local it = f()
-			if it.project then
-				return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
-			end
-			return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
-		end),
+			return f().device ~= nil or pick_device()
+		end, device_row),
+		project_row,
 		ui.show(function(): boolean
 			local it = f()
 			return it.project ~= nil and not it.cloud
@@ -608,6 +752,29 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 			return CHECKOUTS()[if f().worktree then 2 else 1]
 		end)),
 	}
+	-- Slate: what picking another place does, under them, in the hint's
+	-- words (on the rows' words' line).
+	if move then
+		table.insert(
+			rows,
+			ui.show(
+				movable,
+				ui.row {
+					w_full = true,
+					shrink = 0,
+					px = "$space.2",
+					pt = "$space.1",
+					pb = "$space.1",
+					ui.text {
+						"Another place carries on in a new chat there.",
+						text_size = "$font.size.sm",
+						color = "$text.tertiary",
+						wrap = true,
+					},
+				}
+			)
+		)
+	end
 	if on_reach then
 		local reach = ui.use_state(nil :: string?)
 		ui.effect(function()
@@ -929,6 +1096,9 @@ return ui.component(function(props: Props): Node
 	local function approval(): ask.Approval?
 		return if props.approval then props.approval:get() else nil
 	end
+	local function deciding(): boolean
+		return approval() ~= nil
+	end
 	local function asking(): boolean
 		return question() ~= nil or approval() ~= nil
 	end
@@ -1005,7 +1175,7 @@ return ui.component(function(props: Props): Node
 		key = props.draft_key,
 		sections = props.mention_sections,
 		in_view = function(): boolean
-			return (pill_w:get() or 0) > 0
+			return not deciding() and (pill_w:get() or 0) > 0
 		end,
 	}
 	if props.atoms then
@@ -1056,9 +1226,20 @@ return ui.component(function(props: Props): Node
 			multiline = Draft.multiline(value),
 		}
 	end
-	local target_geometry = ui.use_state(Layout.calculate(layout_input(), previous_text_expanded:peek()))
+	-- The permission row already contains its actions. It needs no editor
+	-- space, even if the user has a multi-line draft waiting underneath.
+	local function geometry(): Layout.Geometry
+		local g = Layout.calculate(layout_input(), previous_text_expanded:peek())
+		if deciding() then
+			g.height = math.max(52, g.header_height) + 2 * Layout.BORDER
+			g.natural_height = g.height
+			g.text.height = 0
+		end
+		return g
+	end
+	local target_geometry = ui.use_state(geometry())
 	ui.effect(function()
-		local next = Layout.calculate(layout_input(), previous_text_expanded:peek())
+		local next = geometry()
 		ui.batch(function()
 			previous_text_expanded:set(next.next_text_expanded)
 			if not Layout.same_target(target_geometry:peek(), next) then
@@ -1204,7 +1385,13 @@ return ui.component(function(props: Props): Node
 		end
 		local a = if props.access then access_w:get() else 0
 		local w = if props.branch then where_w:get() else 0
-		if (props.access and a <= 0) or (props.branch and w <= 0) then
+		if props.access and a <= 0 then
+			return level
+		end
+		-- A large resize can squeeze the workspace down to zero before
+		-- it reports a width. Show the icons so it can measure again.
+		if props.branch and w <= 0 then
+			level = math.max(level, 3)
 			return level
 		end
 		local says = `{props.model:get()}/{props.effort:get()}`
@@ -1459,43 +1646,48 @@ return ui.component(function(props: Props): Node
 					end,
 				},
 			}),
-			ui.show(function()
-				return approval() ~= nil
-			end, ui.row {
-				hook = false,
-				gap = "$space.2",
+		}
+	end
+
+	local function permission(a: ask.Approval): Node
+		-- An outgoing card must never respond to its replacement.
+		local function current(): boolean
+			local now = approval()
+			return now ~= nil and now.request == a.request and now.title == a.title and now.source == a.source
+				and now.command == a.command and now.detail == a.detail and now.cwd == a.cwd
+		end
+		local function allow(scope: "once" | "always")
+			if current() and props.on_approve then
+				props.on_approve(scope)
+			end
+		end
+		return ask.Approval {
+			approval = a,
+			narrow = narrow(),
+			actions = ui.row {
+				shrink = 0,
 				items = "center",
-				Button { locale.t("ds.composer.deny"), size = "sm", tone = "ghost", on_click = props.on_deny },
-				ui.show(
-					function(): boolean
-						local always = props.can_always
-						if type(always) == "function" then
-							return always()
-						end
-						return always ~= false
-					end,
-					Button {
-						locale.t("ds.composer.always_allow"),
-						size = "sm",
-						tone = "secondary",
-						on_click = function()
-							if props.on_approve then
-								props.on_approve("always")
-							end
-						end,
-					}
-				),
+				gap = "$space.2",
 				Button {
-					locale.t("ds.composer.allow"),
-					size = "sm",
-					shape = "pill",
+					locale.t("ds.composer.deny"), size = "md", tone = "secondary",
 					on_click = function()
-						if props.on_approve then
-							props.on_approve("once")
+						if current() and props.on_deny then
+							props.on_deny()
 						end
 					end,
 				},
-			}),
+				ui.show(function(): boolean
+					local always = props.can_always
+					return not a.source and (if type(always) == "function" then always() else always ~= false)
+				end, Button {
+					locale.t("ds.composer.always_allow"), size = "md", tone = "secondary",
+					on_click = function() allow("always") end,
+				}),
+				Button {
+					locale.t("ds.composer.allow"), size = "md",
+					on_click = function() allow("once") end,
+				},
+			},
 		}
 	end
 
@@ -1663,8 +1855,10 @@ return ui.component(function(props: Props): Node
 			local q = question()
 			if q then
 				return `question:{q.text}:{q.page or 1}:{if q.multi then 1 else 0}`
-			elseif approval() then
-				return "approval"
+			end
+			local a = approval()
+			if a then
+				return `approval:{a.request or ""}:{a.title}:{a.command or ""}:{a.cwd or ""}:{a.detail or ""}:{a.source or ""}:{if narrow() then 1 else 0}`
 			end
 			return nil
 		end, function(key: string): Node
@@ -1681,7 +1875,7 @@ return ui.component(function(props: Props): Node
 					end,
 				}
 			end
-			return ask.Approval { approval = approval() :: ask.Approval }
+			return permission(approval() :: ask.Approval)
 		end, {
 			w_full = true,
 			enter = { opacity = { 0, 1 }, duration = 200, ease = "outCubic" },
@@ -1693,8 +1887,6 @@ return ui.component(function(props: Props): Node
 	local function placeholder(): string
 		if question() then
 			return locale.s(if picked() > 0 then "ds.composer.placeholder.answer_picked" else "ds.composer.placeholder.answer")
-		elseif approval() then
-			return locale.s("ds.composer.placeholder.instead")
 		end
 		local own = props.placeholder :: any
 		if own == nil then
@@ -1805,6 +1997,7 @@ return ui.component(function(props: Props): Node
 			right = 0,
 			top = 0,
 			bottom = 0,
+			hidden = deciding,
 			cursor = "text",
 			focus_on_press = false,
 			on_press = to_draft,
@@ -1817,6 +2010,7 @@ return ui.component(function(props: Props): Node
 		},
 		ui.div {
 			absolute = true,
+			hidden = deciding,
 			left = presented(function(g) return g.text.left end),
 			right = presented(function(g) return g.text.right end),
 			top = presented(function(g) return g.text.top end),
@@ -1888,7 +2082,9 @@ return ui.component(function(props: Props): Node
 				label = locale.t("ds.composer.message"),
 				placeholder = placeholder,
 				placeholder_color = "$text.tertiary",
-				read_only = disabled,
+				read_only = function(): boolean
+					return deciding() or disabled()
+				end,
 				absolute = true,
 				left = 0,
 				top = 0,
@@ -1946,6 +2142,9 @@ return ui.component(function(props: Props): Node
 					return false
 				end,
 				on_key = function(e)
+					if deciding() then
+						return e.key == "Enter"
+					end
 					if spoken and spoken.on_key and spoken.on_key(e) then
 						return true
 					end
@@ -2040,13 +2239,13 @@ return ui.component(function(props: Props): Node
 			h = presented(function(g) return g.controls.trailing.height end),
 			items = "center",
 			gap = "$space.2",
-			ui.show(asking, ask_controls()),
+			ui.show(function(): boolean return question() ~= nil end, ask_controls()),
 			ui.show(function()
 				return not asking()
 			end, ui.row {
 				items = "center",
 				gap = "$space.2",
-				if spoken then spoken.mic() else mic,
+				if spoken then spoken.mic() elseif props.on_dictate then mic else nil,
 				ui.show(stopping, stop_button),
 				ui.show(function()
 					return not stopping()
@@ -2077,6 +2276,60 @@ return ui.component(function(props: Props): Node
 		if props.branch then
 			local checkout = props.checkout
 			local picker_corridor = if checkout or props.device or props.project then Menu.corridor() else nil
+			local work_menu: Dropdown.Menu? = nil
+			local function group_row(corridor: Menu.Corridor): Node?
+				local group, groups = props.group, props.groups
+				if not group or not groups then return nil end
+				local items = ui.computed(groups)
+				local function choices(): { Choice }
+					return items:get()
+				end
+				local function finish()
+					if work_menu then work_menu.open:set(false) end
+					ui.after(0, function()
+						local el = field:peek()
+						if el then el:focus() end
+					end)
+				end
+				local request = props.open_group
+				local show = ui.use_state(0)
+				if request then
+					local seen = request:peek()
+					ui.effect(function()
+						local n = request:get()
+						if n == seen then return end
+						seen = n
+						local parent = work_menu
+						if not parent or #items:peek() == 0 then return end
+						-- Mount Work in before asking its submenu to take focus.
+						if not parent.open:peek() then parent.toggle() end
+						ui.after(0, function()
+							if parent.open:peek() then show:add(1) end
+						end)
+					end)
+				end
+				return ui.show(function(): boolean
+					return #choices() > 0
+				end, submenu(corridor, "Chat group", group, choices,
+					{ value = "", label = "Add to group", icon = "folder" },
+					"Search groups…", {
+						{
+							label = "Remove from group",
+							icon = "close",
+							shown = function(): boolean
+								local id = group:get()
+								for _, item in choices() do
+									if item.value == id then return true end
+								end
+								return false
+							end,
+							on_click = function()
+								group:set(nil)
+								finish()
+							end,
+						},
+					}, nil, finish, show, props.group_shortcut))
+			end
 			local function head_node(): Node?
 				return if picker_corridor
 					then work_in(
@@ -2088,7 +2341,8 @@ return ui.component(function(props: Props): Node
 						props.device,
 						props.devices :: any,
 						props.reach,
-						props.reach_default
+						props.reach_default,
+						group_row(picker_corridor)
 					)
 					else nil
 			end
@@ -2184,6 +2438,7 @@ return ui.component(function(props: Props): Node
 				corridor = picker_corridor,
 				head = head_node(),
 				trigger = function(menu: Dropdown.Menu): Node
+					work_menu = menu
 					return chip(menu, locale.t("ds.composer.branch.label"), {
 						device = chosen_device,
 						project = chosen_project,
@@ -2214,7 +2469,7 @@ return ui.component(function(props: Props): Node
 					end,
 					width = 280,
 					corridor = static_corridor,
-					head = fixed_work_in(static_corridor, fixed, props.on_reach),
+					head = fixed_work_in(static_corridor, fixed, props.on_reach, props.branch_move),
 					trigger = function(menu: Dropdown.Menu): Node
 						return chip(menu, function(): string
 							local f = fixed()

@@ -20,6 +20,8 @@ local locale = require("@self/locale")
 -- (By the alias the shell mounts the menus' host by: one instance per path.)
 local Links = require("@ds/links")
 local Icon = require("@self/icon")
+local Tooltip = require("@self/tooltip")
+local Menu = require("@self/menu")
 local Tile = require("@self/tile")
 local control = require("@self/control")
 local material = require("@self/material")
@@ -46,21 +48,19 @@ local CHEVRON = 14
 -- moves it by to stand its ink on the rows' edge.
 local SEARCH_INK = 1.5
 
--- Where a row's words start, from a card's outer edge: its 16 inset, past
--- the card's 1 edge. A page's title, a section's, and whatever else stands
--- over or under a card (a page's tabs, a hint) start their words here, so
--- the words line up down one edge and the cards hang past it.
+-- Inside a card the content starts after its border and padding.
 M.TEXT_INSET = 17
 
--- That inset as a padding, less `pad` (points of the node's own between its
--- edge and its words: a tab's label pad), so its ink lands on the edge.
-function M.inset(pad: number?): any
-	return ui.raw(M.TEXT_INSET - (pad or 0), "a row's 16 inset, past the card's 1 edge")
+-- Custom headings in Projects, Browsing and History share this edge with
+-- Page and Section. Keep the helper for inherited Zeron settings pages.
+function M.inset(_pad: number?): number
+	return 0
 end
 
 -- (Each word a component here takes may be a message, `ui.t`: drawn as it
 -- is, or read where only a string will do, so it follows the locale.)
 export type PageProps = {
+	compact_sections: boolean?,
 	title: control.Live<string> | Message,
 	description: (control.Live<string> | Message)?,
 	-- Something at the title's end (a search, a Reset): beside the
@@ -93,11 +93,12 @@ function M.Page(props: PageProps): Node
 	local function top(): boolean
 		return control.value(props.aside_top) == true
 	end
+	local spacing = if props.compact_sections then "$space.5" else "$space.6"
 	local groups = ui.column {
 		grow = 1,
 		min_w = 0,
 		w_full = if props.aside then top else true,
-		gap = "$space.6",
+		gap = spacing,
 		table.unpack(children),
 	}
 	local body: Node
@@ -135,10 +136,8 @@ function M.Page(props: PageProps): Node
 		w_full = true,
 		-- (A theme number, read as it is built: max_w takes points.)
 		max_w = ui.theme.get("zeron.settings.measure") :: number?,
-		gap = "$space.6",
+		gap = spacing,
 		ui.row {
-			-- Inset to the rows' text, as a section's title is: the page's
-			-- words line up down one edge, the cards hang past it.
 			px = M.inset(),
 			gap = "$space.3",
 			items = "end",
@@ -187,8 +186,6 @@ function M.Section(props: SectionProps): Node
 	local head: Node? = nil
 	if props.title or props.description then
 		head = ui.column {
-			-- Inset to the rows' text (past the card's edge), so a section's
-			-- title stands over what it names.
 			px = M.inset(),
 			gap = "$space.1",
 			if props.title then SectionTitle { props.title, trail = props.trail, heading = 2 } else nil,
@@ -446,6 +443,7 @@ end
 
 export type RowProps = {
 	label: string | Message | () -> string,
+	help: (string | Message | () -> string)?,
 	description: (string | Message | () -> string)?,
 	icon: Icon.Name?,
 	-- In the icon's place: anything of the row's own (a tile, a face).
@@ -485,13 +483,45 @@ export type RowProps = {
 	detail_action: Node?,
 }
 
+-- Short explanations are available on hover, or on click/Enter for
+-- keyboard and touch. Important state and errors stay in the row.
+local function row_help(label: string | Message | () -> string, help: string | Message | () -> string): Node
+	local open = ui.use_state(false)
+	local function title(): string
+		local name = control.text(label) or ""
+		return if ui.locale.current == "zh-Hans" then `关于{name}` else `About {name}`
+	end
+	return ui.popover(Menu.panel {
+		open = open,
+		label = title,
+		placement = { side = "bottom", align = "start", offset = 4 },
+		w = 280,
+		p = "$space.3",
+		anchor = ui.button {
+			label = title,
+			w = 20, h = 20, p = 0, shrink = 0,
+			rounded = "$radius.full",
+			items = "center", justify = "center",
+			color = "$text.secondary", bg = "#00000000",
+			hover = { color = "$text.primary", bg = "$hover" },
+			focus = control.ring,
+			tooltip = ui.show(function(): boolean return not open:get() end, Tooltip { help }),
+			on_click = function() open:set(true) end,
+			Icon { name = "info-circle", size = 14 },
+		},
+		build = function(): Node
+			return ui.text { help, literal = true, wrap = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.primary" }
+		end,
+	})
+end
+
 function M.Row(props: RowProps): Node
 	local text = ui.column {
 		grow = 1,
 		min_w = 0,
 		gap = "$zeron.space.hair",
 		ui.row {
-			gap = "$space.2",
+			gap = if props.help then "$space.1" else "$space.2",
 			items = "center",
 			min_w = 0,
 			if props.private_label
@@ -509,7 +539,7 @@ function M.Row(props: RowProps): Node
 					props.label,
 					-- (With a badge, only as wide as the name, so the badge sits
 					-- right after it; it still shrinks to fade.)
-					grow = if props.badge then nil else 1,
+					grow = if props.badge or props.help then nil else 1,
 					shrink = 1,
 					min_w = 0,
 					text_size = "$font.size.md",
@@ -527,6 +557,7 @@ function M.Row(props: RowProps): Node
 					wrap = true,
 				},
 			props.badge,
+			if props.help then row_help(props.label, props.help) else nil,
 		},
 		if props.byline and props.truncate
 			then FadeText { props.byline, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
@@ -1137,15 +1168,12 @@ function M.Catalog(props: CatalogProps): Node
 			w_full = true,
 			items = "end",
 			gap = "$space.2",
-			-- In to the rows' words, as the title is: the tab's label (its
-			-- space.1 inside the tab) on that edge, its underline hanging
-			-- past it as a wash does.
 			Tabs {
 				value = tab,
 				label = props.tabs.label,
 				rule = true,
 				-- (The rule runs the card's width, as the board's does.)
-				inset = M.inset(ui.theme.get("space.1") :: number?),
+				inset = M.inset(),
 				options = props.tabs.options,
 				trail = trail(props),
 			},
@@ -1165,7 +1193,6 @@ function M.Catalog(props: CatalogProps): Node
 		table.insert(column, ui.text {
 			id = props.hint.id,
 			props.hint.text,
-			-- In to the rows' words, as the title is.
 			px = M.inset(),
 			w_full = true,
 			wrap = true,

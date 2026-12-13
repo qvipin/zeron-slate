@@ -116,3 +116,163 @@ test("Slate groups switch card density in place without changing folder membersh
 	expect((app:state("shell_places") :: any).sections[1].sessions[1]).to_be("a2")
 	expect(app:error()).to_be(nil)
 end)
+
+-- Pinned groups share a single order with individual pins in Custom.
+local function mixed(): any
+	local app = open()
+	app:set_state("shell_places", { pinned = { "a1", "a3", "b1" }, sections = {
+		{ id = "docs", name = "Docs", sessions = { "a2" } },
+		{ id = "review", name = "Review", sessions = { "b2" } },
+	} })
+	app:set_state("slate_group_meta", { docs = { pin = 1 }, review = { pin = 2 } })
+	app:set_state("slate_group_order", "custom")
+	app:frames(50)
+	return app
+end
+
+local function move(app: any, from: string, to: string)
+	app:drag(`{SIDE} >> role:button "{from}"`, `{SIDE} >> role:button "{to}"`)
+	app:frames(50)
+	expect(app:error()).to_be(nil)
+end
+
+local function order(app: any): string
+	local ids = {
+		["Fix the build"] = "a1", ["Tidy the tests"] = "a3", ["Ship the release"] = "b1",
+		Docs = "Docs", ["Write the docs"] = "a2", Review = "Review", ["Answer the review"] = "b2",
+	}
+	local result = {}
+	for line in app:tree(SIDE):gmatch("[^\n]+") do
+		local name = line:match(' button "([^"]+)"')
+		if name and ids[name] then table.insert(result, ids[name]) end
+	end
+	return table.concat(result, ",")
+end
+
+test("Slate groups interleave pinned chats and whole folders only in Custom order", function()
+	local app = mixed()
+	expect(order(app)).to_be("a1,a3,b1,Docs,a2,Review,b2")
+	move(app, "Docs", "Fix the build")
+	move(app, "Review", "Tidy the tests")
+	expect(order(app)).to_be("Docs,a2,a1,Review,b2,a3,b1")
+	move(app, "Ship the release", "Fix the build")
+	expect(order(app)).to_be("Docs,a2,b1,a1,Review,b2,a3")
+	local p = app:state("shell_places") :: any
+	expect(table.concat(p.pinned, ",")).to_be("a1,a3,b1")
+	expect(table.concat(p.sections[1].sessions, ",")).to_be("a2")
+	expect(table.concat(p.sections[2].sessions, ",")).to_be("b2")
+	app:set_state("slate_group_order", "recent")
+	app:frames(50)
+	expect(order(app)).to_be("a1,a3,b1,Docs,a2,Review,b2")
+	app:set_state("slate_group_order", "custom")
+	app:frames(50)
+	expect(order(app)).to_be("Docs,a2,b1,a1,Review,b2,a3")
+end)
+
+test("Slate groups keep filtered pins and folded members when reordering", function()
+	local app = mixed()
+	app:set_state("shell_sidebar_show_project_filter", true)
+	app:set_state("shell_sidebar_project", "atlas")
+	app:frames(50)
+	app:click(SIDE .. ' >> role:button "Docs"')
+	app:frames(50)
+	move(app, "Docs", "Tidy the tests")
+	expect(order(app)).to_be("a1,Docs,a3")
+	app:set_state("shell_sidebar_project", nil)
+	app:frames(50)
+	expect(order(app)).to_be("a1,Docs,a3,b1,Review,b2")
+	app:click(SIDE .. ' >> role:button "Docs"')
+	app:frames(50)
+	expect(order(app)).to_be("a1,Docs,a2,a3,b1,Review,b2")
+	move(app, "Docs", "Write the docs")
+	expect(order(app)).to_be("a1,Docs,a2,a3,b1,Review,b2")
+end)
+
+test("Slate groups reconcile saved pin slots with removed and newly pinned items", function()
+	local app = mixed()
+	app:set_state("slate_pin_layout", { "s:old", "agroup:deleted", "s:a1", "agroup:docs", "s:a3", "agroup:docs" })
+	app:frames(50)
+	expect(order(app)).to_be("a1,Docs,a2,a3,b1,Review,b2")
+	app:set_state("slate_group_meta", { review = { pin = 1 } })
+	app:frames(50)
+	expect(order(app)).to_be("a1,a3,b1,Review,b2,Docs,a2")
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate groups move both directions across adjacent pinned chats", function()
+	local app = mixed()
+	move(app, "Fix the build", "Tidy the tests")
+	expect(order(app)).to_be("a3,a1,b1,Docs,a2,Review,b2")
+	move(app, "Docs", "Ship the release")
+	expect(order(app)).to_be("a3,a1,Docs,a2,b1,Review,b2")
+	move(app, "Docs", "Ship the release")
+	expect(order(app)).to_be("a3,a1,b1,Docs,a2,Review,b2")
+	expect(table.concat((app:state("shell_places") :: any).pinned, ",")).to_be("a1,a3,b1")
+	-- The centre of a heading still means join. Test membership too:
+	-- the same chat titles can appear in that order as separate pins.
+	move(app, "Ship the release", "Docs")
+	local places = app:state("shell_places") :: any
+	expect(table.concat(places.pinned, ",")).to_be("a1,a3")
+	expect(table.find(places.sections[1].sessions, "b1") ~= nil).to_be(true)
+	expect(table.find(places.sections[1].sessions, "a2") ~= nil).to_be(true)
+end)
+
+test("Slate groups restore mixed positions after remount without writing Recent order", function()
+	local app = mixed()
+	move(app, "Docs", "Tidy the tests")
+	move(app, "Ship the release", "Fix the build")
+	expect(order(app)).to_be("b1,a1,Docs,a2,a3,Review,b2")
+	local restored = mixed()
+	expect(order(restored)).to_be("b1,a1,Docs,a2,a3,Review,b2")
+	restored:set_state("slate_group_order", "recent")
+	restored:frames(50)
+	expect(order(restored)).to_be("a1,a3,b1,Docs,a2,Review,b2")
+end)
+
+test("Slate groups keep custom chat order after the last folder is unpinned", function()
+	local app = mixed()
+	move(app, "Ship the release", "Fix the build")
+	app:set_state("slate_group_meta", {})
+	app:frames(50)
+	expect(order(app):sub(1, 8)).to_be("b1,a1,a3")
+	move(app, "Tidy the tests", "Fix the build")
+	expect(order(app):sub(1, 8)).to_be("b1,a3,a1")
+	app:set_state("slate_group_order", "recent")
+	app:frames(50)
+	expect(order(app):sub(1, 8)).to_be("a1,a3,b1")
+end)
+
+test("Slate groups carry multiple children with their folder and keep new pin membership", function()
+	local app = open()
+	app:set_state("shell_places", { pinned = { "a1", "a3" }, sections = {
+		{ id = "docs", name = "Docs", sessions = { "a2", "b2" } },
+	} })
+	app:set_state("slate_group_meta", { docs = { pin = 1 } })
+	app:set_state("slate_group_order", "custom")
+	app:frames(50)
+	move(app, "Docs", "Tidy the tests")
+	expect(order(app)).to_be("a1,Docs,a2,b2,a3,b1")
+	move(app, "Ship the release", "Tidy the tests")
+	local placed = app:state("shell_places") :: any
+	expect(table.concat(placed.pinned, ",")).to_be("a1,a3,b1")
+	expect(table.concat(placed.sections[1].sessions, ",")).to_be("a2,b2")
+	expect(order(app)).to_be("a1,Docs,a2,b2,b1,a3")
+	app:set_state("slate_group_order", "recent")
+	app:frames(50)
+	expect(order(app)).to_be("a1,a3,b1,Docs,a2,b2")
+end)
+
+test("Slate groups place the mixed rows at distinct screen positions", function()
+	local app = mixed()
+	move(app, "Review", "Tidy the tests")
+	move(app, "Ship the release", "Fix the build")
+	app:wait("#end-of-slide", { timeout_ms = 300 })
+	app:frames(15)
+	local previous = -1
+	for _, title in { "Ship the release", "Fix the build", "Review", "Answer the review", "Tidy the tests", "Docs", "Write the docs" } do
+		local row = app:tree(`{SIDE} >> role:button "{title}"`)
+		local y = tonumber(row:match(" %-?%d+,(%-?%d+) %d+x%d+")) :: number
+		expect(y > previous).to_be(true)
+		previous = y
+	end
+end)

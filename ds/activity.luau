@@ -1063,8 +1063,13 @@ local function row(
 	end
 	local function has_expandable(): boolean
 		local n = now()
-		if private_call(n) or in_flight() then
+		-- (Slate: a command still running opens too, to its whole command
+		-- while nothing has come out of it yet.)
+		if private_call(n) then
 			return false
+		end
+		if in_flight() and is_command(n) and not n.prose then
+			return true
 		end
 		if is_command(n) and not n.prose then
 			-- (Zeron's exact command or a copy of it: its line may not show it
@@ -1286,6 +1291,10 @@ local function row(
 			gap = "$space.2",
 			items = "center",
 			bg = "$surface.base",
+			-- Slate: the whole bar closes it, as its "Ran" and its chevron do
+			-- (its copy button its own).
+			cursor = "pointer",
+			on_click = toggle,
 			ui.row {
 				grow = 1,
 				min_w = 0,

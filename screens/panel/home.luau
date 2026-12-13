@@ -30,6 +30,7 @@
 local ds = require("@ds")
 local locale = require("@ds/locale")
 local PanelHome = require("@ds/panel_home")
+local Pulls = require("@app/screens/shell/plugin_links")
 local Icon = require("@ds/icon")
 local Tile = require("@ds/tile")
 local control = require("@ds/control")
@@ -216,6 +217,12 @@ local function info(sid: string): Node
 	-- ("sessions.read", "files.read"): a place gives ids, never records.
 	-- Git puts what the branch adds over its base there. Core says nothing
 	-- of git past the branch's name.
+	-- Linked work can be on a different branch from the checkout below.
+	ui.effect(function()
+		if Pulls.linked(sid) then
+			Pulls.refresh(sid)
+		end
+	end)
 	local branch_info = ui.state(`panel_home_branch.{sid}`, nil :: any)
 	ui.effect(function()
 		local c = chat()
@@ -290,6 +297,58 @@ local function info(sid: string): Node
 				end,
 			}
 		end, { w_full = true }),
+		ui.each(ui.computed(function()
+			return Pulls.list(sid)
+		end), function(pr: Pulls.Pull, _: number, now: State<Pulls.Pull>): Node
+			local label = `#{pr.number}`
+			local repo = string.match(pr.url, "github%.com/([^/]+/[^/]+)/") or ""
+			return ui.row {
+				w_full = true,
+				items = "center",
+				gap = "$space.1",
+				ui.div {
+					grow = 1,
+					min_w = 0,
+					PanelHome.Row {
+						class = "panel-linked-pr",
+						icon = ui.presence(function(): string
+							return now:get().state or "open"
+						end, function(state: string): Node
+							local icon = if state == "merged" then "git-merge" elseif state == "closed" then "pull-request-closed" elseif state == "draft" then "pull-request-draft" else "pull-request"
+							return Icon { name = icon :: Icon.Name, size = 16, color = `$zeron.pr.{state}` }
+						end),
+						label = function(): string
+							local title = now:get().title
+							return if title and title ~= "" then `{label}  {title}` else `{repo}{label}`
+						end,
+						name = function(): string
+							local p = now:get()
+							return `{repo}{label} · {p.state or "Linked"} · {p.title or ""}`
+						end,
+						tooltip = function(): string
+							return `{repo}{label} · {now:get().state or "Linked"}`
+						end,
+						on_click = function()
+							Pulls.open(sid, now:peek())
+						end,
+					},
+				},
+				ds.IconButton {
+					icon = "close",
+					label = `Unlink {repo}{label}`,
+					tooltip = `Unlink {repo}{label} from this chat`,
+					size = "sm",
+					tone = "quiet",
+					on_click = function()
+						Pulls.unlink(sid, now:peek())
+					end,
+				},
+			}
+		end, {
+			key = function(pr: Pulls.Pull) return pr.url end,
+			w_full = true,
+			gap = "$zeron.list.gap",
+		}),
 		ui.show(function(): boolean
 			return branch() ~= ""
 		end, ui.column {
@@ -315,6 +374,9 @@ local function info(sid: string): Node
 			-- (a row added brings its own gap over it), so nothing moves.
 			ui.column {
 				id = "panel-home-details",
+				hidden = function(): boolean
+					return Pulls.linked(sid) ~= nil or Pulls.suppress(sid)
+				end,
 				w_full = true,
 				provide = { panel_details = branch_info },
 				ui.slot("zeron.panel.details", { w_full = true }),

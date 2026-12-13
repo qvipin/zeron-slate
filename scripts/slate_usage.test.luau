@@ -162,3 +162,25 @@ test("Slate usage keeps three providers on one line at every sidebar size", func
 	end
 	expect(app:error()).to_be(nil)
 end)
+
+test("Slate usage keeps the workspace visible and context centered after a narrow resize", function()
+	local app = mount("composer_place_fixture.luau")
+	app:resize(900, 360)
+	app:frames(40)
+	local function bounds(sel: string): (number, number)
+		local x, w = app:tree(sel):match(" (%-?%d+),%-?%d+ (%d+)x%d+")
+		local start = tonumber(x) :: number
+		return start, start + (tonumber(w) :: number)
+	end
+	for _, width in { 640, 264, 640 } do
+		app:set_state("test_place_w", width)
+		app:frames(50)
+		local _, branch_end = bounds('role:button "Branch"')
+		local model = bounds('role:button "Model"')
+		local context, context_end = bounds("#composer-context")
+		local send, send_end = bounds('role:button "Send message"')
+		expect(branch_end <= model).to_be(true)
+		expect(math.abs((context + context_end) - (send + send_end)) <= 1).to_be(true)
+	end
+	expect(app:error()).to_be(nil)
+end)

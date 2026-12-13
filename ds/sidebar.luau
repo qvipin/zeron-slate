@@ -80,6 +80,10 @@ export type Session = {
 	subagents: number?,
 	-- Its pull request: a badge beside its corner.
 	pr: PullRequest?,
+	-- Linking a reference does not settle the chat when that PR merges.
+	linked_pr: { url: string, number: number, title: string?, state: string? }?,
+	other_prs: number?,
+	hide_auto_pr: boolean?,
 	-- When it was made (as `time`), for sorting by it.
 	created: (number | string)?,
 	-- The Activity view's (`activity` on): the shelf it's on ("working",
@@ -198,12 +202,16 @@ export type Props = {
 	-- from a device's header inside a project's (or a project's inside a
 	-- device's), on that device too (its name, as the sessions have it).
 	on_new: ((project: string?, device: string?) -> ())?,
+	on_new_in_group: ((group: string, name: string, reveal: () -> ()) -> ())?,
 	on_search: (() -> ())?,
 	-- Plugins' pages ("pages.add"), each a row under Search: `{ plugin, id,
 	-- title, icon? }` as a state of a list, and what choosing one does.
 	pages: State<{ any }>?,
 	on_page: ((page: any) -> ())?,
 	on_archive: ((id: string) -> ())?,
+	on_pr: ((id: string) -> ())?,
+	pr_choices: ((id: string) -> { ContextMenu.Entry })?,
+	related: ((id: string, count: () -> number, hovered: State<boolean>, open: State<boolean>) -> Node)?,
 	-- The Activity view: on, one list of what needs you (each session by its
 	-- `rank`, those on a `shelf` left out), pinned above it, and at its foot
 	-- its shelves, folded until opened: Working, Asleep (as the sessions say)
@@ -364,6 +372,29 @@ local FEED_GLYPH = 16
 -- 36 tall, its project's icon, its title and its corner, nothing else.
 -- Working's stay cards (T3's isCard: active, pinned, working).
 local SLIM_H = 36
+-- Thin static marks drawn for a 12 pt canvas. The heading still uses the
+-- same leading column as a project tile, even in a narrow sidebar.
+local SHELF_PATHS: { [string]: string } = {
+	["ds.sidebar.working"] = "M.75 6.5h2.4l1.7-5.25 2.3 9.5 1.7-5.25h2.4",
+	["ds.sidebar.asleep"] = "M1 6.5h3.5L1 10h3.5 M6.25 1.75H11L6.25 6.5H11",
+	["settings.archived.group.earlier"] = "M1.25 1.75v3h3 M1.4 4.5a4.75 4.75 0 1 1 .25 3.6 M6 3.5V6l1.75 1",
+	["ds.sidebar.archived"] = "M1.25 1.75h9.5v2.5h-9.5z M2 4.25v5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-5 M4.75 6.5h2.5",
+}
+local function shelf_icon(title: string, size: number?): Node?
+	local path = SHELF_PATHS[title]
+	if not path then
+		return nil
+	end
+	return ui.svg {
+		class = "shelf-symbol",
+		code = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><path d="{path}" fill="none" stroke="currentColor" stroke-width="0.85" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+		w = size or 12,
+		h = size or 12,
+		shrink = 0,
+		aria_hidden = true,
+		tint = "currentColor",
+	}
+end
 local SLIM: { [string]: boolean } = { asleep = true, settled = true, archived = true }
 -- Slate: Activity's list motion, T3 Code's (Sidebar.motion.ts, motionTiming):
 -- 150 ms on CSS `ease-out`, a shelf's fold (its height and its ink together)
@@ -437,6 +468,56 @@ local PIN_NEAR, PIN_LEAVE = 28, 16
 -- till a chat of it moves again); "custom", a chat or group moved staying
 -- where it was put (the rest by activity round them).
 local GROUP_ORDER = ui.persist("slate_group_order", "recent")
+
+-- Zeron owns pin membership and Recent's chat order. Custom stores its
+-- own sequence of chat and folder keys, including filtered-out pins.
+local PIN_LAYOUT = ui.persist("slate_pin_layout", {} :: { string })
+type PinTarget = { key: string?, after: boolean? }
+
+local function pin_layout(p: Places, meta: { [string]: GroupMeta }, saved: { string }): { string }
+	local live: { [string]: boolean } = {}
+	for _, id in p.pinned do live[`s:{id}`] = true end
+	local folders: { string } = {}
+	for _, sec in p.sections do
+		if meta[sec.id] and meta[sec.id].pin then
+			live[`agroup:{sec.id}`] = true
+			table.insert(folders, sec.id)
+		end
+	end
+	local out: { string } = {}
+	for _, key in saved do
+		if live[key] then
+			live[key] = nil
+			table.insert(out, key)
+		end
+	end
+	-- Pins added through a menu or another device keep their native order.
+	for _, id in p.pinned do
+		local key = `s:{id}`
+		if live[key] then table.insert(out, key) end
+	end
+	table.sort(folders, function(a: string, b: string): boolean
+		return (meta[a].pin :: number) < (meta[b].pin :: number)
+	end)
+	for _, id in folders do
+		local key = `agroup:{id}`
+		if live[key] then table.insert(out, key) end
+	end
+	return out
+end
+
+-- Resolve the neighbour against the full list at drop time.
+local function insert_pin(p: Places, key: string, target: PinTarget): boolean
+	local order = pin_layout(p, GROUP_META:peek(), PIN_LAYOUT:peek())
+	local was = table.find(order, key)
+	if was then table.remove(order, was) end
+	local at = if target.key then table.find(order, target.key) else 1
+	if not at then return false end
+	if target.after then at += 1 end
+	table.insert(order, at, key)
+	PIN_LAYOUT:set(order)
+	return true
+end
 -- Slate: Activity's cards compact (the view menu's Compact): two lines, its
 -- project's tile and its title, then where it runs and its marks, as a
 -- chat's row in Zeron's own list.
@@ -644,8 +725,8 @@ return ui.component(function(props: Props): Node
 		end
 	end)
 	local selected = props.selected
-	-- The sessions picked out together (⇧-clicked), where the caller keeps
-	-- them.
+	-- Keep the selection in the caller's state. Cmd (Ctrl elsewhere)
+	-- toggles individual rows and Shift extends from the last anchor.
 	local marked = props.marked
 	local function is_marked(id: string): boolean
 		return marked ~= nil and marked:get()[id] == true
@@ -662,16 +743,27 @@ return ui.component(function(props: Props): Node
 	-- picking began, the end every ⇧-click keeps.
 	local pickable: { string } = {}
 	local anchor: string? = nil
-	local function mark_through(id: string)
+	local function mark(id: string, range: boolean, additive: boolean)
 		local to = table.find(pickable, id)
 		if not marked or not to then
 			return
 		end
-		local from = if next(marked:peek()) ~= nil then anchor else selected:peek()
+		local current = marked:peek()
+		local from = if next(current) ~= nil then anchor else selected:peek()
+		if not range then
+			local next_set = table.clone(current)
+			if next(current) == nil and from and table.find(pickable, from) then
+				next_set[from] = true
+			end
+			next_set[id] = if next_set[id] then nil else true
+			anchor = id
+			marked:set(next_set)
+			return
+		end
 		-- (Not in the list, a new chat's or one folded away: from here.)
 		local at = (if from then table.find(pickable, from) else nil) or to
 		anchor = pickable[at]
-		local through: { [string]: boolean } = {}
+		local through: { [string]: boolean } = if additive then table.clone(current) else {}
 		for i = math.min(at, to), math.max(at, to) do
 			through[pickable[i]] = true
 		end
@@ -884,9 +976,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			into(pinned)
 		end
 		local sections: { Section } = {}
-		-- Slate: in Activity, a group left with no chats goes, as T3's do
-		-- (it exists only in its chats); none shows, and none clutters the
-		-- groups a chat's menu offers.
+		-- Removing the last member drops its group. A deliberately empty
+		-- folder created with New group survives other chats moving.
 		local prune = act_peek()
 		for _, sec in p.sections do
 			local ids = without(sec.sessions)
@@ -1054,7 +1145,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- the room it takes (its row and the gap after it). Where it would land:
 	-- a list, and where among the rest there.
 	type Drag = { id: string, list: string, index: number, h: number }
-	type Over = { list: string, index: number }
+	type Over = { list: string, index: number, pin: PinTarget? }
 	local drag = ui.use_state(nil :: Drag?)
 	local over = ui.use_state(nil :: Over?)
 	-- How far down its row a dragged session was grabbed: the preview keeps
@@ -1110,7 +1201,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function feed_foot(s: Session): boolean
 		return feed_device(s) ~= nil
 			or feed_branch(s) ~= nil
-			or (details.pr:get() and s.pr ~= nil)
+			or (details.pr:get() and (s.pr ~= nil or s.linked_pr ~= nil))
 			-- (Slate: subagents of both kinds; side chats aren't counted.)
 			or SessionRow.subagents_of(s) > 0
 	end
@@ -1806,10 +1897,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- Its card, as the pointer rests on it or leaves (not on the rail,
 		-- nor in a flyout).
 		local card_ref = ui.ref()
+		local related_open = ui.use_state(false)
 		if not in_flyout then
 			local was = false
 			ui.effect(function()
-				local on = hovered:get() and not railed()
+				local on = hovered:get() and not railed() and not related_open:get()
 				if on and not was then
 					card_rest(s.id, card_ref)
 				elseif was and not on then
@@ -2218,16 +2310,80 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- `.session-pr`: where a plugin's pull request badge goes on an
 					-- Activity card, right after the branch it was opened from
 					-- (Synara's: the branch and its pull request read as one).
-					ui.div { class = "session-pr", shrink = 0, items = "center", y = FIGURES_Y },
+					-- Keep the branch watcher mounted even while a manual link
+					-- or a dismissal takes precedence over its badge.
+					ui.row {
+						hidden = function(): boolean return cur().hide_auto_pr == true end,
+						shrink = 0,
+						items = "center",
+						y = FIGURES_Y,
+						ui.div { class = "session-pr" },
+					},
+					ui.show(function(): boolean
+						return details.pr:get() and cur().linked_pr ~= nil
+					end, function(): Node
+						return ui.presence(function(): string
+							local pr = cur().linked_pr
+							return if pr then `{pr.url}:{pr.state or ""}:{pr.title or ""}` else ""
+						end, function(): Node
+							local pr = cur().linked_pr
+							if not pr then
+								return ui.div {}
+							end
+							return ui.row {
+								role = "link",
+								label = `Open PR #{pr.number}`,
+								cursor = "pointer",
+								shrink = 0,
+								y = FIGURES_Y,
+								items = "center",
+								gap = "$zeron.space.hair",
+								color = "$text.secondary",
+								tooltip = if not pr.state then pr.url else nil,
+								on_click = function()
+									if props.on_pr then
+										props.on_pr(s.id)
+									end
+								end,
+								if pr.state then pr_badge(pr, true) else Icon { name = "pull-request", size = 12 },
+								if not pr.state then ui.text { `#{pr.number}`, text_size = "$font.size.sm" } else nil,
+							}
+						end, { shrink = 0 })
+					end),
+					ui.show(function(): boolean
+						return details.pr:get() and (cur().other_prs or 0) > 0
+					end, function(): Node
+						local anchor = ui.ref()
+						return ui.button {
+							ref = anchor,
+							label = "Show linked pull requests",
+							h = FEED_FOOT, shrink = 0, y = FIGURES_Y,
+							px = "$zeron.space.hair", rounded = "$radius.sm",
+							hover = { bg = "$hover" },
+							focus = require("@self/control").ring,
+							on_click = function()
+								local el = anchor:peek()
+								if el and props.pr_choices then
+									require("@ds/menu_at").show({ x = el.x, y = el.y + el.height } :: any, props.pr_choices(s.id))
+								end
+							end,
+							ui.text {
+								function(): string return `+{cur().other_prs or 0}` end,
+								text_size = "$font.size.xs", color = "$text.secondary", tabular = true,
+							},
+						}
+					end),
 					ui.div { grow = 1 },
 					-- (Slate: subagents of both kinds; side chats aren't counted.)
-					subagents_pill(function(): number
+					if props.related then props.related(s.id, function(): number
+						return SessionRow.subagents_of(cur())
+					end, hovered, related_open) else subagents_pill(function(): number
 						return SessionRow.subagents_of(cur())
 					end, true),
 					-- (Its pull request as it stands now: one opened after the
 					-- row was made shows, as the foot's height already counts it.)
 					ui.show(function(): boolean
-						return details.pr:get() and cur().pr ~= nil
+						return details.pr:get() and cur().linked_pr == nil and cur().pr ~= nil
 					end, function(): Node
 						return ui.presence(function(): string
 							local pr = cur().pr
@@ -2309,7 +2465,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- (A state, not a function: only values and states reach a
 				-- plugin's VM.)
 				pr_place = if slim then "none" elseif feed then ui.computed(function(): string
-					return if feed_foot(cur()) then "foot" else "title"
+					return if cur().hide_auto_pr or feed_foot(cur()) then "foot" else "title"
 				end) else nil,
 			},
 			ref = card_ref,
@@ -2321,7 +2477,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- (Once the click is over, as Zeron's starts on the second
 					-- click: nothing of the press left to take focus back.)
 					-- (⇧ held, it's picked out, however many clicks.)
-					if e.clicks == 2 and not e.shift and props.on_rename then
+					if e.clicks == 2 and not e.shift and not e.cmd and props.on_rename then
 						ui.after(0, function()
 							session_renaming:set(s.id)
 						end)
@@ -2390,8 +2546,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end,
 			current = if marked and not in_flyout then is_open else nil,
 			on_click = function(e: ClickEvent)
-				if markable() and e.shift then
-					mark_through(s.id)
+				if markable() and (e.shift or e.cmd) then
+					mark(s.id, e.shift, e.cmd)
 					return
 				end
 				unmark_all()
@@ -2663,7 +2819,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- A section's title (wide).
 	-- `open`: the section folds (a click on its title; folded, how many it
 	-- holds at its end). Its title brightens under the pointer, no caret.
-	local function section(title: Message, open: State<boolean>?, count: (() -> number)?, card: boolean?): Node
+	local function section(title: string, open: State<boolean>?, count: (() -> number)?, card: boolean?): Node
 		local foldable = open ~= nil
 		-- Collapsed, no title: a little space between its group and the last.
 		return ui.div(folds({
@@ -2673,7 +2829,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- (The shared section title, ds/session_row: on the sidebar's own
 			-- inset, fading with its rail.)
 			SessionRow.Section {
-				title = title,
+				title = locale.t(title),
+				icon = shelf_icon(title),
 				open = if foldable then function(): boolean
 					return (open :: State<boolean>):get()
 				end else nil,
@@ -3570,8 +3727,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local slid = ui.use_state(0)
 	local function set_over(o: Over?)
 		local cur = over:peek()
-		if (cur == nil and o == nil) or (cur and o and cur.list == o.list and cur.index == o.index) then
-			return
+		if cur == nil and o == nil then return end
+		if cur and o and cur.list == o.list and cur.index == o.index then
+			local a, b = cur.pin, o.pin
+			if a == b or (a and b and a.key == b.key and a.after == b.after) then return end
 		end
 		over:set(o)
 		local d = drag:peek()
@@ -3599,7 +3758,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end)
 			end
 		end
-		if o and o.list ~= "regular" then
+		if o and o.list ~= "regular" and not o.pin then
 			if keep then
 				keep.closing = false
 				keep.a = anim(keep.a, 1, DRAG_SLIDE.duration)
@@ -3623,7 +3782,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				table.insert(gaps, { list = o.list, index = o.index, h = h, a = anim(still(0), 1, DRAG_SLIDE.duration), closing = false })
 			end
 		end
-		leaving = anim(leaving, if o then 1 else 0, DRAG_SLIDE.duration)
+		-- A line marks a mixed pin drop. Keep the source at full height
+		-- so the target cannot slide out from under the pointer.
+		leaving = anim(leaving, if o and not o.pin then 1 else 0, DRAG_SLIDE.duration)
 		gaps_changed()
 	end
 	-- What a drag brings into the list (Pinned's drop zone while nothing is
@@ -4171,8 +4332,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				room(zoned({ f }, for_drag), "pinned", "pinned")
 			end
 		end
-		-- Slate: your pinned groups (GROUP_META's `pin`), under the pinned
-		-- chats, in their order: each its heading and all its chats (a
+		-- Pinned folders stay together with their chats. In Recent they
+		-- follow individual pins. In Custom each has its own slot (a
 		-- shelf's too, archived ones aside: pinned, it's always there),
 		-- newest first, as the list's groups stand.
 		if next(pinned_sec) ~= nil then
@@ -4201,7 +4362,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end
 					return a.id < b.id
 				end)
-				if #own > 0 then
+				if #own > 0 or #sec.sessions == 0 then
 					local gf = section_fold(sec.id)
 					add({ kind = "agroup", key = `agroup:{sec.id}`, place = sec.id, chain = {}, sec = sec, n = #own, members = own, base = function(): number
 						return GROUP_ROOM + GROUP_HEAD
@@ -4214,6 +4375,27 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, nil, true)
 				end
 			end
+		end
+		if feed and GROUP_ORDER:get() == "custom" and (#pins > 0 or next(pinned_sec)) then
+			-- Reorder whole blocks before building the row index and keyboard
+			-- order. A folded group's selected child travels with its heading.
+			local blocks: { [string]: { Item } } = {}
+			local mixed: { Item } = {}
+			for _, it in items do
+				if it.kind == "pindrop" then
+					table.insert(mixed, it)
+				else
+					local key = if it.grouped then `agroup:{it.place}` else it.key
+					blocks[key] = blocks[key] or {}
+					table.insert(blocks[key], it)
+				end
+			end
+			for _, key in pin_layout(p, gm, PIN_LAYOUT:get()) do
+				if blocks[key] then
+					for _, it in blocks[key] do table.insert(mixed, it) end
+				end
+			end
+			items = mixed
 		end
 		-- The Activity view: one list (every session not pinned, the one back
 		-- last first), then its shelves at the list's foot, each folded until
@@ -4262,6 +4444,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local function shelf_of(s: Session): string?
 				if s.shelf == "asleep" then
 					return "asleep"
+				end
+				-- Keep the open chat under its folder through the first send.
+				-- Other running chats still follow the Working preference.
+				if s.id == open_id and placed[s.id] ~= nil then
+					return nil
 				end
 				if gather and s.status ~= nil and UNDER_WAY[s.status] then
 					return "working"
@@ -4396,6 +4583,23 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							r = frozen[`agroup:{sec.id}`]
 						end
 						table.insert(blocks, { rank = r, n = i, sec = sec })
+					end
+				end
+				-- A newly created folder has no chat to supply its rank yet.
+				-- Keep empty folders above regular chats until filled or moved.
+				-- A folder whose chats are on a shelf is not empty.
+				local top = 0
+				for _, block in blocks do
+					top = math.max(top, block.rank)
+				end
+				for i, sec in p.sections do
+					if #sec.sessions == 0 and not pinned_sec[sec.id] then
+						local meta = gm[sec.id]
+						local custom = if meta and GROUP_ORDER:get() == "custom" then meta.at else nil
+						local frozen = if d or gd then hold.frozen else nil
+						local rank = (frozen and frozen[`agroup:{sec.id}`]) or custom or (top + #p.sections - i + 1)
+						members[sec.id] = {}
+						table.insert(blocks, { rank = rank, n = #all + i, sec = sec })
 					end
 				end
 				table.sort(blocks, function(a: Block, b: Block): boolean
@@ -4880,6 +5084,41 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local it = hit :: Item
+		if custom_chat and not railed() then
+			local function pin(key: string?, after: boolean?, line: number?)
+				hold.gline:set(line)
+				set_over({ list = "pinned", index = 1, pin = { key = key, after = after } })
+			end
+			if it.kind == "pindrop" then
+				pin(nil, nil, nil)
+				return
+			elseif it.place == "pinned" and it.s and cy < top + hh then
+				if it.s.id == (moving_chat :: Drag).id then
+					set_over(nil)
+				else
+					-- At the centre of a card, prefer the direction of travel.
+					-- The row height includes the gap below the card.
+					local mid = (hh - FEED_ROW_GAP) / 2
+					local from = sh.at[`s:{(moving_chat :: Drag).id}`]
+					local after = if from and math.abs(dy - mid) <= hh * 0.2 then from < sh.at[it.key] else dy >= mid
+					pin(it.key, after, math.max(1, (if after then top + hh else top) - FEED_ROW_GAP / 2))
+				end
+				return
+			elseif (it.kind == "agroup" or it.grouped) and (GROUP_META:peek()[it.place] or {}).pin and dy < hh then
+				-- The middle still accepts members. The edges insert a peer
+				-- even if the folder is empty or folded.
+				local head = it.kind == "agroup"
+				local next_row = sh.items[sh.at[it.key] + 1]
+				local last = not next_row or next_row.place ~= it.place
+				if head and dy < hh * 0.35 then
+					pin(it.key, false, top + GROUP_ROOM / 2)
+					return
+				elseif last and dy > hh * 0.65 then
+					pin(`agroup:{it.place}`, true, top + hh - (if head then 1 else GROUP_ROOM / 2))
+					return
+				end
+			end
+		end
 		-- Slate: with Order Custom, a chat over a group's heading's top or its
 		-- last chat's foot goes between it and its neighbour, not into it.
 		if custom_chat and ((it.kind == "agroup" and dy < hh * 0.35) or (it.grouped and it.last and dy > hh * 0.65)) then
@@ -4941,9 +5180,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- (Each block's top and foot, and the room its first row keeps over
 		-- it (a group's heading's) and its last under it (a card's gap): its
 		-- line goes in the middle of the room two blocks leave between them.)
-		type B = { id: string?, pin: boolean, from: number, to: number, rank: number?, head: number, tail: number }
+		type B = { id: string?, key: string?, pin: boolean, from: number, to: number, rank: number?, head: number, tail: number }
 		local pins: { B } = {}
 		local list: { B } = {}
+		local mixed = GROUP_ORDER:peek() == "custom" and not railed()
 		local pinned_chats: B? = nil
 		-- (The place to pin's foot, while it shows; its own block.)
 		local zone_to: number? = nil
@@ -4962,6 +5202,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local b: B = { id = sid, pin = gm[sid] ~= nil and gm[sid].pin ~= nil, from = top, to = top + h, rank = hold.grank[it.key], head = GROUP_ROOM, tail = 0 }
 				cur = b
 				if sid ~= moving then
+					if mixed and b.pin then b.key = it.key end
 					table.insert(if b.pin then pins else list, b)
 				else
 					own = b
@@ -4973,7 +5214,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				zone_to = top + h
 				cur = nil
 			elseif it.place == "pinned" then
-				pinned_chats = { pin = true, from = zone_to or 0, to = top + h, head = 0, tail = tail }
+				if mixed and it.s then
+					table.insert(pins, { key = it.key, pin = true, from = top, to = top + h, head = 0, tail = tail })
+				else
+					pinned_chats = { pin = true, from = zone_to or 0, to = top + h, head = 0, tail = tail }
+				end
 				cur = nil
 			elseif it.kind == "session" and it.place == "regular" and hold.grank[it.key] ~= nil then
 				-- (The list's own chats; a shelf's, though theirs say
@@ -5012,9 +5257,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				if cy < b.to then
 					-- (By the pinned group it goes before or after: those a
 					-- filter hides keep their places round it.)
-					local at = if cy < (b.from + b.to) / 2 then k else k + 1
+					local mid = (b.from + b.to) / 2
+					local before_target = cy < mid
+					if mixed and not b.id and own and math.abs(cy - mid) <= (b.to - b.from) * 0.2 then
+						before_target = own.from > b.from
+					end
+					local at = if before_target then k else k + 1
 					local after, before = pins[at - 1], pins[at]
-					land = { pin = true, before = if before then before.id else nil, after = if before == nil and after then after.id else nil }
+					land = {
+						pin = true,
+						before = if before then before.key or before.id else nil,
+						after = if before == nil and after then after.key or after.id else nil,
+					}
 					line = between(after or pinned_chats, before or list[1])
 					break
 				end
@@ -5056,7 +5310,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		if not id or not land then
 			return
 		end
-		if land.pin then
+		if land.pin and GROUP_ORDER:peek() == "custom" and not railed() then
+			local gm = GROUP_META:peek()
+			local target = { key = land.before or land.after, after = land.after ~= nil }
+			if not insert_pin(places:peek(), `agroup:{id}`, target) then return end
+			if not (gm[id] and gm[id].pin) then
+				local last = 0
+				for _, m in gm do last = math.max(last, m.pin or 0) end
+				meta_set(id, { pin = last + 1 })
+			end
+		elseif land.pin then
 			local gm = GROUP_META:peek()
 			local order: { string } = {}
 			for _, sec in places:peek().sections do
@@ -5283,10 +5546,20 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				name:set(sec_now().name)
 			end
 		end
+		local function new_in_group()
+			local start = props.on_new_in_group
+			if not start or editing() then return end
+			menu_open:set(false)
+			start(id, sec_now().name, function()
+				if not open() then fold_set(f(), true) end
+			end)
+		end
 		local dots = IconButton {
 			icon = "more-horizontal",
 			label = locale.t("ds.sidebar.section_options"),
-			tooltip = locale.s("ds.sidebar.section_options"),
+			tooltip = ui.show(function(): boolean
+				return not menu_open:get()
+			end, Tooltip { locale.t("ds.sidebar.section_options") }),
 			size = "sm",
 			tone = "quiet",
 			lit = menu_open,
@@ -5304,6 +5577,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			rounded = "$radius.lg",
 			build = function()
 				return Menu.Group {
+					if props.on_new_in_group then menu_item("plus", "New chat in group", new_in_group) else nil,
 					menu_item("pen", locale.s("ds.sidebar.rename"), function()
 						menu_open:set(false)
 						name:set(sec_now().name)
@@ -5572,9 +5846,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				-- button's own inset taken back. Measured.)
 				ui.show(function(): boolean
 					return (hovered:get() or menu_open:get()) and not editing()
-				end, ui.div {
+				end, ui.row {
 					shrink = 0,
+					items = "center",
+					gap = "$zeron.space.hair",
 					mr = ui.raw(-4.5, "the dots' end on the cards' times' end, the button's inset taken back"),
+					if props.on_new_in_group then IconButton {
+						icon = "plus",
+						label = "New chat in group",
+						tooltip = function(): string
+							return locale.s("ds.sidebar.new_chat_in", { name = sec_now().name })
+						end,
+						size = "sm",
+						tone = "quiet",
+						on_click = new_in_group,
+					} else nil,
 					menu,
 				}),
 			},
@@ -5666,7 +5952,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local dots = IconButton {
 			icon = "more-horizontal",
 			label = locale.t("ds.sidebar.section_options"),
-			tooltip = locale.s("ds.sidebar.section_options"),
+			tooltip = ui.show(function(): boolean
+				return not menu_open:get()
+			end, Tooltip { locale.t("ds.sidebar.section_options") }),
 			size = "sm",
 			tone = "quiet",
 			lit = menu_open,
@@ -6552,7 +6840,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			end
 			if it.kind == "title" then
 				-- (Its title its message's key: the items are data.)
-				node = section(locale.t(it.title :: string), fold_switch(it.fold :: () -> Fold, it.open :: State<boolean>), function(): number
+				node = section(it.title :: string, fold_switch(it.fold :: () -> Fold, it.open :: State<boolean>), function(): number
 					return now().n or 0
 				end, act == true)
 			elseif it.kind == "own" then
@@ -6937,6 +7225,12 @@ fn layer(input:LayerInput)->vec4<f32> {
 				if o and o.list == "archived" then
 					if props.on_archive then
 						props.on_archive(payload.session)
+					end
+				elseif o and o.pin then
+					local p = places:peek()
+					if insert_pin(p, `s:{payload.session}`, o.pin) and not table.find(p.pinned, payload.session) then
+						-- Only a new pin changes synced membership.
+						place(payload.session, "pinned")
 					end
 				elseif o then
 					place(payload.session, if o.list == "regular" then nil else o.list, o.index)
@@ -7768,7 +8062,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 	local view_trigger = IconButton {
 		icon = "more-horizontal",
 		label = locale.t("ds.sidebar.view.options"),
-		tooltip = locale.s("ds.sidebar.view.options"),
+		tooltip = ui.show(function(): boolean
+			return not view_open:get()
+		end, Tooltip { locale.t("ds.sidebar.view.options") }),
 		lit = view_open,
 		on_click = function()
 			view_open:set(true)
@@ -7787,22 +8083,30 @@ fn layer(input:LayerInput)->vec4<f32> {
 		gap = 0,
 		rounded = "$radius.lg",
 		build = function()
-			local function toggle_row(icon: Icon.Name, name: string, st: State<boolean>): Node
-				return menu_row(icon, name, function(): boolean
-					return st:get()
-				end, function()
-					st:set(not st:peek())
-				end)
+			local function toggle_row(key: string, st: State<boolean>, icon: Icon.Name?): Node
+				return Menu.Row {
+					icon = icon,
+					lead = if not icon then ui.div {
+						w = "$zeron.menu.glyph.box", h = "$zeron.menu.glyph.box",
+						items = "center", justify = "center", shrink = 0,
+						color = "$text.secondary", shelf_icon(key, (ui.theme.get("zeron.menu.glyph.size") :: number?) or 16),
+					} else nil,
+					label = locale.s(key),
+					checked = st,
+					on_click = function()
+						st:set(not st:peek())
+					end,
+				}
 			end
 			local show_rows: { Node } = { heading = locale.s("ds.sidebar.view.show") } :: any
 			for _, d in SHOW do
-				table.insert(show_rows, toggle_row(d.icon, locale.s(d.label), (details :: any)[d.key]))
+				table.insert(show_rows, toggle_row(d.label, (details :: any)[d.key], d.icon))
 			end
 			-- Keep both switches available even when a section is empty.
 			local sections = Menu.Group {
 				heading = "Sections",
-				toggle_row("status-working", locale.s("ds.sidebar.working"), working_pref()),
-				if details.archived then toggle_row("archive-minimalistic", locale.s("ds.sidebar.archived"), details.archived) else nil,
+				toggle_row("ds.sidebar.working", working_pref()),
+				if details.archived then toggle_row("ds.sidebar.archived", details.archived) else nil,
 			}
 			-- Slate: how full a card is: all of it, compact (two lines) in your
 			-- folders, or compact everywhere.
@@ -7960,7 +8264,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			local ix = index:get()
 			local grouped = SessionRow.levels(organize:get())[1] == "project" and #ix.projects > 0
 			local loading = props.loading ~= nil and props.loading()
-			return not is_island and not loading and not grouped and #ix.everything == 0 and #ix.pinned_ids == 0
+			return not is_island and not loading and not grouped and #ix.everything == 0 and #ix.pinned_ids == 0 and #places:get().sections == 0
 		end, ui.text {
 			locale.t("ds.sidebar.empty"),
 			id = "sidebar-empty",

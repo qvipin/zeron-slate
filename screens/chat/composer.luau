@@ -17,6 +17,7 @@
 -- it lays itself out.
 
 local ds = require("@ds")
+local Pulls = require("@app/screens/shell/plugin_links")
 local Draft = require("@ds/draft_text")
 local Dictation = require("@app/screens/chat/dictation")
 local motion = require("@ds/motion")
@@ -44,6 +45,7 @@ local ZeronCommands = require("@app/screens/chat/zeron_commands")
 local Appshots = require("@app/screens/chat/appshots")
 local Carried = require("@app/screens/chat/carried")
 local ComposerAtoms = require("@ds/composer_atoms")
+local ComposerLayout = require("@ds/composer_layout")
 local Completions = require("@app/screens/chat/completions")
 -- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's key,
 -- for its hint.
@@ -577,6 +579,7 @@ local function Composer(): Node
 		end
 	end)
 
+	require("@app/screens/chat/pr_activity").observe(open, store.messages)
 	local running = ui.computed(function(): boolean
 		local s = open()
 		return s ~= nil and s.running == true
@@ -859,6 +862,13 @@ local function Composer(): Node
 	end
 	local completions = Completions.bind {
 		key = "chat",
+		project = function(): string?
+			if session_id:get() then
+				local s = open()
+				return if s then s.project else nil
+			end
+			return project:get()
+		end,
 		text = shared.text,
 		agent = agent,
 		target = invocation_target,
@@ -1027,6 +1037,7 @@ local function Composer(): Node
 				local queued = message_id == nil
 				req.message_id = message_id
 				store.send(req :: any):after(function()
+					Pulls.sent(id, raw_atoms)
 					-- Sent with it: the session has it now; no pick left.
 					-- While a turn is running, keep the pick visible in the
 					-- composer until the session adopts it so the picker
@@ -1116,6 +1127,14 @@ local function Composer(): Node
 			return
 		end
 		local plan = where.plan()
+		-- Capture the destination before either asynchronous create. Cloud
+		-- opens its provisional session before the host confirms creation.
+		local group = route.new_chat_group:peek()
+		local function place_new(id: string)
+			if group then
+				require("@app/screens/shell/sidebar").place_new_chat(group, id, plan.project)
+			end
+		end
 		-- (`why`: what to say instead, a Cloud chat's reason in words.)
 		local failed = function(why: string?)
 			own_notice:set { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true }
@@ -1152,8 +1171,9 @@ local function Composer(): Node
 					req.cwd = if type(cwd) == "string" and cwd ~= "" then cwd else nil
 					-- (The next new chat starts from the default again.)
 					reach:set(nil)
+					place_new(chat_id)
 					store.created(chat_id)
-					store.send(req):after(function() end, function(_e: any) end)
+					store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(_e: any) end)
 				end, function(e: any)
 					local why = if type(e) == "table" and type(e.message) == "string" and string.find(e.message, " ", 1, true)
 						then e.message
@@ -1163,7 +1183,7 @@ local function Composer(): Node
 					-- why are said. (Gone to another chat meanwhile, that
 					-- chat's composer is left alone.)
 					if route.current:peek().name == "session" and route.current:peek().session == chat_id then
-						route.new_chat(plan.project)
+						route.new_chat(plan.project, nil, group)
 						-- (Said once the new chat is back: a chat moving
 						-- clears the composer's own line.)
 						ui.after(0, function()
@@ -1207,6 +1227,7 @@ local function Composer(): Node
 				if plan.cloud then
 					plan.cwd = if type(made.cwd) == "string" and made.cwd ~= "" then made.cwd else nil
 				end
+				place_new(id)
 				req.session = id
 				req.fresh = true
 				-- Sent from here: its turn holds the runway as it opens.
@@ -1226,7 +1247,7 @@ local function Composer(): Node
 				-- (Down with its prompt: the dock's one slide.)
 				slide_to = id
 				route.open_session(id)
-				store.send(req):after(function() end, function(_e: any) end)
+				store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(_e: any) end)
 			end, function(e: any)
 				-- (Never made: the agent started for it goes.)
 				if warmed then
@@ -1276,6 +1297,41 @@ local function Composer(): Node
 	end)
 	-- (The catalog's device, a new chat's project's host included.)
 	local accounts = shared.model_accounts(run_device)
+	-- Slate: the device a chat runs on: the open session's, else its row's
+	-- in the chats list (the open session read before it carries one), else
+	-- its project's.
+	local function device_of(s: store.Session): string?
+		local d = (s :: any).device
+		if d then
+			return d
+		end
+		for _, c in sessions.now:get().chats do
+			if c.id == s.id and (c :: any).device then
+				return (c :: any).device
+			end
+		end
+		if s.project then
+			for _, p in sessions.projects:get() do
+				if p.id == s.project then
+					return p.device
+				end
+			end
+		end
+		return nil
+	end
+	-- Slate: whether a device is up now, as the new chat's picker tells
+	-- (seen within the last 70 s), on a clock of its own that ticks while a
+	-- chat is open (the picker's ticks only on the new chat's page).
+	local up_clock = ui.state("slate_move_clock", os.time())
+	ui.effect(function()
+		if new_chat() then
+			return
+		end
+		up_clock:set(os.time())
+		ui.every(15000, function()
+			up_clock:set(os.time())
+		end)
+	end)
 	local branch_fixed_state = ui.computed(function(): ds.ComposerFixed?
 		local s = open()
 		if not s then
@@ -1382,7 +1438,29 @@ local function Composer(): Node
 			end,
 			value = shared.text,
 			atoms = shared.atoms,
-			placeholder = ui.t("chat.composer.placeholder"),
+			group = route.new_chat_group,
+			open_group = shared.open_group,
+			group_shortcut = keys.key("shell.group_picker"),
+			groups = function()
+				local items = {}
+				if new_chat() then
+					for _, sec in sessions.places:get().sections do
+						table.insert(items, { value = sec.id, label = sec.name, icon = "folder" })
+					end
+				end
+				return items
+			end,
+			placeholder = ui.computed(function(): string
+				local group = route.new_chat_group:get()
+				if group and new_chat() then
+					for _, sec in sessions.places:get().sections do
+						if sec.id == group then
+							return ds.Locale.s("ds.sidebar.new_chat_in", { name = sec.name }) .. "…"
+						end
+					end
+				end
+				return ui.t("chat.composer.placeholder"):get()
+			end),
 			expanded = shown_new,
 			snap = snap,
 			menus_below = shown_new,
@@ -1462,6 +1540,76 @@ local function Composer(): Node
 			branches = where.branches,
 			branches_empty = where.branches_empty,
 			branch_fixed = branch_fixed,
+			-- Slate: the open chat's device and project pickable, another place
+			-- carrying on in a new chat there: its page opened at that place
+			-- (route.new_chat finds the project's copy on another device), this
+			-- chat attached to its draft (as a chat dropped on the composer is:
+			-- its agent reads it, as Synara's hand-off has its hub's read the
+			-- thread), and words asking it to carry on, if the draft has none.
+			branch_move = {
+				devices = function(): { any }
+					local now = up_clock:get()
+					local out = {}
+					for _, d in sessions.computers(sessions.devices:get()) do
+						local up = d.here or (if d.seen then now - d.seen <= 70 else d.online == true)
+						table.insert(out, { value = d.id, label = d.name, you = d.here or nil, offline = not up or nil, disabled = not up or nil, description = if up then nil else ui.t("chat.where.device.offline"):get() })
+					end
+					return out
+				end,
+				-- (On Cloud, or setting up there, it stays where it is.)
+				fixed = function(): boolean
+					local s = open()
+					if not s then
+						return true
+					end
+					local dev = device_of(s)
+					return (s :: any).cloud == true or (dev ~= nil and cloud.on_device(dev))
+				end,
+				projects = function(): { any }
+					local s = open()
+					local out = {}
+					if not s then
+						return out
+					end
+					local dev = device_of(s)
+					local found = false
+					for _, p in sessions.projects:get() do
+						if p.device == dev then
+							local l = route.look(p.id) or { hue = route.hue(p.id) }
+							table.insert(out, { value = p.id, label = p.name, hue = l.hue, src = l.src, emoji = l.emoji })
+							found = found or p.id == s.project
+						end
+					end
+					-- (Its own, gone from the list since: shown as it stands, not
+					-- some other one in its place.)
+					if s.project and not found then
+						table.insert(out, { value = s.project, label = ui.t("chat.where.project.missing"):get(), warn = true, disabled = true })
+					end
+					return out
+				end,
+				device = function(): string?
+					local s = open()
+					return if s then device_of(s) else nil
+				end,
+				project = function(): string?
+					local s = open()
+					return if s then s.project else nil
+				end,
+				to = function(place: { device: string?, project: string? })
+					local s = open()
+					if not s then
+						return
+					end
+					local from = s.id
+					local dev = place.device or device_of(s)
+					local project = if place.device then (s.project or "none") else place.project
+					route.new_chat(project, dev)
+					shared.mention_chat(from, "")
+					if shared.peek_text_of("") == "" then
+						shared.set_draft_of("", "text", "Carry on from this chat: read it and pick up where it left off.")
+					end
+				end,
+			},
 			-- (Only ever the person's: the engine takes it from this app alone.)
 			on_reach = function(r: string)
 				local s = open()
@@ -1691,12 +1839,17 @@ local function Composer(): Node
 				return nil, nil
 			end
 			local bx, bw, by, fx, fw, fy = box.x, box.width, box.y, field.x, field.width, field.y
-			-- (Nor in a draft's box too narrow for the placeholder and it
-			-- both: it would lie over the placeholder's words.)
-			if not (bx and bw and by and fx and fw and fy) or fw < 320 then
+			local height = field.height
+			if not (bx and bw and by and fx and fw and fy and height) then
 				return nil, nil
 			end
-			return bx + bw - (fx + fw), fy - by
+			-- On one line the field already stops 8pt before Send. Leave
+			-- another 8pt for the hint. Expanded, Send sits on its own row.
+			local gap = if height < ComposerLayout.TEXT_MIN_VIEWPORT then (ui.theme.get("space.2") :: number?) or 8 else 0
+			if fw - gap < 320 then
+				return nil, nil
+			end
+			return bx + bw - (fx + fw) + gap, fy - by
 		end
 		return ui.show(function(): boolean
 			-- (Nor over a question, an approval or dictation in its place.)
@@ -1989,9 +2142,8 @@ local function Composer(): Node
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, focus_hint()),
 				-- Slate: on a new chat, Zeron's mark and name over the box's top-left
-				-- corner, on its edge (as Devin signs its own), over a soft dark
-				-- halo of themselves (their own shapes, blurred) so they read over
-				-- the wallpaper's bright snow.
+				-- corner. Only wallpaper needs a halo. Use the window colour
+				-- so dark lettering stays crisp on light backgrounds too.
 				ui.show(function(): boolean
 					return new_chat() and not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, ui.div {
@@ -2010,9 +2162,11 @@ local function Composer(): Node
 							gap = 9,
 							items = "center",
 							blur = 6,
-							opacity = 0.85,
-							ds.Icon { name = "zeron-logo", size = 24, color = "#000000" },
-							ui.text { "Zeron", text_size = "$font.size.xl", weight = 600, color = "#000000" },
+							opacity = function(): number
+								return if art.showing:get() then 0.85 else 0
+							end,
+							ds.Icon { name = "zeron-logo", size = 24, color = "$zeron.window" },
+							ui.text { "Zeron", text_size = "$font.size.xl", weight = "$font.weight.semibold", color = "$zeron.window" },
 						},
 						ui.row {
 							gap = 9,

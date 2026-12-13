@@ -19,9 +19,13 @@ local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
+local Pulls = require("@app/screens/shell/plugin_links")
+local Related = require("@app/screens/shell/related_chats")
+Pulls.follow(sessions.now)
 
 export type Props = {
 	collapsed: State<boolean>,
+	pick_group_project: ((name: string, choose: (string) -> boolean) -> ())?,
 	limit: (() -> number)?,
 	direct: (() -> boolean)?,
 	island: boolean?,
@@ -443,11 +447,15 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			continue
 		end
 		local on_shelf = activity.shelf(c, status)
+		local prs = Pulls.list(c.id)
 		local rank = if act then activity.rank(c, on_shelf) else nil
 		table.insert(group.sessions, kept({
 			id = c.id,
 			title = c.title,
 			status = status :: any,
+			linked_pr = prs[1],
+			other_prs = math.max(0, #prs - 1),
+			hide_auto_pr = #prs > 0 or Pulls.suppress(c.id),
 			-- A child asking for input can mask its parent's running status.
 			busy = c.status == "working" or c.status == "waiting" or c.status == "connecting",
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
@@ -925,6 +933,45 @@ M.account = {
 
 
 M.options = shared
+
+function M.create_group(name: string)
+	local p = plain(shared.places:peek())
+	local id = `section-{os.time()}-{math.random(1, 1e6)}`
+	table.insert(p.sections, 1, { id = id, name = name, sessions = {} })
+	shared.places:set(p)
+	if view.collapsed:peek() or not fit.current:peek().sidebar then
+		fit.toggle_sidebar()
+	end
+	shared.offset:set(0)
+	if route.current:peek().name == "settings" or not fit.current:peek().sidebar then
+		ds.toast.show { title = `Created group “{name}”`, tone = "success" }
+	end
+end
+
+local function reveal_project(project: string?)
+	local filter = only_project()
+	local of = groups:peek().of
+	if filter and (not project or of[filter] ~= of[project]) then
+		shared.project:set(nil)
+	end
+end
+
+-- The group can be renamed or removed while the host creates the chat.
+-- Use its stable id and the latest membership, never a saved section list.
+function M.place_new_chat(group: string, id: string, project: string?)
+	for _, sec in shared.places:peek().sections do
+		if sec.id == group then
+			reveal_project(project)
+			if shared.folded:peek()[group] then
+				local folded = table.clone(shared.folded:peek())
+				folded[group] = nil
+				shared.folded:set(folded)
+			end
+			put({ id }, group)
+			return
+		end
+	end
+end
 local sidebar_view = ui.shared("sidebar.view", {} :: { [string]: any })
 ui.effect(function()
 	local v = shared.organize:get()
@@ -1205,6 +1252,66 @@ local function ask_delete(ids: { string })
 	end
 end
 
+local pr_open = ui.state("slate_link_pr_open", false)
+local pr_chat = ui.state("slate_link_pr_chat", nil :: string?)
+local pr_input = ui.state("slate_link_pr_input", "")
+
+local function pr_dialog(): Node
+	local function repo(): string?
+		local id = pr_chat:get()
+		local c = if id then chat(id) else nil
+		return if c then Pulls.repository(c.project) else nil
+	end
+	local match = Pulls.search(function()
+		if not pr_open:get() then
+			return nil, nil, nil
+		end
+		return Pulls.reference(pr_input:get(), repo()), pr_chat:get(), nil
+	end)
+	return ds.Dialog {
+		open = pr_open,
+		title = "Link pull request",
+		size = "sm",
+		body = function(): string
+			local found, pending = match()
+			if found then
+				return `#{found.number} · {found.title}`
+			elseif pending then
+				return "Checking GitHub…"
+			elseif Pulls.reference(pr_input:get(), repo()) then
+				return "Couldn’t verify this pull request. Check the number and your GitHub access."
+			end
+			local name = repo()
+			return if name then `Enter a PR number for {name} or paste a GitHub pull request URL.` else "Paste a GitHub pull request URL."
+		end,
+		confirm = {
+			label = "Link",
+			disabled = function(): boolean
+				return match() == nil
+			end,
+			on_click = function()
+				local id = pr_chat:peek()
+				local pr = match()
+				local wanted = Pulls.reference(pr_input:peek(), repo())
+				if id and pr and wanted and pr.url == wanted.url then
+					Pulls.link(id, pr)
+					pr_open:set(false)
+				end
+			end,
+		},
+		ds.TextField {
+			id = "thread-pr-input",
+			value = pr_input,
+			label = "Pull request",
+			placeholder = function(): string
+				return if repo() then "#123 or GitHub URL" else "https://github.com/owner/repo/pull/123"
+			end,
+			select_on_focus = true,
+			w_full = true,
+		},
+	}
+end
+
 local function menu_of(wanted: { string }): { any }?
 	local ids: { string } = {}
 	local chats: { sessions.Chat } = {}
@@ -1222,6 +1329,21 @@ local function menu_of(wanted: { string }): { any }?
 	end
 	local one = if #ids == 1 then chats[1] else nil
 	local side = one ~= nil and is_side(one.id)
+	local links = if one then Pulls.list(one.id) else {}
+	local related = {}
+	if #links > 1 then
+		for _, pr in links do
+			local repo = string.match(pr.url, "github%.com/([^/]+/[^/]+)/") or ""
+			table.insert(related, {
+				label = `{repo}#{pr.number}`,
+				icon = "pull-request",
+				submenu = {
+					{ label = `Open PR #{pr.number}`, icon = "arrow-up-right", on_select = function() Pulls.open(ids[1], pr) end },
+					{ label = `Unlink PR #{pr.number}`, icon = "close", on_select = function() Pulls.unlink(ids[1], pr) end },
+				},
+			})
+		end
+	end
 	local pinned = all_in(ids, shared.places:peek().pinned)
 	local all: { any } = {
 		one ~= nil and {
@@ -1243,6 +1365,35 @@ local function menu_of(wanted: { string }): { any }?
 			label = locale.s("common.copy"),
 			icon = "copy",
 			submenu = copies_menu(one),
+		},
+		one ~= nil and not side and Related.entry(one.id),
+		one ~= nil and #links == 1 and {
+			label = `Open PR #{links[1].number}`,
+			icon = "pull-request",
+			on_select = function()
+				Pulls.open(ids[1], links[1])
+			end,
+		},
+		one ~= nil and #links > 1 and {
+			label = `Pull requests ({#links})`,
+			icon = "pull-request",
+			submenu = related,
+		},
+		one ~= nil and {
+			label = if #links > 0 then "Link another pull request…" else "Link pull request…",
+			icon = if #links > 0 then "plus" else "pull-request",
+			on_select = function()
+				pr_chat:set(ids[1])
+				pr_input:set("")
+				pr_open:set(true)
+			end,
+		},
+		one ~= nil and #links == 1 and {
+			label = `Unlink PR #{links[1].number}`,
+			icon = "close",
+			on_select = function()
+				Pulls.unlink(ids[1], links[1])
+			end,
 		},
 		not side and not activity.on:peek() and {
 			label = locale.s("shell.sidebar.menu.move_to"),
@@ -1582,6 +1733,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		M.card:set(nil)
 	end
 	local card = not props.island and props.card ~= false
+	local pick = props.pick_group_project
 	local bar = ds.Sidebar {
 		compact = shared.compact,
 		organize = shared.organize :: any,
@@ -1612,10 +1764,37 @@ M.Sidebar = ui.component(function(props: Props): Node
 		user = user,
 		top = props.top,
 		card = card,
+		on_new_in_group = if pick then function(group: string, name: string, reveal: () -> ())
+			pick(name, function(project: string)
+				-- The folder might have been removed while the picker was open.
+				for _, sec in shared.places:peek().sections do
+					if sec.id == group then
+						reveal()
+						reveal_project(project)
+						route.new_chat(project, nil, group)
+						return true
+					end
+				end
+				return false
+			end)
+		end else nil,
 		on_new = function(project: string?, device: string?)
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
 		on_archive = M.archive,
+		on_pr = Pulls.open,
+		related = Related.button,
+		pr_choices = function(id: string): { any }
+			local entries = {}
+			for _, pr in Pulls.list(id) do
+				table.insert(entries, {
+					label = `#{pr.number}  {pr.title or pr.url}`,
+					icon = if pr.state == "merged" then "git-merge" elseif pr.state == "closed" then "pull-request-closed" elseif pr.state == "draft" then "pull-request-draft" else "pull-request",
+					on_select = function() Pulls.open(id, pr) end,
+				})
+			end
+			return entries
+		end,
 		archived = shelf,
 		known = function(): { ds.SidebarProject }
 			return groups:get().list
@@ -1700,6 +1879,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 	end
 	table.insert(holder, bar)
 	table.insert(holder, rename_dialog())
+	table.insert(holder, pr_dialog())
 	table.insert(holder, delete_dialog())
 	table.insert(holder, sleep_dialog())
 	table.insert(holder, project_dialogs())

@@ -89,8 +89,19 @@ return function(): Node
 	local picked = ui.state("shell_new_chat_in_recent", {} :: { string })
 	-- (The order as it opened, so rows hold still while it's open.)
 	local rank: { [string]: number } = {}
-	local function start_in(project: string)
-		route.new_chat(project)
+	-- A folder is only a destination once the user chooses a project.
+	-- Capture the choice per palette opening so Escape leaves the draft alone.
+	type Destination = { name: string, choose: (string) -> boolean }
+	local destination: Destination? = nil
+	ui.effect(function()
+		if not picking:get() then destination = nil end
+	end)
+	local function start_in(project: string, choose: ((string) -> boolean)?)
+		if choose then
+			if not choose(project) then return end
+		else
+			route.new_chat(project)
+		end
 		-- (After the palette lets go of the keys; also when the page shown
 		-- is that project's new chat already.)
 		ui.after(0, function()
@@ -131,6 +142,7 @@ return function(): Node
 		end
 	end
 	local function project_items(): { any }
+		local choose = if destination then destination.choose else nil
 		local list = table.clone(sessions.projects:get())
 		local placed: { [string]: number } = {}
 		for i, p in list do
@@ -159,7 +171,7 @@ return function(): Node
 				keywords = p.path,
 				verb = locale.s("shell.palette.start"),
 				run = function()
-					start_in(id)
+					start_in(id, choose)
 				end,
 			})
 		end
@@ -170,7 +182,7 @@ return function(): Node
 			icon = "chat-round-line",
 			verb = locale.s("shell.palette.start"),
 			run = function()
-				start_in("none")
+				start_in("none", choose)
 			end,
 		})
 		return out
@@ -178,6 +190,13 @@ return function(): Node
 	local projects_page = setmetatable({ id = "new-chat-in", items = project_items }, {
 		__index = function(_, field: string): any
 			if field == "title" then
+				if destination then
+					-- Leave room for the search field even with long folder names.
+					local name = destination.name
+					local cut = utf8.offset(name, 21)
+					if cut and cut <= #name then name = string.sub(name, 1, cut - 1) .. "…" end
+					return locale.s("ds.sidebar.new_chat_in", { name = name })
+				end
 				return locale.s("shell.palette.new_chat_in")
 			elseif field == "placeholder" then
 				return locale.s("shell.palette.search_projects")
@@ -187,7 +206,7 @@ return function(): Node
 			return nil
 		end,
 	}) :: any
-	runs["shell.new_chat_in_project"] = function()
+	local function open_projects(target: Destination?)
 		-- (Open, it closes anywhere.)
 		if picking:peek() then
 			picking:set(false)
@@ -201,9 +220,16 @@ return function(): Node
 			add.shown:set(false)
 		end
 		view.palette:set(false)
+		destination = target
 		rank_projects()
 		picked:set({})
 		picking:set(true)
+	end
+	runs["shell.new_chat_in_project"] = function()
+		open_projects(nil)
+	end
+	local function pick_group_project(name: string, choose: (string) -> boolean)
+		open_projects({ name = name, choose = choose })
 	end
 	-- (New project opened from anywhere, the composer's menu or a lane's
 	-- too, closes it: one dialog at a time.)
@@ -300,6 +326,33 @@ return function(): Node
 	end
 	runs["shell.toggle_files_tab"] = panel_call("toggle_files")
 	runs["shell.toggle_terminal"] = panel_call("toggle_terminal")
+	-- Keep the naming dialog outside the sidebar so it works on Settings
+	-- and with the sidebar hidden. Only commit a section on confirmation.
+	local creating_group = ui.state("slate_new_group_open", false)
+	local group_name = ui.state("slate_new_group_name", "")
+	local function trimmed_group_name(): string
+		return string.match(group_name:get(), "^%s*(.-)%s*$") or ""
+	end
+	runs["shell.new_group"] = function()
+		if creating_group:peek() then return end
+		view.palette:set(false)
+		picking:set(false)
+		group_name:set("")
+		creating_group:set(true)
+	end
+	runs["shell.group_picker"] = function()
+		if route.current:peek().name ~= "home" or route.needs_project:peek() or #sessions.places:peek().sections == 0 then
+			return
+		end
+		local add: any = boundary.load("@app/screens/shell/add_project")
+		if view.palette:peek() or picking:peek() or (add and add.shown:peek()) then
+			return
+		end
+		local shared: any = boundary.load("@app/screens/chat/shared")
+		if shared and shared.open_group then
+			shared.open_group:add(1)
+		end
+	end
 	runs["shell.model_picker"] = function()
 		-- (A side chat with the keyboard: its own.)
 		local panel: any = boundary.load("@app/screens/panel")
@@ -541,7 +594,14 @@ return function(): Node
 				min_h = 0,
 				w_full = true,
 				boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
-					return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = TITLE_H, card = false }
+					return Sidebar {
+						collapsed = collapsed :: any,
+						pick_group_project = pick_group_project,
+						limit = sidebar_limit,
+						direct = sidebar_direct,
+						top = TITLE_H,
+						card = false,
+					}
 				end),
 				boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
 					return Page { files = files, width = window_w }
@@ -554,7 +614,7 @@ return function(): Node
 					left = ds.island.metrics().inset,
 					bottom = ds.island.metrics().inset,
 					boundary.screen(boundary.named("shell.boundary.screen.rail"), "@app/screens/shell/sidebar", function(Sidebar): Node
-						return Sidebar { collapsed = collapsed :: any, island = true }
+						return Sidebar { collapsed = collapsed :: any, pick_group_project = pick_group_project, island = true }
 					end, { pass = true }),
 				}
 				else nil,
@@ -697,6 +757,33 @@ return function(): Node
 				end),
 			}
 		),
+		ds.Dialog {
+			open = creating_group,
+			title = "New group",
+			size = "sm",
+			confirm = {
+				label = "Create group",
+				disabled = function(): boolean
+					local length = utf8.len(trimmed_group_name()) or 0
+					return length == 0 or length > 120 or sessions.now:get().state ~= "ready"
+				end,
+				on_click = function()
+					local sidebar = boundary.load("@app/screens/shell/sidebar")
+					if sidebar then sidebar.create_group(trimmed_group_name()) end
+				end,
+			},
+			ds.TextField {
+				value = group_name,
+				name = "Group name",
+				placeholder = "Group name",
+				icon = "folder",
+				autofocus = true,
+				w_full = true,
+				error = function(): string?
+					return if (utf8.len(trimmed_group_name()) or 0) > 120 then "Use 120 characters or fewer" else nil
+				end,
+			},
+		},
 		ds.toast.Host {},
 		MenuAt.Host {},
 		boundary.screen(boundary.named("shell.boundary.screen.update_watch"), "@app/screens/engine/update", function(update): Node

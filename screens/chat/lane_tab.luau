@@ -10,6 +10,7 @@
 --   LaneTab { tab = { id, kind = "side_chat" | "subagent", chat, title } }
 
 local ds = require("@ds")
+local Pulls = require("@app/screens/shell/plugin_links")
 local Dictation = require("@app/screens/chat/dictation")
 local T = require("@ds/transcript")
 local lanes = require("@app/screens/chat/lanes")
@@ -630,6 +631,10 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	end
 	local completions = Completions.bind {
 		key = `chat_lane_{chat}`,
+		project = function(): string?
+			local s = session:get()
+			return if unsent() then project:get() elseif s then s.project else nil
+		end,
 		text = draft,
 		agent = function(): string?
 			return Completions.agent_of(model:get(), if unsent() then nil else session:get())
@@ -865,7 +870,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			end
 			if queued then
 				req.session, req.text = chat, prompt
-				store.send(req :: any):after(function() end, failed)
+				store.send(req :: any):after(function() Pulls.sent(chat, said_atoms) end, failed)
 				return
 			end
 			local mid = store.new_id()
@@ -895,7 +900,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 				req.session, req.text = chat, prompt
 				sent = store.send(req :: any)
 			end
-			sent:after(function() end, failed)
+			sent:after(function() Pulls.sent(chat, said_atoms) end, failed)
 		end,
 		on_stop = function()
 			store.interrupt(chat)
@@ -1068,6 +1073,10 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 	local slot, chat = tab.id, tab.chat
 	local data = tab.data or {}
 	local view = lanes.view(slot)
+	require("@app/screens/chat/pr_activity").observe(function()
+		local s = view.session:get()
+		return if s and s.id == chat then s else nil
+	end, view.messages)
 	-- Files, and the files pane's, carried over it, dropped anywhere on it, as
 	-- on the chat page: chips on its own draft (a sidebar chat, mentioned), its
 	-- composer taking the keys.
