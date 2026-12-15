@@ -1,8 +1,8 @@
 {
   "author": "vipin",
-  "description": "Zeron v2's layout in a calm slate palette: a clean one-grid sidebar, faint full-width highlights, and the Himalaya at night as its wallpaper.",
+  "description": "Zeron v2’s layout in a calm slate palette with a compact sidebar and a choice of Black Sand or Himalaya for new chats.",
   "id": "slate",
   "name": "Slate",
-  "version": "1.1.2",
-  "zeron_version": "0.3.31"
+  "version": "1.2.0",
+  "zeron_version": "0.3.32"
 }

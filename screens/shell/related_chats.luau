@@ -5,12 +5,15 @@ local route = require("@app/screens/shell/route")
 local view = require("@app/screens/shell/view")
 local lanes = require("@app/screens/chat/lanes")
 local store = require("@app/screens/chat/store")
+local Pulls = require("@app/screens/shell/plugin_links")
+local resolution = require("@app/screens/panel/resolution")
 local panel = require("@app/screens/panel/state")
 local seen = require("@app/screens/panel/lanes_seen")
 local Menu = require("@ds/menu")
 local Icon = require("@ds/icon")
 local FadeText = require("@ds/fade_text")
 local SessionRow = require("@ds/session_row")
+local PanelHome = require("@ds/panel_home")
 local status = require("@ds/status")
 local locale = require("@ds/locale")
 local control = require("@ds/control")
@@ -18,9 +21,10 @@ local control = require("@ds/control")
 local M = {}
 local asks = ui.shared("chat.asks", {} :: { [string]: string })
 local LABEL = "Related chats"
+local SECTIONS = { "More agents", "Completed", "Archived" }
 type Child = {
 	key: string, id: string, title: string, at: number?, device: string?,
-	kind: status.Kind?, agent: boolean, summary: boolean?, heading: boolean?, divider: boolean?,
+	bucket: string?, toggle: string?, count: number?, pull: Pulls.Pull?, kind: status.Kind?, agent: boolean, summary: boolean?, heading: boolean?, divider: boolean?,
 }
 local function parent(id: string): sessions.Chat?
 	for _, c in sessions.now:get().chats do
@@ -42,7 +46,16 @@ local function kind(id: string, state: string?, at: number?): status.Kind?
 	return if state and status.KINDS[state :: any] then state :: status.Kind else nil
 end
 
-local function list(id: string): { Child }
+local function outcome(id: string, c: any, k: status.Kind?): (status.Kind?, string?)
+	local r = resolution.result(id, c)
+	if not r then return k, nil end
+	if r.resolved then
+		return nil, if r.archived then "Archived" elseif resolution.collapse:get() then "Completed" else nil
+	end
+	return if r.status == "failed" then "failed" elseif not r.reviewed then "done" else nil, nil
+end
+
+local function list(id: string, expanded: { [string]: boolean }?): { Child }
 	local p = parent(id)
 	local rows: { Child } = {}
 	if not p then return rows end
@@ -59,17 +72,19 @@ local function list(id: string): { Child }
 				if d.id == c.device then device = d.name; break end
 			end
 		end
+		local icon, bucket = outcome(id, c, kind(c.id, state, c.updated))
 		table.insert(rows, {
 			key = `chat:{c.id}`, id = c.id, title = c.title, at = at, device = device,
-			agent = agent, kind = kind(c.id, state, at),
+			agent = agent, kind = icon, bucket = bucket,
 		})
 	end
 	-- Native agents are published for the loaded transcript only.
 	local native = if loaded(id) then lanes.subagents() else {}
 	for _, a in native do
+		local icon, bucket = outcome(id, a, kind(a.ref, a.status, a.at))
 		table.insert(rows, {
 			key = `native:{a.ref}`, id = a.ref, title = a.title, at = a.at,
-			agent = true, kind = kind(a.ref, a.status, a.at),
+			agent = true, kind = icon, bucket = bucket,
 		})
 	end
 	if #native == 0 and (p.running_subagents or 0) > 0 then
@@ -84,14 +99,54 @@ local function list(id: string): { Child }
 		if a.at ~= b.at then return (a.at or 0) > (b.at or 0) end
 		return a.key < b.key
 	end)
+	-- Count agents before adding PR rows. Keep a child's links with it
+	-- and leave ordinary side chats and the native summary separate.
+	local agents = 0
+	for _, row in rows do
+		if row.agent and not row.summary and not row.bucket then
+			agents += 1
+			if agents > PanelHome.LANE_FIRST then row.bucket = "More agents" end
+		end
+	end
+	if expanded then
+		local visible, buckets = {}, { ["More agents"] = {}, Completed = {}, Archived = {} }
+		for _, row in rows do table.insert(if row.bucket then buckets[row.bucket] else visible, row) end
+		for _, label in SECTIONS do
+			local children = buckets[label]
+			if #children == 0 then continue end
+			table.insert(visible, { id = label, key = `fold:{label}`, agent = true, toggle = label, count = #children, title = `{label} ({#children})` })
+			if expanded[label] then
+				for _, row in children do table.insert(visible, row) end
+			end
+		end
+		rows = visible
+	end
+	local entries: { Child } = {}
 	for i, row in rows do
 		row.divider = i > 1 and rows[i-1].agent ~= row.agent
 		row.heading = i == 1 or row.divider
+		table.insert(entries, row)
+		if row.key == `chat:{row.id}` then
+			for _, pr in Pulls.list(row.id) do
+				local repo = string.match(pr.url, "^https://github%.com/([^/]+/[^/]+)/pull/")
+				if repo then
+					table.insert(entries, {
+						key = `pr:{row.id}:{pr.url}`, id = row.id, agent = row.agent,
+						title = `{repo}#{pr.number}`, pull = pr, bucket = row.bucket,
+					})
+				end
+			end
+		end
 	end
-	return rows
+	return entries
 end
 
-local function open_child(id: string, key: string)
+local function select_row(id: string, row: Child)
+	if row.pull then
+		Pulls.open(row.id, row.pull, id)
+		return
+	end
+	local key = row.key
 	-- A result can arrive or a chat be archived while the menu is open.
 	local valid = false
 	for _, row in list(id) do
@@ -133,20 +188,29 @@ end
 function M.entry(id: string): any
 	local entries = {}
 	local section: boolean? = nil
+	local buckets = { ["More agents"] = {}, Completed = {}, Archived = {} }
+	local count = { ["More agents"] = 0, Completed = 0, Archived = 0 }
 	for _, row in list(id) do
 		if section ~= row.agent then
 			section = row.agent
 			table.insert(entries, { heading = heading(row.agent) })
 		end
-		table.insert(entries, {
-			label = row.title, icon = if row.agent then "bot" else "side-chat",
-			on_select = function() open_child(id, row.key) end,
+		if row.bucket and not row.pull then count[row.bucket] += 1 end
+		table.insert(if row.bucket then buckets[row.bucket] else entries, {
+			label = row.title, icon = if row.pull then "pull-request" elseif row.agent then "bot" else "side-chat",
+			on_select = function() select_row(id, row) end,
 		})
+	end
+	for _, label in SECTIONS do
+		if count[label] > 0 then
+			table.insert(entries, { label = `{label} ({count[label]})`, icon = if label == "More agents" then "bot" else "check-circle", submenu = buckets[label] })
+		end
 	end
 	return if #entries > 0 then { label = LABEL, icon = "side-chat", submenu = entries } else nil
 end
 
 local function corner(row: Child): Node
+	if row.count then return SessionRow.hint(tostring(row.count)) end
 	local k = row.kind
 	if k then
 		local label = if k == "working" then "Running" elseif k == "input" or k == "approval" then "Needs you" else status.KINDS[k].label
@@ -163,14 +227,30 @@ local function corner(row: Child): Node
 end
 
 local function content(id: string, open: State<boolean>): Node
+	local expanded = ui.use_state({} :: { [string]: boolean })
 	local rows = ui.computed(function(): { Child }
-		return if open:get() then list(id) else {}
+		return if open:get() then list(id, expanded:get()) else {}
 	end)
 	ui.effect(function()
 		if open:get() and #rows:get() == 0 then open:set(false) end
 	end)
 	local function item(first: Child, _i: number, now: State<Child>): Node
 		local function current(): Child return now:get() end
+		if first.pull then
+			return ui.menu_item(Menu.look {
+				label = first.title,
+				on_click = function()
+					local row = current()
+					open:set(false)
+					select_row(id, row)
+				end,
+				ui.div { w = "$zeron.menu.glyph.box", shrink = 0 },
+				ui.div { color = "$text.secondary", Icon { name = "pull-request", size = 13 } },
+				FadeText {
+					first.title, grow = 1, min_w = 0, color = "$text.secondary", text_size = "$font.size.sm",
+				},
+			})
+		end
 		return ui.column {
 			w_full = true,
 			ui.show(function(): boolean return current().heading == true end, ui.column {
@@ -180,21 +260,31 @@ local function content(id: string, open: State<boolean>): Node
 			}),
 			ui.menu_item(Menu.look {
 				label = function() return current().title end,
+				keep_open = first.toggle ~= nil,
 				on_click = function()
+					local row = current()
+					if row.toggle then
+						expanded:set_key(row.toggle, not expanded:peek()[row.toggle])
+						return
+					end
 					open:set(false)
-					open_child(id, first.key)
+					select_row(id, row)
 				end,
-				Menu.glyph(function() return if current().agent then "bot" else "side-chat" end),
+				Menu.glyph(function()
+					local label = current().toggle
+					if label then return if expanded:get()[label] then "alt-arrow-down" else "alt-arrow-right" end
+					return if current().agent then "bot" else "side-chat"
+				end),
 				FadeText {
 					function()
 						local c = current()
-						return if c.device then `{c.title} · {c.device}` else c.title
+						return c.toggle or (if c.device then `{c.title} · {c.device}` else c.title)
 					end,
 					grow = 1, min_w = 0, color = "$text.primary", text_size = "$font.size.md",
 				},
 				ui.presence(function(): string
 					local c = current()
-					return `{c.kind or ""}:{c.at or 0}`
+					return `{c.kind or ""}:{c.at or 0}:{c.count or 0}`
 				end, function() return corner(current()) end, { shrink = 0 }),
 			}),
 		}

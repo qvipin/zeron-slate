@@ -26,6 +26,7 @@ local T = require("@ds/transcript")
 local prefs = require("@app/screens/settings/prefs")
 local store = require("@app/screens/chat/store")
 local lanes = require("@app/screens/chat/lanes")
+local resolution = require("@app/screens/panel/resolution")
 local route = require("@app/screens/shell/route")
 local art = require("@app/screens/shell/art")
 local shared = require("@app/screens/chat/shared")
@@ -612,6 +613,7 @@ local function Composer(): Node
 		local id = session_id:get()
 		if shown and id and shown.id == id then
 			out = lanes.tasks(id)
+			local hidden = resolution.hidden_tasks(id)
 			-- Slate: the tray's Subagents are subagents of both kinds: a child
 			-- chat that's a side chat (`child_kind` "side", or none) isn't one,
 			-- even when an agent made it; it's on the panel home's Side chats.
@@ -622,7 +624,7 @@ local function Composer(): Node
 			local kept: { any } = {}
 			for _, t in out do
 				local child = lanes.child_of(t.id)
-				if not (child and kind_of[child] ~= "subagent") then
+				if not hidden[t.id] and not (child and kind_of[child] ~= "subagent") then
 					table.insert(kept, t)
 				end
 			end
@@ -746,6 +748,13 @@ local function Composer(): Node
 		end
 		return out
 	end)
+	local function send_error_key(e: any): string
+		local word = if type(e) == "table" then e.message elseif type(e) == "string" then e else nil
+		if word == "too_large" then
+			return "chat.composer.file_too_large"
+		end
+		return "chat.composer.didnt_send"
+	end
 	-- A held message sent: out of the hold, to the chat. Refused, it's back in
 	-- its place, marked so it doesn't only go again at once (and again): its
 	-- row's Send sends it, Edit takes its words back, and the composer says
@@ -755,11 +764,11 @@ local function Composer(): Node
 		if not e then
 			return
 		end
-		store.send(e.req :: any):after(function() end, function()
+		store.send(e.req :: any):after(function() end, function(err: any)
 			local back = table.clone(e)
 			back.refused = true
 			Held.add(chat, back)
-			own_notice:set { tone = "danger", key = "chat.composer.didnt_send", dismissable = true }
+			own_notice:set { tone = "danger", key = send_error_key(err), dismissable = true }
 		end)
 	end
 	-- The machine can take them now (a size picked, a fresh machine): what's
@@ -1004,6 +1013,33 @@ local function Composer(): Node
 		-- what follows names it.)
 		local words = Carried.settle(Invocations.encode(if pack.typed ~= "" then pack.typed else text), carried)
 		local text_out = Carried.text(words, pack)
+		-- The composer clears its field after on_send returns. A refusal
+		-- may arrive during that call or after the user opens another chat.
+		local function restore(key: string, err: any, creating: boolean?)
+			ui.after(0, function()
+				local active = shared.showing() == key
+				if active then
+					own_notice:set {
+						tone = "danger",
+						text = if creating then err else nil,
+						key = if creating then (if err then nil else "chat.composer.didnt_start") else send_error_key(err),
+						dismissable = true,
+					}
+				end
+				ui.batch(function()
+					if shared.peek_text_of(key) == "" then
+						local text = if #raw_atoms > 0 then raw_draft else text_out
+						if active then
+							ComposerAtoms.apply(shared.text, shared.atoms, text, raw_atoms)
+						else
+							shared.set_draft_of(key, "text", text)
+							shared.set_draft_of(key, "atoms", raw_atoms)
+						end
+					end
+					shared.restore_cargo_of(key, carried)
+				end)
+			end)
+		end
 		local id = session_id:peek()
 		own_notice:set(nil)
 		if id then
@@ -1052,12 +1088,7 @@ local function Composer(): Node
 						end
 					end
 				end, function(e: any)
-					own_notice:set { tone = "danger", key = "chat.composer.didnt_send", dismissable = true }
-					if shared.text:peek() == "" then
-						ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-					end
-					-- Its files too, before any added since.
-					shared.restore_cargo_of(id, carried)
+					restore(id, e)
 				end)
 			end
 			-- Its machine can't take it yet: kept, in the queue, till it can.
@@ -1137,10 +1168,7 @@ local function Composer(): Node
 		end
 		-- (`why`: what to say instead, a Cloud chat's reason in words.)
 		local failed = function(why: string?)
-			own_notice:set { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true }
-			if shared.text:peek() == "" then
-				ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-			end
+			restore("", why, true)
 		end
 		-- On Cloud, as the shipping app starts one: the chat opens at once
 		-- under the id it's made with, your message in it, sending, and its
@@ -1173,7 +1201,9 @@ local function Composer(): Node
 					reach:set(nil)
 					place_new(chat_id)
 					store.created(chat_id)
-					store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(_e: any) end)
+					store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(e: any)
+						restore(chat_id, e)
+					end)
 				end, function(e: any)
 					local why = if type(e) == "table" and type(e.message) == "string" and string.find(e.message, " ", 1, true)
 						then e.message
@@ -1247,7 +1277,9 @@ local function Composer(): Node
 				-- (Down with its prompt: the dock's one slide.)
 				slide_to = id
 				route.open_session(id)
-				store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(_e: any) end)
+				store.send(req):after(function() Pulls.sent(req.session :: string, raw_atoms) end, function(e: any)
+					restore(id, e)
+				end)
 			end, function(e: any)
 				-- (Never made: the agent started for it goes.)
 				if warmed then

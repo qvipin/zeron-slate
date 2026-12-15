@@ -13,7 +13,7 @@ local COMMON = string.format(
 // params[1]: the picture's grid (its pixels across, down: 0 for no
 //   picture) and where its overflow is cut (0 to 1, 0.5 centred).
 // params[2]: its zoom, the ink's least and most share, the recede.
-// params[3]: the push.
+// params[3]: the push, then the cool gray treatment for Black Sand.
 // The paper, by scheme (sRGB).
 const FX_PAPER_DARK=vec3<f32>(%.4f,%.4f,%.4f);
 const FX_PAPER_LIGHT=vec3<f32>(%.4f,%.4f,%.4f);
@@ -88,6 +88,14 @@ fn layer(input:LayerInput)->vec4<f32> {
  let fp=1./(g.z*max(input.scale,1.));
  let e=fx_effect(input,g,q,fp);
  let rgb=fx_srgb(mix(fx_lin(input.color.rgb),e,input.params[0].x));
+ // Map the final dithered luminance, keeping the sand neutral and
+ // reserving a faint blue tint for the brighter crests.
+ if input.params[3].y>.5 {
+  let luma=dot(rgb,vec3(.2126,.7152,.0722));
+  let night=vec3(.005)+pow(luma,1.32)*vec3(.32,.34,.365);
+  let day=vec3(.59,.60,.61)+luma*vec3(.33,.33,.33);
+  return vec4(select(night,day,input.params[0].z>.5),input.color.a*fx_alpha(input));
+ }
  return vec4(rgb,input.color.a*fx_alpha(input));
 }
 ]],
@@ -250,7 +258,7 @@ function M.shader(name: string): any
 	return made[name] or made.none
 end
 
-export type Grid = { w: number, h: number, x: number?, y: number?, zoom: number? }
+export type Grid = { w: number, h: number, x: number?, y: number?, zoom: number?, cool_gray: boolean? }
 export type Params = {
 	strength: number?,
 	threshold: number?,
@@ -275,7 +283,7 @@ function M.params(o: Params): { any }
 		{ o.strength or 1, o.threshold or 0, if o.light then 1 else 0, if o.faded == false then 0 else 1 },
 		{ gw, gh, if p then math.clamp(p.x or 0.5, 0, 1) else 0.5, if p then math.clamp(p.y or 0.5, 0, 1) else 0.5 },
 		{ if p then math.clamp(p.zoom or 1, 1, 4) else 1, M.FLOOR, M.MOST, M.RECEDE[scheme] },
-		{ M.PUSH[scheme], 0, 0, 0 },
+		{ M.PUSH[scheme], if p and p.cool_gray then 1 else 0, 0, 0 },
 	}
 end
 

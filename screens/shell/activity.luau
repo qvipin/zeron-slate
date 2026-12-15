@@ -5,6 +5,7 @@ local locale = require("@ds/locale")
 local toast = require("@ds/toast")
 local route = require("@app/screens/shell/route")
 
+local Earlier = require("@ds/earlier")
 local M = {}
 
 M.on = ui.persist("shell_sidebar_activity", true)
@@ -208,7 +209,7 @@ local function sweep()
 	local cutoff = t - days * 86400
 	for _, c in now_state.chats do
 		local st = c.status
-		local idle_since = math.max(c.updated or 0, came_back[c.id] or 0)
+		local idle_since = math.max(c.updated or 0, came_back[c.id] or 0, Earlier.restored:peek()[c.id] or 0)
 		if
 			not pinned[c.id]
 			and c.id ~= open

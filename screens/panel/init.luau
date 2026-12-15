@@ -541,9 +541,8 @@ end
 -- and room kept at its end for the title bar's panel toggle, which stands
 -- over it. What isn't a tab moves the window. The tabs look as the design
 -- system's (ds/tabs, its `pill` look at `sm`): each as wide as its label,
--- the chosen one on the flat selected wash; a long title fades at
--- LABEL_MAX. (Their end keeps a slot for ×, the unsaved dot and a side chat's
--- state. A PR tab shares its leading slot with the close button.)
+-- the chosen one on the flat selected wash. A PR tab shares its
+-- leading slot with the close button. Chat tabs allow a longer title.
 local CHIP_H = 28
 local LABEL_MAX = 160
 local SLOT = 20
@@ -670,6 +669,7 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	-- into that tab, so the plugin takes what it asks (Git's scope) again.
 	local opened = if type(tab.data) == "table" then tab.data.opened else nil
 	local found: string? = nil
+	local source_changed = false
 	for _, t in state.of(k).tabs do
 		if t.kind == "plugin" and t.plugin == tab.plugin and t.plugin_kind == tab.kind then
 			local there = if type(t.data) == "table" then t.data else {}
@@ -682,12 +682,16 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 				else t.title == tab.title or (address ~= nil and there.url == address)
 			if same then
 				found = t.id
+				-- Different children may link the same URL. Reuse the tab,
+				-- but let the plugin act on the most recent source.
+				source_changed = tab.kind == "github-pr" and address ~= nil
+					and tab.data.session ~= nil and there.session ~= tab.data.session
 			end
 		end
 	end
 	-- (Slate: its data, the tab's own with the request's over it, written as
 	-- screens/panel/state's `set_url` writes a tab.)
-	if found and opened ~= nil then
+	if found and (opened ~= nil or source_changed) then
 		local was = state.sessions:peek()[k]
 		if was then
 			local s = { tabs = table.clone(was.tabs), active = was.active, visited = table.clone(was.visited) }
@@ -1128,8 +1132,11 @@ M.Panel = ui.component(function(props: Props): Node
 				Icon { name = "close", size = 12 },
 			}
 		end
+		-- Use the same label gap as PRs. Keep close on the right of
+		-- a chat so its project icon stays available during a drag.
+		local lane = tab.kind == "side_chat" or tab.kind == "subagent"
 		local inset = if pr then "$space.2" else ui.raw(CHIP_INSET, "the tab's inset")
-		local gap = if pr then "$space.1" else "$zeron.space.tight"
+		local gap = if pr or lane then "$space.1" else "$zeron.space.tight"
 		chip_faces[id] = function(): Node
 			return ui.row {
 				grow = 1,
@@ -1142,7 +1149,7 @@ M.Panel = ui.component(function(props: Props): Node
 				make_tile(),
 				FadeText {
 					title,
-					max_w = LABEL_MAX,
+					max_w = if lane then LABEL_MAX + 10 else LABEL_MAX,
 					min_w = 0,
 					grow = 1,
 					text_size = "$font.size.sm",
@@ -1214,7 +1221,7 @@ M.Panel = ui.component(function(props: Props): Node
 					else { panel = id },
 				role = "tab",
 				label = title,
-				tooltip = if pr then pr_hint() else nil,
+				tooltip = if pr then pr_hint() elseif lane then ui.text { title, literal = true, text_size = "$font.size.sm" } else nil,
 				selected = is_active,
 				h = CHIP_H,
 				shrink = 0,
@@ -1302,7 +1309,7 @@ M.Panel = ui.component(function(props: Props): Node
 				if pr then ui.show(hovered, close_button, make_tile) else make_tile(),
 				FadeText {
 					title,
-					max_w = LABEL_MAX,
+					max_w = if lane then LABEL_MAX + 10 else LABEL_MAX,
 					min_w = 0,
 					text_size = "$font.size.sm",
 					weight = "$font.weight.medium",

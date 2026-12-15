@@ -49,6 +49,7 @@ local api = require("@app/screens/panel/home_api")
 local Previews = require("@app/screens/panel/previews")
 -- Which finished lanes you've seen (their tabs in front).
 local lanes_seen = require("@app/screens/panel/lanes_seen")
+local resolution = require("@app/screens/panel/resolution")
 
 local M = {}
 
@@ -863,21 +864,14 @@ local function kind_of(s: string?): string?
 	local k = if s == "running" then "working" else s
 	return if k and status.KINDS[k :: any] then k else nil
 end
--- Slate: at work or needing you: the cap never hides them (and the part's
--- title counts them running, all but a plan waiting on you). A finished
--- lane not yet seen is neither: it counts against the cap, as T3 Code's
--- finished agents do.
+-- The running count includes agents waiting on a response or other work.
 local AT_WORK = { working = true, waiting = true, connecting = true, input = true, approval = true, plan = true }
 
--- Slate: a part of the session's side chats or subagents, as T3 Code's
--- thread details list a thread's relations (ThreadRelationshipsControl):
--- its title (" · N running" while any are at work), folding, its "…"
--- under the pointer; then one row each, all alike: the agent's mark, the
--- title, the corner. No project, no tree, no second line. Those needing
--- you first, then those at work, then newest (Synara's order), those
--- at work or asking always shown and the first five others, then "Show N
--- more" (Synara's dock: the active always, the finished capped).
+-- Side chats keep their live rows. Subagents have a bounded preview,
+-- including during bursts of starts and finishes. The full list stays
+-- available without changing the read or resolution state of any agent.
 type LanesPart = {
+	agents: boolean?,
 	id: string,
 	list: string,
 	label: string,
@@ -925,14 +919,26 @@ local function lanes_part(p: LanesPart): Node
 	-- never drops out from under the eye. Until the part folds, or the home
 	-- is built again.)
 	local kept: { [string]: boolean } = {}
+	local expanded = {
+		["More agents"] = ui.use_state(false),
+		Completed = ui.use_state(false),
+		Archived = ui.use_state(false),
+	}
 	local shown = ui.computed(function(): { rows: { any }, hidden: number }
 		local rows, hidden, others = {}, 0, 0
 		local whole = p.whole()
 		if not p.open() then
 			table.clear(kept)
 		end
+		local more, completed, archived = {}, {}, {}
 		for _, l in ordered:get() do
-			if l.status and AT_WORK[l.status] then
+			if l.result and l.result.archived then
+				table.insert(archived, l)
+			elseif l.result and l.result.resolved and resolution.collapse:get() then
+				table.insert(completed, l)
+			elseif p.agents then
+				table.insert(if #rows < PanelHome.LANE_FIRST then rows else more, l)
+			elseif l.status and AT_WORK[l.status] then
 				kept[l.id] = true
 				table.insert(rows, l)
 			elseif kept[l.id] then
@@ -947,11 +953,47 @@ local function lanes_part(p: LanesPart): Node
 				end
 			end
 		end
+		local function section(label: string, items: { any })
+			if #items == 0 then return end
+			local requests = 0
+			if label == "More agents" then
+				for _, l in items do
+					if l.status == "approval" or l.status == "input" or l.status == "plan" then
+						requests += 1
+					end
+				end
+			end
+			local title = if requests > 0 then `{label} · {requests} need{if requests == 1 then "s" else ""} you` else label
+			table.insert(rows, {
+				id = `section:{label}`, section = label, title = title, count = #items,
+				label = `{title} ({#items})`,
+			})
+			if expanded[label]:get() then
+				for _, row in items do table.insert(rows, row) end
+			end
+		end
+		section("More agents", more)
+		section("Completed", completed)
+		section("Archived", archived)
 		return { rows = rows, hidden = hidden }
 	end)
 	local rows = ui.computed(function(): { any }
 		return shown:get().rows
 	end)
+	-- A new batch starts folded even if the last batch was expanded.
+	if p.agents then
+		ui.effect(function()
+			local present = {}
+			if p.open() then
+				for _, row in rows:get() do
+					if row.section then present[row.section] = true end
+				end
+			end
+			for label, toggle in expanded do
+				if not present[label] and toggle:peek() then toggle:set(false) end
+			end
+		end)
+	end
 	local function paged(): boolean
 		return shown:get().hidden > 0
 	end
@@ -988,6 +1030,30 @@ local function lanes_part(p: LanesPart): Node
 	end
 
 	local function row(first: any, _i: State<number>, now: State<any>): Node
+		if first.section then
+			local toggle = expanded[first.section]
+			-- Reuse the lane's icon slot, title origin and time inset.
+			return ui.div {
+				w_full = true, h = PanelHome.LANE_H,
+				SessionRow.Frame {
+					class = "panel-home-disclosure",
+					name = function() return now:get().label end,
+					on_click = function() toggle:set(not toggle:peek()) end,
+					lead = Icon {
+						name = function() return if toggle:get() then "alt-arrow-down" else "alt-arrow-right" end,
+						size = 14,
+					},
+					words = SessionRow.line(
+						FadeText {
+							function() return now:get().title end,
+							grow = 1, min_w = 0, color = "$text.secondary", text_size = "$font.size.md",
+							weight = "$font.weight.regular",
+						},
+						SessionRow.hint(function() return tostring(now:get().count) end)
+					),
+				},
+			}
+		end
 		local function lane(): any
 			return now:get()
 		end
@@ -1113,6 +1179,8 @@ local function lanes_part(p: LanesPart): Node
 			end,
 			frame = {
 				id = `{p.id}-head`,
+				-- Match the end of a row's time, allowing for the button inset.
+				pr = "$space.1",
 				w_full = true,
 				role = "button",
 				label = locale.t(p.label),
@@ -1241,7 +1309,9 @@ local function lanes(props: Props, sid: string): Node
 	-- Slate: a child chat's row: its own agent (an ACP registry agent by
 	-- its harness and icon), and its device's name where it isn't its
 	-- session's.
+	local asks = ui.shared("chat.asks", {} :: { [string]: string })
 	local function child_lane(c: any, at: number?, parent: sessions.Chat?): any
+		local ask = asks:get()[c.id]
 		local other: string? = nil
 		if parent and c.device and c.device ~= parent.device then
 			local d = device_of(c.device)
@@ -1250,7 +1320,8 @@ local function lanes(props: Props, sid: string): Node
 		return {
 			id = c.id,
 			title = c.title,
-			status = showing(c.id, kind_of(c.status), c.updated),
+			status = if ask == "approval" then "approval" elseif ask == "question" then "input"
+				else showing(c.id, kind_of(c.status), c.updated),
 			agent = c.agent or (if c.harness then nil elseif parent then parent.agent else nil),
 			harness = c.harness,
 			agent_icon = c.agent_icon,
@@ -1300,6 +1371,14 @@ local function lanes(props: Props, sid: string): Node
 		for _, c in (if props.side then props.side(sid) else {}) do
 			if c.child_kind == "subagent" then
 				table.insert(out, child_lane(c, c.created, parent))
+			end
+		end
+		for _, l in out do
+			local r = resolution.result(sid, l.child or l.sub)
+			l.result = r
+			if r then
+				l.status = if r.resolved then nil elseif r.status == "failed" then "failed"
+					elseif not r.reviewed then "done" else nil
 			end
 		end
 		return out
@@ -1354,6 +1433,7 @@ local function lanes(props: Props, sid: string): Node
 				disabled = #waiting == 0,
 				on_select = function()
 					lanes_seen.mark_all(waiting)
+					resolution.action(sid, "review")
 				end,
 			},
 		}
@@ -1544,6 +1624,7 @@ local function lanes(props: Props, sid: string): Node
 		},
 		lanes_part {
 			id = "panel-home-subagents",
+			agents = true,
 			list = "panel-home-subagent-list",
 			label = "panel.home.subagents",
 			items = function(): { any }
@@ -1556,15 +1637,24 @@ local function lanes(props: Props, sid: string): Node
 			-- (A Zeron-spawned one is a chat: the sidebar's menu. The harness's
 			-- own only opens: no chat of its own to rename, archive or link to.)
 			menu = function(l: any): { any }?
-				if l.child then
-					return side_menu(l)
-				end
-				return M.subagent_menu(function()
-					open_sub(l)
-				end)
+				local entries = if l.child then side_menu(l) or {} else M.subagent_menu(function() open_sub(l) end)
+				local entry = resolution.entry(sid, l.child or l.sub)
+				if entry then table.insert(entries, 1, entry) end
+				return entries
 			end,
 			archive = side_archive,
-			options = lanes_options,
+			options = function()
+				local entries = lanes_options()
+				local ready = false
+				for _, l in subs:peek() do
+					if l.result and l.result.status == "done" and not l.result.resolved then ready = true end
+				end
+				table.insert(entries, 1, {
+					label = "Resolve completed", icon = "check", disabled = not ready,
+					on_select = function() resolution.action(sid, "resolve") end,
+				})
+				return entries
+			end,
 			open = fold("subagents"),
 			on_toggle = toggle("subagents"),
 			whole = whole_of("subagents"),

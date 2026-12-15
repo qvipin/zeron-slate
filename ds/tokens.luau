@@ -661,6 +661,8 @@ function M.setup()
 		local well = if dark then "#000000" else "#ffffff"
 		ui.theme.tokens {
 			zeron = {
+				-- The composer prompt and Settings descriptions share this ink.
+				guidance = if kind == "dark" then "alpha({text.primary}, 0.54)" else "{text.tertiary}",
 				chip = {
 					bg = if dark then "#ffffff17" else "#00000017",
 					well = well .. (if glass then "52" else "29"),

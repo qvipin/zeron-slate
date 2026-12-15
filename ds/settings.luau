@@ -570,12 +570,12 @@ function M.Row(props: RowProps): Node
 				truncate = props.truncate,
 				text_size = "$font.size.sm",
 				line_height = "$font.line.sm",
-				color = "$text.tertiary",
+				color = "$zeron.guidance",
 			}
 			elseif props.description and props.truncate
-			then FadeText { props.description, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
+			then FadeText { props.description, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$zeron.guidance" }
 			elseif props.description
-			then ui.text { props.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true }
+			then ui.text { props.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$zeron.guidance", wrap = true }
 			else nil,
 		if props.detail
 			then ui.show(function(): boolean

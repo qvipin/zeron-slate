@@ -4,7 +4,15 @@ local ds = require("@ds")
 local search = require("@app/screens/settings/search")
 local activity = require("@app/screens/shell/activity")
 
+local Earlier = require("@ds/earlier")
+local agents = require("@app/screens/panel/resolution")
 local M = {}
+local AGENTS = "Subagents"
+local AUTO = "Resolve reviewed results"
+local COLLAPSE = "Collapse resolved agents"
+local CLOSE = "Close inactive resolved tabs"
+local ARCHIVE = "Archive resolved agents"
+local EARLIER = "Move idle chats to Earlier"
 
 local WORKING = "Separate working chats"
 local ARCHIVED = "Show archived chats"
@@ -13,6 +21,11 @@ local INACTIVE = if ui.locale.current == "zh-Hans" then "非活跃聊天" else "
 
 -- Rendered inside the combined Activity and Notifications page.
 M.rows = {
+	{ key = "earlier", title = EARLIER, section = SECTIONS, terms = "active settled idle chats seven days" },
+	{ key = "agent_auto", title = AUTO, section = AGENTS, terms = "subagent cleanup automatic completion" },
+	{ key = "agent_collapse", title = COLLAPSE, section = AGENTS, terms = "subagent completed hide" },
+	{ key = "agent_close", title = CLOSE, section = AGENTS, terms = "subagent cleanup tabs" },
+	{ key = "agent_archive", title = ARCHIVE, section = AGENTS, terms = "subagent archive cleanup" },
 	{ key = "working", title = WORKING, section = SECTIONS, terms = "working running agent sidebar section tab" },
 	{ key = "archived", title = ARCHIVED, section = SECTIONS, terms = "archive archived sidebar section hide" },
 	{ key = "sleep", title = ui.t("settings.activity.sleep.label"), section = INACTIVE, terms = ui.t("settings.activity.sleep.terms") },
@@ -46,10 +59,47 @@ function M.sections(): { Node }
 					help = "Running chats appear in Working until they finish or need you. Pinned chats stay in place.",
 					control = ds.Switch { value = activity.working_shelf, label = WORKING },
 				}),
+				row("earlier", {
+					label = EARLIER,
+					help = "After 7 idle days, unpinned chats move to Earlier. Turn this off to bring them back.",
+					control = ds.Switch { value = Earlier.enabled, label = EARLIER },
+				}),
 				row("archived", {
 					label = ARCHIVED,
 					help = "Archived chats are always available in Settings → Archived.",
 					control = ds.Switch { value = require("@app/screens/shell/sidebar").options.details.archived, label = ARCHIVED },
+				}),
+			},
+		},
+		ds.Settings.Section {
+			title = AGENTS,
+			ds.Settings.Group {
+				row("agent_auto", {
+					label = AUTO,
+					help = "Resolve successful results 30 seconds after you view them or mark them read. Failures stay visible until dismissed.",
+					control = ds.Switch { value = agents.auto, label = AUTO },
+				}),
+				row("agent_collapse", {
+					label = COLLAPSE,
+					help = "Collect resolved results under Completed in the panel and Related chats.",
+					control = ds.Switch { value = agents.collapse, label = COLLAPSE },
+				}),
+				row("agent_close", {
+					label = CLOSE,
+					help = "Only inactive subagent tabs can close. Drafts and requests for input keep a tab open.",
+					control = ds.Select {
+						value = agents.close_minutes, name = CLOSE, w = 160,
+						options = {
+							{ value = 0, label = "Never" }, { value = 1, label = "1 minute" },
+							{ value = 5, label = "5 minutes" }, { value = 15, label = "15 minutes" },
+							{ value = 30, label = "30 minutes" },
+						},
+					},
+				}),
+				row("agent_archive", {
+					label = ARCHIVE,
+					help = "On this device, move resolved results to Archived under their parent. History and linked PRs stay available.",
+					control = ds.Select { value = agents.archive_days, name = ARCHIVE, w = 160, options = archive_options },
 				}),
 			},
 		},

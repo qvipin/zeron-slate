@@ -2,7 +2,9 @@
 
 ![Slate in Zeron](preview.png)
 
-A calm, dark, and opinionated template for [Zeron](https://zeron.app): a slate color palette, cleaner sidebar, and the Himalayas at night. 
+Slate gives [Zeron](https://zeron.app) a dark palette, a compact sidebar and two photographic wallpapers.
+
+New chats open on **Black Sand** by default. In **Settings → Appearance → New chat → Wallpaper**, choose **Himalaya** for the original mountain view, **Image** for your own photo or **None** for a plain background.
 
 ## Install
 
@@ -40,4 +42,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Credits
 
 - Built on Zeron's interface code (MIT). See `LICENSE`.
-- Wallpaper from "Mount Everest as seen from Drukair2 PLW edit.jpg" by shrimpo1967 (edit by PLW), CC BY-SA 2.0, via Wikimedia Commons. See `assets/slate/CREDITS.txt`.
+- Black Sand uses [Balazs Busznyak’s photograph of Reynisfjara](https://unsplash.com/photos/aerial-view-of-beach-shore-T5MCCh70zYE) under the [Unsplash License](https://unsplash.com/license).
+- Himalaya uses a wallpaper from "Mount Everest as seen from Drukair2 PLW edit.jpg" by shrimpo1967 (edit by PLW), CC BY-SA 2.0, via Wikimedia Commons. See `assets/slate/CREDITS.txt`.

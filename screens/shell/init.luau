@@ -300,8 +300,9 @@ return function(): Node
 		end
 		return (panel.open_url :: any)(session, url, route.project:peek(), page) == true
 	end
-	Links.in_app = function(): boolean
+	Links.in_app = function(url: string): boolean
 		return prefs.open_links:peek() == "zeron"
+			or (route.session:peek() ~= nil and plugin_links.prefers_panel(url))
 	end
 	Links.panel_ready = function(): boolean
 		return route.session:peek() ~= nil or route.page:peek() ~= nil

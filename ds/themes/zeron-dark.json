@@ -10,16 +10,11 @@
 	"type": "dark",
 	"extends": "zgx-dark",
 	"tokens": {
-		// The window's scrim over the under-window blur.
-		"background": "#050608cc",
-		// The window's frost (Zeron's theme.rs `glass`: its shell #0d0d0d at
-		// GLASS_ALPHA 0.80); `background`, the same scrim as it was, stays
-		// what opaque reads (a button's ink, the dims).
-		"glass.tint": "#07080acc",
-		// Blur carries the separation; a light tint keeps the window's colour.
-		// Slate: its own near-black, as `background` is.
-		"zeron.diff.sticky.tint": "#0506081f",
-		"zeron.diff.sticky.solid": "#050608",
+		// Match the dark sand in the wallpaper across solid and frosted windows.
+		"background": "alpha({zeron.window}, 0.8)",
+		"glass.tint": "{background}",
+		"zeron.diff.sticky.tint": "alpha({zeron.window}, 0.12)",
+		"zeron.diff.sticky.solid": "{zeron.window}",
 		// zgx's own surfaces (its tooltips): lifted above the menus it shows over (a deep charcoal), opaque, so a tooltip reads as one.
 		"popover.bg": "#0f1216",
 		"surface": {
@@ -99,7 +94,7 @@
 		"control.height": 32,
 
 		"zeron": {
-			"window": "#0e0e10",
+			"window": "#030303",
 			// The title bar's controls' wash, shipping's (theme.rs
 			// `element_hover` hsla(0, 0, 0.92, 0.11), `element_active` 0.16),
 			// and its glyph solid: the secondary over the window, as Zeron's
@@ -190,7 +185,7 @@
 			"accent.active": "#7a9bd0",
 			// Menus and dropdowns: a deep charcoal over macOS's popover material
 			// (a light grey frost in dark), so it reads as our dark glass.
-			"menu": { "tint": "#060709d9", "solid": "#0b0d10", "shadow": "0 8 24 0 #00000080", "selected": "#b4c4e40f" },
+			"menu": { "tint": "#040405d9", "solid": "#090a0c", "shadow": "0 8 24 0 #00000080", "selected": "#b4c4e40f" },
 			// A search's matched letters: the accent's wash firmer than light's
 			// (a faint violet on charcoal all but vanishes).
 			"match": { "wash": "alpha({accent}, 0.34)" },
@@ -233,7 +228,7 @@
 			// The lightbox: a deep scrim over a blur of the window, the picture
 			// on it with no edge of its own (dark reads it by light).
 			"lightbox": { "scrim": "#060607e0", "shadow": "0 0 0 0 #00000000" },
-			"composer": { "tint": "#060709cc", "tray": { "tint": "{zeron.composer.tint}" }, "solid": "#08090b", "edge": "#b4c4e424", "shadow": "0 0 0 0 #00000000" },
+			"composer": { "tint": "#040405cc", "tray": { "tint": "{zeron.composer.tint}" }, "solid": "#060608", "edge": "#b4c4e424", "shadow": "0 0 0 0 #00000000" },
 			// Frosted, as Zeron's (crates/ui/src): menus, popovers, the palette and
 			// dialogs the composer's dark tint / the overlay glass (popover.rs
 			// `surface_bg`), the island its overlay glass (shell.rs, theme.rs
@@ -242,7 +237,7 @@
 			// The panel keeps ds/tokens' own (the page's card's wash), level
 			// with the page and sidebar: Zeron's `panel_bg` (its background at
 			// 0.4) sank it below them, darkest where the glass is darkest.
-			"island": { "tint": "#0b0d10d0" },
+			"island": { "tint": "#090a0cd0" },
 			"palette": { "tint": "{zeron.menu.tint}" },
 			"settings": { "tint": "#b4c4e40b", "note": "#b4c4e409", "comment": "#b4c4e40d" }
 		}

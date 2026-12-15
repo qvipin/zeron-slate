@@ -67,6 +67,14 @@ end
 -- What its tab says, and its icon, as the shipping app's.
 local M = {}
 
+-- These buffers belong to this module. A background close must check
+-- the same states the composer uses, including an edit's saved draft.
+function M.has_draft(chat: string): boolean
+	return ui.state(`chat_lane_draft_{chat}`, ""):peek() ~= ""
+		or next(ui.state(`chat_lane_atoms_{chat}`, {}):peek()) ~= nil
+		or ui.state(`chat_lane_editing_{chat}`, nil :: any):peek() ~= nil
+end
+
 function M.title(tab: any): string
 	-- (Its chat's name as it's named or renamed; before that, as it was opened.)
 	if tab.kind == "side_chat" then
@@ -856,15 +864,22 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			req.attachments = pack.attachments
 			req.appshots = Appshots.of_cargo(chips)
 			local function failed(err: any)
-				ui.batch(function()
-					ComposerAtoms.apply(draft, atoms, text, said_atoms)
-					quotes:set(said_quotes)
+				ui.after(0, function()
+					if draft:peek() == "" then
+						ui.batch(function()
+							ComposerAtoms.apply(draft, atoms, text, said_atoms)
+							quotes:set(said_quotes)
+						end)
+					end
+					Shared.restore_cargo_of(chat, chips)
 				end)
-				Shared.restore_cargo_of(chat, chips)
-				local why = if type(err) == "table" and err.message then tostring(err.message) else nil
+				local why = if type(err) == "table" and err.message then tostring(err.message) elseif type(err) == "string" then err else nil
 				notice:set({
 					tone = "danger",
-					text = if is_unsent and why then why else locale.s("chat.lane_tab.didnt_send"),
+					text = if why == "too_large"
+						then locale.s("chat.lane_tab.file_too_large")
+						elseif is_unsent and why then why
+						else locale.s("chat.lane_tab.didnt_send"),
 					dismissable = true,
 				})
 			end

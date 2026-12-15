@@ -88,6 +88,7 @@ return function(props: Props): Node
 	-- (Where the pointer is, only while a wallpaper reads it: a plugin's.
 	-- Your picture, or none, never does, and its writes on every move
 	-- went nowhere.)
+	local panel_width: () -> number = function() return 0 end
 	local pane: ContainerProps = ds.wallpaper.follow(box, px, py, function(): boolean
 		return home() and string.find(appearance.showing:peek(), "^plugin:") ~= nil
 	end)
@@ -102,16 +103,9 @@ return function(props: Props): Node
 	-- No `on_navigate`: a trackpad's swipe over the page scrolls and never
 	-- steps the history (that's the title bar's arrows, the mouse's buttons,
 	-- ⌘[ and ⌘]).
-	-- Slate: its own wallpaper (the Himalaya at night, assets/slate) until
-	-- you've ever picked a picture of your own (Settings → Appearance); a
-	-- picture picked, then None, is None.
-	local SLATE_WALL = { path = "assets/slate/himalaya-night.jpg", w = 2971, h = 1615, x = 0.5, y = 0.5, zoom = 1 }
-	local function slate_wall(): boolean
-		return appearance.showing:get() == "none" and appearance.image:get() == nil
-	end
 	-- Whether it shows, for what stands over it (screens/shell/art).
 	ui.effect(function()
-		local on = home() and not on_plugin() and (appearance.showing:get() ~= "none" or slate_wall())
+		local on = home() and not on_plugin() and appearance.showing:get() ~= "none"
 		if art.showing:peek() ~= on then
 			art.showing:set(on)
 		end
@@ -124,7 +118,7 @@ return function(props: Props): Node
 		pane,
 		ds.Wallpaper {
 			effect = function(): string
-				return if slate_wall() then "dither" else appearance.effect_now()
+				return if appearance.pictures[appearance.showing:get()] then "dither" else appearance.effect_now()
 			end,
 			-- Slate: fine, light dither over the whole picture (no fade).
 			intensity = function(): string
@@ -137,8 +131,11 @@ return function(props: Props): Node
 				return home() and not on_plugin()
 			end,
 			width = props.width,
+			-- The panel clips the photo in place as its edge moves.
+			beside = function(): number return panel_width() end,
 			picture = function(): any
-				return if appearance.showing:peek() == "image" then appearance.image:peek() else nil
+				local showing = appearance.showing:peek()
+				return if showing == "image" then appearance.image:peek() else appearance.pictures[showing]
 			end,
 			key = function(): string
 				local showing = appearance.showing:get()
@@ -147,19 +144,20 @@ return function(props: Props): Node
 					-- (Framed again after Adjust: its place is in the key.)
 					return if image then `image:{image.x}:{image.y}:{image.zoom}:{image.path}` else ""
 				end
-				if showing == "none" then
-					return if slate_wall() then "slate:default" else ""
-				end
-				return showing
+				return if showing == "none" then "" else showing
 			end,
 			content = function(key: string): Node
 				local image = appearance.image:peek()
 				if string.find(key, "^image:") and image then
 					return ds.wallpaper.Picture { src = image.path, w = image.w, h = image.h, x = image.x, y = image.y, zoom = image.zoom }
 				end
-				if key == "slate:default" then
-					local w = SLATE_WALL
-					return ds.wallpaper.Picture { src = w.path, w = w.w, h = w.h, x = w.x, y = w.y, zoom = w.zoom }
+				local w = appearance.pictures[key]
+				if w then
+					return ui.div {
+						id = `slate-wall-{key}`,
+						absolute = true, left = 0, right = 0, top = 0, bottom = 0,
+						ds.wallpaper.Picture { src = w.path, w = w.w, h = w.h, x = w.x, y = w.y, zoom = w.zoom },
+					}
 				end
 				-- Where a plugin draws: nothing of Zeron's own.
 				return ui.div { id = "new-chat-background", absolute = true, left = 0, right = 0, top = 0, bottom = 0 }
@@ -555,6 +553,7 @@ return function(props: Props): Node
 		return if shown:get() then rest_w:get() else 0
 	end
 	local open_w = ui.state("shell_files_shown_width", target())
+	panel_width = function(): number return open_w:get() end
 	-- Opening or closing (the edge revealing what stands at its width):
 	-- its content keeps the width it rests at. Otherwise it fills the panel.
 	-- (The build's own, as the animation is: a reload mid-step starts the

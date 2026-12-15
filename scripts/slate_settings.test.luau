@@ -142,3 +142,23 @@ test("Slate settings line up page titles, section headings and outer edges", fun
 	end
 	expect(app:error()).to_be(nil)
 end)
+
+test("Slate settings center the empty archive text without a decorative tile", function()
+	for _, theme in { "dark", "light" } do
+		local app = open(theme, 960)
+		app:command("archived_none")
+		app:click(nav("Archived"))
+		app:frames(45)
+		local function bounds(target: string): (number, number)
+			local y, h = app:tree(target):match(" %-?[%d.]+,(%-?[%d.]+) [%d.]+x([%d.]+)")
+			return tonumber(y) :: number, tonumber(h) :: number
+		end
+		local y, h = bounds("#archived-empty")
+		local first = bounds('#archived-empty >> "Nothing archived"')
+		local last, line = bounds('#archived-empty >> "Archive a session from its menu in the sidebar."')
+		local above = first - y
+		local below = y + h - last - line
+		expect(math.abs(above - below) <= 2).to_be(true)
+		expect(app:error()).to_be_nil()
+	end
+end)

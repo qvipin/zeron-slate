@@ -114,10 +114,68 @@ test("Slate sections show aligned icons while folded and open", function()
 		local header = `{SIDE} >> role:button "{title} 1"`
 		local icon = `{header} >> .section-icon`
 		expect(app:has(icon)).to_be(true)
-		expect(app:tree(icon .. " >> .shelf-symbol")).to_contain("12x12")
+		expect(app:tree(icon .. " >> .shelf-symbol")).to_contain("16x16")
 		expect(app:tree(header)).to_contain('text "' .. title .. '" 34,')
 		click(app, header)
 		expect(app:has(`{SIDE} >> role:button "{title}" >> .section-icon`)).to_be(true)
 	end
 	expect(app:error()).to_be(nil)
+end)
+
+local function archive_preview(height: number): any
+	local app = open()
+	app:resize(1200, height)
+	app:command("archived_days")
+	app:frames(45)
+	click(app, SIDE .. ' >> role:button "Archived 37"')
+	return app
+end
+
+test("Slate sections keep the current cards in view when the archive fits below them", function()
+	local app = archive_preview(900)
+	expect(app:has(JOB)).to_be(true)
+	expect(app:has(SIDE .. ' >> role:button "Refactor engine RPC"')).to_be(true)
+	expect(app:has(SIDE .. ' >> role:button "Theme picker polish"')).to_be(false)
+	expect(app:has(SIDE .. ' >> role:button "Show 25 more"')).to_be(true)
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate sections limit a crowded archive and reveal the next 25 without skipping chats", function()
+	local app = archive_preview(680)
+	local first = SIDE .. ' >> role:button "Port the sidebar fold"'
+	expect(app:has(first)).to_be(true)
+	expect(app:has(SIDE .. ' >> role:button "Draft release notes"')).to_be(true)
+	expect(app:has(SIDE .. ' >> role:button "Investigate memory spike"')).to_be(false)
+	click(app, SIDE .. ' >> role:button "Show 25 more"')
+	app:scroll("#sidebar", 4000)
+	app:frames(60)
+	expect(app:has(SIDE .. ' >> role:button "Show 9 more"')).to_be(true)
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate sections give a roomy archive ten rows", function()
+	local app = archive_preview(1150)
+	expect(app:has(SIDE .. ' >> role:button "Rename settings keys"')).to_be(true)
+	expect(app:has(SIDE .. ' >> role:button "Wire the panel home"')).to_be(false)
+	expect(app:has(SIDE .. ' >> role:button "Show 25 more"')).to_be(true)
+end)
+
+test("Slate sections align the archive and pager with active cards in a full sidebar", function()
+	local app = archive_preview(680)
+	local card = SIDE .. ' >> role:button "Answer the review"'
+	local archive = SIDE .. ' >> role:button "Archived 37"'
+	local first = SIDE .. ' >> role:button "Port the sidebar fold"'
+	local more = SIDE .. ' >> role:button "Show 25 more"'
+	local function box(selector: string): (number, number, number)
+		local x, y, h = app:tree(selector):match(" (%-?%d+),(%-?%d+) %d+x(%d+)")
+		return tonumber(x) :: number, tonumber(y) :: number, tonumber(h) :: number
+	end
+	local text = box(card .. ' >> "Borealis"')
+	expect(box(archive .. ' >> "Archived"')).to_be(text)
+	expect(box(first .. " >> .session-title")).to_be(text)
+	expect(box(more .. ' >> "Show 25 more"')).to_be(text)
+	expect(box(first .. " >> .project-icon")).to_be(box(card .. " >> .project-icon"))
+	local _, top, height = box(card)
+	local _, heading = box(archive)
+	expect(heading - (top + height) >= 12).to_be(true)
 end)

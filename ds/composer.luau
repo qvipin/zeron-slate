@@ -2081,7 +2081,7 @@ return ui.component(function(props: Props): Node
 				on_drop = if props.atoms then on_chip_drop else nil,
 				label = locale.t("ds.composer.message"),
 				placeholder = placeholder,
-				placeholder_color = "$text.tertiary",
+				placeholder_color = "$zeron.guidance",
 				read_only = function(): boolean
 					return deciding() or disabled()
 				end,

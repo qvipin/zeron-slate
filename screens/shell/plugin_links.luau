@@ -28,11 +28,15 @@ end
 -- Slate: "GitHub (Slate)", a person's copy of the GitHub plugin with Slate's
 -- pull request panel, takes the links while it's on; else Zeron's own does.
 local PLUGINS = { "github-slate", "github" }
+local plugins = ui.shared("plugins", { state = "loading", list = {} } :: any)
 
-local function owner(lookup: boolean?): string?
+local function owner(lookup: boolean?, include_failed: boolean?): string?
 	local on: { [string]: boolean } = {}
 	for _, entry in settings:peek() do
 		on[entry.plugin] = entry.values ~= nil and (lookup == true or entry.values.open_pr_links == true)
+	end
+	for _, item in plugins:peek().list or {} do
+		if (item.failed and not include_failed) or item.status ~= "on" then on[item.id] = nil end
 	end
 	for _, id in PLUGINS do
 		if on[id] then
@@ -42,17 +46,37 @@ local function owner(lookup: boolean?): string?
 	return nil
 end
 
-function M.take(session: any, url: string): boolean
-	local plugin = owner()
-	if passing or not session or not plugin then
-		return false
-	end
+-- The GitHub link preference wins over the general web browser for
+-- chat links. A plugin's explicit Open on GitHub action passes through.
+function M.prefers_panel(url: string): boolean
+	return not passing and M.pull_request(url) ~= nil and owner(false, true) ~= nil
+end
+
+local function unavailable(url: string, number: number)
+	-- A missing panel or a plugin reload must not launch the browser.
+	require("@ds/toast").show {
+		key = "slate-pr-unavailable", tone = "warning",
+		title = `PR #{number} couldn't open in Zeron`,
+		body = "Check the GitHub plugin in Settings.",
+		action = { label = "Open on GitHub", run = function()
+			require("@ds/links").outside(url)
+		end },
+	}
+end
+
+function M.take(session: any, url: string, source: string?): boolean
+	-- A linked PR button is an explicit viewer action, even when
+	-- ordinary links in messages are set to open in the browser.
+	local plugin = owner(source ~= nil)
+	if passing or not session then return false end
 	local address, number = M.pull_request(url)
-	if not address then
-		return false
-	end
-	local panel: any = boundary.load("@app/screens/panel")
+	if not address or not number then return false end
+	local panel: any = if plugin then boundary.load("@app/screens/panel") else nil
 	if not panel or not panel.open_plugin_tab then
+		if not source and M.prefers_panel(url) then
+			unavailable(url, number)
+			return true
+		end
 		return false
 	end
 	panel.open_plugin_tab(session, {
@@ -60,7 +84,7 @@ function M.take(session: any, url: string): boolean
 		kind = "github-pr",
 		title = `#{number}`,
 		icon = "pull-request",
-		data = { url = address, number = number, session = session.id },
+		data = { url = address, number = number, session = source or session.id },
 	})
 	return true
 end
@@ -468,18 +492,60 @@ function M.sent(id: string, atoms: { any })
 	end
 end
 
-function M.open(id: string, wanted: Pull?)
+-- A child owns its PR links, but only the root conversation has a page.
+local function panel_host(id: string): string?
+	local now = require("@account/sessions").now:peek()
+	for _, chat in now.chats or {} do
+		if chat.id == id then return id end
+	end
+	local parents: { [string]: string } = {}
+	for parent, children in now.children or {} do
+		for _, child in children do parents[child.id] = parent end
+	end
+	if not parents[id] then return id end
+	local visited = {}
+	while parents[id] do
+		if visited[id] then return nil end
+		visited[id] = true
+		id = parents[id]
+	end
+	for _, chat in now.chats or {} do
+		if chat.id == id then return id end
+	end
+	return nil
+end
+
+function M.open(id: string, wanted: Pull?, expected_host: string?)
 	local pr = wanted or M.linked(id)
 	if not pr then
 		return
 	end
 	local route = require("@app/screens/shell/route")
-	route.open_session(id)
-	if not M.take({ id = id }, pr.url) then
-		require("@ds/links").outside(pr.url)
+	local host = panel_host(id)
+	if not host or (expected_host and expected_host ~= host) then return end
+	local function show()
+		if not M.take({ id = host }, pr.url, id) then
+			unavailable(pr.url, pr.number)
+			return
+		end
+		if find(read(id, false).items, pr.url) then
+			update(id, pr, false)
+		end
 	end
-	if find(read(id, false).items, pr.url) then
-		update(id, pr, false)
+	if host ~= id and not M.contains(id, pr.url) then return end
+	-- Route state settles after a chat switch. Opening a tab before then
+	-- can create it in a hidden panel, leaving the previous panel visible.
+	local here = route.session:peek()
+	route.open_session(host)
+	if host == id and here and here.id == host then
+		show()
+	else
+		-- Revalidate the destination and link in case the user moved on.
+		ui.after(0, function()
+			if route.current:peek().session == host and panel_host(id) == host and M.contains(id, pr.url) then
+				show()
+			end
+		end)
 	end
 end
 

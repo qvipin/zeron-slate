@@ -88,6 +88,7 @@ function M.view(): Node
 		compact_sections = true,
 		sections[1],
 		sections[2],
+		sections[3],
 		ds.Settings.Section {
 			title = ui.t("settings.notifications.desktop_section"),
 			ui.show(function(): boolean

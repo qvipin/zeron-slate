@@ -363,7 +363,7 @@ local groups = ui.computed(function(): Groups
 			table.insert(out.list, { id = first.id, name = first.name, hue = l.hue, src = l.src, emoji = l.emoji, sessions = {} })
 		end
 	end
-	table.insert(out.list, { id = NO_PROJECT, name = locale.s("shell.sidebar.chats"), icon = "side-chat", sessions = {} })
+	table.insert(out.list, { id = NO_PROJECT, name = locale.s("shell.sidebar.chats"), icon = "chats", sessions = {} })
 	return out
 end)
 
@@ -1329,6 +1329,7 @@ local function menu_of(wanted: { string }): { any }?
 	end
 	local one = if #ids == 1 then chats[1] else nil
 	local side = one ~= nil and is_side(one.id)
+	local project = if one and one.project and not side then groups:peek().of[one.project] else nil
 	local links = if one then Pulls.list(one.id) else {}
 	local related = {}
 	if #links > 1 then
@@ -1365,6 +1366,13 @@ local function menu_of(wanted: { string }): { any }?
 			label = locale.s("common.copy"),
 			icon = "copy",
 			submenu = copies_menu(one),
+		},
+		project ~= nil and {
+			label = "Project icon…",
+			icon = "palette",
+			on_select = function()
+				M.edit_project(project :: string)
+			end,
 		},
 		one ~= nil and not side and Related.entry(one.id),
 		one ~= nil and #links == 1 and {
@@ -1821,6 +1829,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		marked = if props.island then nil else shared.marked,
 		menu_many = menu_of,
 		project_menu = project_menu,
+		on_project_icon = if props.island then nil else function(id: string) M.edit_project(id) end,
 		narrowed = function(): boolean
 			return narrow:get() ~= nil
 		end,
