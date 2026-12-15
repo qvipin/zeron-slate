@@ -6,6 +6,7 @@ local Icon = require("@self/icon")
 local FadeText = require("@self/fade_text")
 local status = require("@self/status")
 local ToolDetail = require("@self/tool_detail")
+local EditedFiles = require("@self/edited_files")
 local Markdown = require("@self/markdown")
 local locale = require("@self/locale")
 local ReplyPicture = require("@self/reply_picture")
@@ -43,6 +44,7 @@ export type Tool = {
 export type Writing = { words: (id: string) -> string?, seeded: () -> boolean }
 
 export type Props = {
+	edits: EditedFiles.Reply?,
 	tools: () -> { Tool },
 	live: (() -> boolean)?,
 	worked: (() -> number?)?,
@@ -563,7 +565,7 @@ local function full_command_block(command: () -> string): Node
 	}
 end
 
-local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPicture.Pictures?, command: (() -> string?)? }): Node
+local Opened = ui.component(function(props: { now: () -> Tool, edits: EditedFiles.Reply?, pictures: ReplyPicture.Pictures?, command: (() -> string?)? }): Node
 	local now = props.now
 	local pictures = props.pictures
 	local command = props.command
@@ -610,6 +612,13 @@ local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPi
 				}
 			end
 		),
+		-- Keep native inline and deferred patches on the regular ToolDetail path.
+		ui.show(function(): boolean
+			local t = now()
+			return (t.kind == "edit" or t.kind == "write") and not t.diff and not t.diff_ref
+		end, function(): Node
+			return EditedFiles.Inspect(now, props.edits)
+		end),
 	}
 end)
 
@@ -682,12 +691,7 @@ local GROUPS_CHOSEN = ui.state("activity_groups_chosen", {} :: { [string]: boole
 local anon_gen = 0
 
 local THOUGHT_LINES = 4
--- Slate: the fade takes the last line, not a line and a half, and the
--- button sits right under it (T3 Code's clamp and its "Show more"): a
--- longer fade left the last line blank, and the 6 points under it, a gap.
 local THOUGHT_FADE = 1
-local THOUGHT_BUTTON = FoldButton.HEIGHT
-local THOUGHT_ROOM = THOUGHT_BUTTON
 local THOUGHT_GAP = 12
 
 local GAP = "\n%s*\n"
@@ -807,6 +811,8 @@ local function thought_row(
 	local id = key_of(now())
 	local line = ui.theme.get("zeron.prose.small.line") :: number
 	local folded_h = THOUGHT_LINES * line
+	-- Match FoldButton's horizontal padding and leave the same gap above it.
+	local inset = (ui.theme.get("zeron.space.tight") :: number?) or 6
 	local body = ui.ref()
 	local function is_open(): boolean
 		return CALLS_OPEN:get()[id] == true
@@ -837,9 +843,6 @@ local function thought_row(
 		end
 		return if folded() then folded_h else 1e6
 	end
-	local function rise(): number
-		return 0
-	end
 	local function fade(): { number }
 		if not folded() then
 			return { 0, 0 }
@@ -854,6 +857,9 @@ local function thought_row(
 		w_full = true,
 		relative = true,
 		class = "thought",
+		pb = function(): string | number
+			return if long:get() then "$space.1" else 0
+		end,
 		on_resize = resized,
 		-- Slate: a thought is a branch with its glyph (T3 Code's brain; Zeron's
 		-- lightbulb), as a tool is.
@@ -904,7 +910,6 @@ local function thought_row(
 						w_full = true,
 						min_w = 0,
 						shrink = 0,
-						y = rise,
 						Markdown {
 							text = words,
 							key = if now().live then `thought:{group or ""}:{id}` else nil,
@@ -919,7 +924,7 @@ local function thought_row(
 					w_full = true,
 					shrink = 0,
 					h = function(): number
-						return if long:get() then THOUGHT_ROOM else 0
+						return if long:get() then FoldButton.HEIGHT + inset else 0
 					end,
 				},
 				ui.show(
@@ -930,7 +935,13 @@ local function thought_row(
 						on_click = function()
 							set_open(not is_open())
 						end,
-						place = { absolute = true, left = 0, bottom = 0 },
+						-- The label shares the markdown edge. Keep the button's hit area.
+						place = {
+							absolute = true,
+							left = -inset,
+							bottom = 0,
+							bg = "#00000000",
+						},
 					}
 				),
 			},
@@ -989,7 +1000,8 @@ local function row(
 	group: string?,
 	resized: ((size: { w: number, h: number }) -> ())?,
 	settled: boolean?,
-	pictures: ReplyPicture.Pictures?
+	pictures: ReplyPicture.Pictures?,
+	edits: EditedFiles.Reply?
 ): Node
 	local t = now()
 	if t.kind == "thought" then
@@ -1077,7 +1089,7 @@ local function row(
 			local exact = (type(n.call) == "string" and n.call ~= "") or (type(n.copy_command) == "string" and n.copy_command ~= "")
 			return exact or command_hidden() ~= nil or has_detail() or has_pictures()
 		end
-		return has_call() or has_detail() or has_pictures()
+		return COUNTS[n.kind] == true or has_call() or has_detail() or has_pictures()
 	end
 	local function showing(): boolean
 		if not has_expandable() then
@@ -1436,7 +1448,7 @@ local function row(
 						return standard_header(false)
 					end),
 				ui.show(showing, function(): Node
-					return Opened { now = now, pictures = pictures, command = full_command }
+					return Opened { now = now, edits = edits, pictures = pictures, command = full_command }
 				end),
 			},
 		},
@@ -1753,7 +1765,7 @@ return ui.component(function(props: Props): Node
 					return place() < last_branch:get()
 				end, function(): boolean
 					return live() and place() == count:get()
-				end, props.open_subagent, props.thought, props.key, resized, place() < count:peek(), props.pictures)
+				end, props.open_subagent, props.thought, props.key, resized, place() < count:peek(), props.pictures, props.edits)
 			end
 			if arriving[id] then
 				arriving[id] = nil

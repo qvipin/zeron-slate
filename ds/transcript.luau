@@ -939,6 +939,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		if b.kind == "tools" or b.kind == "work" then
 			return Activity {
 				key = `{m.id}:{b.id}`,
+				edits = if view and view.edited then { id = m.id, context = view.edited, message = now } else nil,
 				open_subagent = if view then view.open_subagent else nil,
 				pictures = if view then view.shown_pictures else nil,
 				-- (A long group builds only what's near the view, as a long
@@ -1445,6 +1446,7 @@ local function reply(
 			end,
 			Activity {
 				key = m.id,
+				edits = if view and view.edited then { id = m.id, context = view.edited, message = now } else nil,
 				open_subagent = if view then view.open_subagent else nil,
 				pictures = if view then view.shown_pictures else nil,
 				thought = thought_of(m, now, draft),

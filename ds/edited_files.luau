@@ -20,6 +20,7 @@
 -- edits kept by its id and runs.
 
 local Icon = require("@self/icon")
+local Button = require("@self/button")
 local FileIcon = require("@self/file_icons")
 local git = require("@self/git")
 local control = require("@self/control")
@@ -297,9 +298,20 @@ function M.context(messages: State<{ any }>, session: State<string?>?, open: ((t
 	}
 end
 
--- Git's Changes in the chat's panel, at its Last turn scope (the plugin
--- takes `data.scope` once per opening, `opened` making each one new).
+-- An enabled plugin can still have failed to load in this window.
+local plugins = ui.shared("plugins", { state = "loading", list = {} } :: any)
+local function git_available(): boolean
+	for _, plugin in plugins:get().list or {} do
+		if plugin.id == "git" then
+			return plugin.status == "on" and not plugin.failed
+		end
+	end
+	return false
+end
+
+-- This opens the entire last turn in Git's Changes panel.
 local function review(ctx: Context)
+	if not git_available() then return end
 	local session = if ctx.session then ctx.session:peek() else nil
 	if not session then
 		return
@@ -398,6 +410,68 @@ local function open_file(ctx: Context, id: string, path: string)
 	end)
 end
 
+export type Reply = { id: string, context: Context, message: () -> any }
+
+-- A harness can report a file name without recording a patch. Current
+-- contents and the entire turn are separate from an individual edit.
+function M.Inspect(now: () -> any, reply: Reply?): Node
+	local ctx = if reply then reply.context else nil
+	local zh = ui.locale.current == "zh-Hans"
+	local function path(): string
+		local t = now()
+		if t.stats and #t.stats > 1 then return "" end
+		local name = if t.stats and t.stats[1] then t.stats[1].path else t.target
+		return if type(name) == "string" and name ~= "" then relative(name, if ctx then ctx.cwd() else nil) else ""
+	end
+	local function can_open(): boolean
+		local p = path()
+		return ctx ~= nil and ctx.open ~= nil and ctx.here()
+			and p ~= "" and not absolute(p) and not unlinkable(p)
+			and not string.find("/" .. p .. "/", "/../", 1, true)
+	end
+	local function can_review(): boolean
+		local t = now()
+		return reply ~= nil and ctx ~= nil and ctx.session ~= nil and ctx.session:get() ~= nil
+			and ctx.here() and ctx.latest() == reply.id and not reply.message().streaming
+			and not t.failed and not t.live and git_available()
+	end
+	local function info(): string
+		local t = now()
+		if t.failed then return if zh then "文件更改失败" else "File change failed" end
+		if t.live then return if zh then "正在编辑…" else "Editing…" end
+		return if zh then "未记录此次更改的差异" else "No diff recorded for this change"
+	end
+	return ui.column {
+		class = "edit-inspector",
+		w_full = true,
+		rule(),
+		ui.column {
+			w_full = true, min_w = 0, px = "$space.3", py = "$space.2", gap = "$space.1",
+			ui.show(function(): boolean
+				local t = now()
+				-- A long target can be clipped in the header. Keep it selectable here.
+				return #path() > 24 and not (t.stats and #t.stats > 0) and not t.call
+			end, ui.text { path, literal = true, wrap = true, font = "$font.mono", text_size = "$font.size.sm", color = "$text.primary" }),
+			ui.text { info, literal = true, wrap = true, text_size = "$font.size.sm", color = "$text.secondary" },
+			ui.show(function(): boolean return can_open() or can_review() end, ui.row {
+				w_full = true, flex_wrap = true, gap = "$space.2", mt = "$space.1",
+				ui.show(can_open, Button {
+					if zh then "打开文件" else "Open file", tone = "secondary", size = "xs",
+					on_click = function()
+						if reply and ctx and can_open() then open_file(ctx, reply.id, path()) end
+					end,
+				}),
+				ui.show(can_review, Button {
+					if zh then "查看上轮更改" else "Review last turn", tone = "secondary", size = "xs",
+					on_click = function()
+						if ctx and can_review() then review(ctx) end
+					end,
+				}),
+			}),
+		},
+	}
+end
+
 -- One file: its icon, its path, its counts. On any reply the row opens its
 -- file in the panel's file viewer (one outside the chat's folder, or with a
 -- `:` in its path, is only a line, as is every row of a transcript that
@@ -487,7 +561,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 		return files_of(n, if ctx then ctx.cwd() else nil)
 	end)
 	local function is_latest(): boolean
-		return ctx ~= nil and ctx.session ~= nil and ctx.session:get() ~= nil and ctx.latest() == id
+		return ctx ~= nil and ctx.session ~= nil and ctx.session:get() ~= nil and ctx.latest() == id and git_available()
 	end
 	local function folded(): boolean
 		return FOLDED:get()[id] == true
