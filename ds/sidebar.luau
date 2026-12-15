@@ -382,7 +382,7 @@ local SHELF_PATHS: { [string]: string } = {
 	["settings.archived.group.earlier"] = "M1.25 1.75v3h3 M1.4 4.5a4.75 4.75 0 1 1 .25 3.6 M6 3.5V6l1.75 1",
 	["ds.sidebar.archived"] = "M1.25 1.75h9.5v2.5h-9.5z M2 4.25v5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-5 M4.75 6.5h2.5",
 }
-local function shelf_icon(title: string, size: number): Node?
+local function shelf_icon(title: string, size: number?): Node?
 	local path = SHELF_PATHS[title]
 	if not path then
 		return nil
@@ -390,8 +390,8 @@ local function shelf_icon(title: string, size: number): Node?
 	return ui.svg {
 		class = "shelf-symbol",
 		code = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><path d="{path}" fill="none" stroke="currentColor" stroke-width="0.85" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-		w = size,
-		h = size,
+		w = size or 12,
+		h = size or 12,
 		shrink = 0,
 		aria_hidden = true,
 		tint = "currentColor",
@@ -2034,13 +2034,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- (Slate: an Activity card's, T3 Code's: 14 on a 20 line, a step
 			-- over the list's text, following the text size; receding, the
 			-- text's own ink at three quarters.)
-			-- Slim rows keep the list's regular type size on hover.
+			-- (A slim row's, T3's slim title: as large, in the secondary ink
+			-- until it asks to be seen or the pointer comes.)
 			if slim
 				then label(function(): string
 					return cur().title
 				end, function(): boolean
 					return strong() or hovered:get()
-				end, nil, nil, "$text.secondary", "$font.size.md", "$font.line.md")
+				end, nil, nil, "$text.secondary", function(): number
+					return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
+				end, "$font.line.lg")
 				elseif feed then label(function(): string
 					return cur().title
 				end, strong, nil, nil, "$zeron.sidebar.card.recede", function(): number
@@ -2692,7 +2695,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					if p and details.project_icon:peek() then
 						table.insert(lifted, ui.div { shrink = 0, y = OPTICAL, tile_now(p.id) })
 					end
-					table.insert(lifted, label(cur().title, nil, nil, nil, nil, "$font.size.md", "$font.line.md"))
+					table.insert(lifted, label(cur().title, nil, nil, nil, nil, function(): number
+						return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
+					end, "$font.line.lg"))
 					Glass.style(lifted, "menu")
 					return ui.row(lifted)
 				end
@@ -2871,7 +2876,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			-- inset, fading with its rail.)
 			SessionRow.Section {
 				title = locale.t(title),
-				icon = shelf_icon(title, FEED_GLYPH),
+				icon = shelf_icon(title),
 				open = if foldable then function(): boolean
 					return (open :: State<boolean>):get()
 				end else nil,
@@ -7061,7 +7066,9 @@ fn layer(input:LayerInput)->vec4<f32> {
 							ui.div { w = FEED_GLYPH, shrink = 0, items = "center", y = OPTICAL, color = "$text.secondary", Icon { name = "alt-arrow-down", size = 16 } },
 							label(says, function(): boolean
 								return lit:get()
-							end, nil, nil, "$text.secondary", "$font.size.md", "$font.line.md"),
+							end, nil, nil, "$text.secondary", function(): number
+								return ((ui.theme.get("font.size.md") :: number?) or 13) + 1
+							end, "$font.line.lg"),
 						}
 						else line(label(says)),
 					on_click = function()

@@ -970,7 +970,7 @@ function M.Section(props: SectionProps): Node
 			props.title,
 			shrink = 1,
 			min_w = 0,
-			text_size = if props.icon then "$font.size.md" else "$font.size.sm",
+			text_size = "$font.size.sm",
 			weight = "$font.weight.medium",
 		},
 		-- Slate: its one mark, a chevron just after its name, saying open or

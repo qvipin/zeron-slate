@@ -114,7 +114,7 @@ test("Slate sections show aligned icons while folded and open", function()
 		local header = `{SIDE} >> role:button "{title} 1"`
 		local icon = `{header} >> .section-icon`
 		expect(app:has(icon)).to_be(true)
-		expect(app:tree(icon .. " >> .shelf-symbol")).to_contain("16x16")
+		expect(app:tree(icon .. " >> .shelf-symbol")).to_contain("12x12")
 		expect(app:tree(header)).to_contain('text "' .. title .. '" 34,')
 		click(app, header)
 		expect(app:has(`{SIDE} >> role:button "{title}" >> .section-icon`)).to_be(true)
