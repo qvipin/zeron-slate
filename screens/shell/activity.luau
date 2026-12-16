@@ -78,13 +78,90 @@ local function said(waking: boolean): (any) -> ()
 	end
 end
 
+-- Track one sleep at a time per chat. A delayed send must never cancel
+-- a newer sleep, even when the user picked the same deadline again.
+type Sleep = { deadline: number, turn: string?, working: boolean, waking: boolean?, sent: boolean? }
+local sleeping: { [string]: Sleep } = {}
+
+-- The reply can finish before the sleep mutation reaches the sidebar.
+local requested: { [string]: Sleep } = {}
 function M.sleep(id: string, until_at: number)
-	sessions.sleep(id, until_at):after(function() end, said(false))
+	local sleep: Sleep = { deadline = until_at, working = false }
+	for _, chat in sessions.now:peek().chats do
+		if chat.id == id then
+			sleep.turn = chat.turn
+			sleep.working = UNDER_WAY[chat.status or ""] == true
+			break
+		end
+	end
+	requested[id] = sleep
+	sessions.sleep(id, until_at):after(function() end, function(err: any)
+		if requested[id] == sleep then requested[id] = nil end
+		said(false)(err)
+	end)
 end
 
 function M.wake(id: string)
-	sessions.sleep(id, nil):after(function() end, said(true))
+	local sleep = sleeping[id]
+	if sleep then
+		if sleep.waking then return end
+		sleep.waking = true
+	end
+	sessions.sleep(id, nil):after(function() end, function(err: any)
+		if sleep then sleep.waking = nil end
+		said(true)(err)
+	end)
 end
+
+-- A send or completion callback only applies to the original sleep.
+function M.wake_on_send(id: string): (() -> ())?
+	local sleep = requested[id] or sleeping[id]
+	if not sleep then return nil end
+	return function()
+		if requested[id] == sleep then
+			sleep.sent = true
+		elseif not requested[id] and sleeping[id] == sleep then
+			M.wake(id)
+		end
+	end
+end
+
+-- If the person sleeps a chat mid-reply, bring it back when that reply
+-- finishes. An old completion on first load is just the baseline.
+ui.effect(function()
+	local now = sessions.now:get()
+	if now.state ~= "ready" then return end
+	local next_sleeping: { [string]: Sleep } = {}
+	for _, c in now.chats do
+		if not c.sleep_until then continue end
+		local id = c.id
+		local sleep = sleeping[id]
+		local pending = requested[id]
+		if pending and pending.deadline == c.sleep_until then
+			sleep = pending
+			requested[id] = nil
+		end
+		local busy = UNDER_WAY[c.status or ""] == true
+		if not sleep or sleep.deadline ~= c.sleep_until then
+			sleep = { deadline = c.sleep_until, turn = c.turn, working = busy }
+		else
+			local finished = c.turn ~= nil and c.turn ~= sleep.turn
+			local settled = c.status == "done" or c.status == nil
+			local reply = settled and c.turn_fresh ~= false and (finished or (sleep.working and c.status == "done"))
+			if sleep.sent or reply then
+				sleep.sent = nil
+				local finished_sleep = sleep
+				ui.after(0, function()
+					if sleeping[id] == finished_sleep and not requested[id] then M.wake(id) end
+				end)
+			end
+			sleep.turn = c.turn or sleep.turn
+			sleep.working = busy
+		end
+		next_sleeping[id] = sleep
+	end
+	sleeping = next_sleeping
+end)
 
 function M.wakes_in(until_at: number): string
 	minute:get()

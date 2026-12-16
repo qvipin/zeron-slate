@@ -18,6 +18,7 @@
 
 local ds = require("@ds")
 local Pulls = require("@app/screens/shell/plugin_links")
+local activity = require("@app/screens/shell/activity")
 local Draft = require("@ds/draft_text")
 local Dictation = require("@app/screens/chat/dictation")
 local motion = require("@ds/motion")
@@ -1074,10 +1075,12 @@ local function Composer(): Node
 					end
 				end
 			end
+			local wake = activity.wake_on_send(id)
 			local function deliver(message_id: string?)
 				local queued = message_id == nil
 				req.message_id = message_id
 				store.send(req :: any):after(function()
+					if wake then wake() end
 					Pulls.sent(id, raw_atoms)
 					-- Sent with it: the session has it now; no pick left.
 					-- While a turn is running, keep the pick visible in the
@@ -1099,6 +1102,7 @@ local function Composer(): Node
 			-- Its machine can't take it yet: kept, in the queue, till it can.
 			if machine.hold_reason() then
 				Held.add(id, { id = store.new_id(), at = os.time(), text = words, req = req })
+				if wake then wake() end
 				return
 			end
 			if running:peek() then

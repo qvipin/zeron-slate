@@ -128,7 +128,9 @@ function M.sections(): { Node }
 					description = function(): string
 						return if ui.locale.current == "zh-Hans" then "右键点击聊天，选择睡眠，设置唤醒时间。" else "Right-click a chat and choose Sleep to set a wake time."
 					end,
-					help = ui.t("settings.activity.sleep.description"),
+					help = if ui.locale.current == "zh-Hans"
+						then "发送消息或收到回复时，聊天会提前唤醒。需要审批、回答问题或出现错误时也会唤醒。"
+						else "A sleeping chat wakes when you send a message or a reply finishes. Questions, approvals and errors also wake it.",
 				}),
 			},
 		},
