@@ -864,7 +864,7 @@ local function kind_of(s: string?): string?
 	local k = if s == "running" then "working" else s
 	return if k and status.KINDS[k :: any] then k else nil
 end
--- The running count includes agents waiting on a response or other work.
+-- Keep busy side chats visible, including those waiting for a response.
 local AT_WORK = { working = true, waiting = true, connecting = true, input = true, approval = true, plan = true }
 
 -- Side chats keep their live rows. Subagents have a bounded preview,
@@ -1019,15 +1019,25 @@ local function lanes_part(p: LanesPart): Node
 	local function list_h(): number
 		return math.floor(math.min(eased:get(), target:get()) + 0.5)
 	end
-	local function running(): number
-		local n = 0
-		for _, l in all:get() do
-			if l.status and l.status ~= "plan" and AT_WORK[l.status] then
-				n += 1
+	-- As in the transcript, requests take priority over the running count.
+	-- Count the whole list, even when the preview or section is folded.
+	local summary = ui.computed(function(): string
+		local running, requests = 0, 0
+		for _, lane in all:get() do
+			local k = lane.status
+			if k == "input" or k == "approval" or k == "plan" then
+				requests += 1
+			elseif k and AT_WORK[k] then
+				running += 1
 			end
 		end
-		return n
-	end
+		if requests > 0 then
+			return locale.s("ds.transcript.delegated.need_you", { n = requests })
+		elseif running > 0 then
+			return locale.s("ds.transcript.delegated.running", { n = running })
+		end
+		return ""
+	end)
 
 	local function row(first: any, _i: State<number>, now: State<any>): Node
 		if first.section then
@@ -1037,6 +1047,7 @@ local function lanes_part(p: LanesPart): Node
 				w_full = true, h = PanelHome.LANE_H,
 				SessionRow.Frame {
 					class = "panel-home-disclosure",
+					panel_icon = PanelHome.ICON,
 					name = function() return now:get().label end,
 					on_click = function() toggle:set(not toggle:peek()) end,
 					lead = Icon {
@@ -1068,6 +1079,7 @@ local function lanes_part(p: LanesPart): Node
 		local archive = p.archive
 		local body = SessionRow.Frame {
 			class = "panel-home-lane",
+			panel_icon = PanelHome.ICON,
 			name = function(): string
 				return p.name(lane())
 			end,
@@ -1163,10 +1175,10 @@ local function lanes_part(p: LanesPart): Node
 		w_full = true,
 		gap = "$zeron.list.gap",
 		SessionRow.Section {
-			title = function(): string
-				local n = running()
-				local name = locale.s(p.label)
-				return if n > 0 then `{name} · {locale.s("ds.transcript.delegated.running", { n = n })}` else name
+			title = locale.t(p.label),
+			hovered = hovered,
+			summary = function(): string
+				return summary:get()
 			end,
 			open = p.open,
 			on_toggle = p.on_toggle,
@@ -1188,9 +1200,6 @@ local function lanes_part(p: LanesPart): Node
 				focusable = true,
 				focus = control.ring,
 				rounded = PanelHome.inner(4),
-				on_hover = function(inside: boolean)
-					hovered:set(inside)
-				end,
 				on_key = function(e: any): boolean?
 					if (e.key == "Enter" or e.key == " ") and not (e.cmd or e.ctrl or e.alt) then
 						p.on_toggle()
@@ -1228,6 +1237,7 @@ local function lanes_part(p: LanesPart): Node
 					h = PanelHome.LANE_H,
 					SessionRow.Pager {
 						id = `{p.list}-pager`,
+						panel_icon = PanelHome.ICON,
 						whole = p.whole,
 						more = function(): number
 							return shown:get().hidden

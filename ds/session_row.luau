@@ -910,6 +910,9 @@ export type SectionProps = {
 	-- Folds (a click on it; folded, how many it holds at its end).
 	open: (() -> boolean)?,
 	count: (() -> number)?,
+	-- A live summary takes the count's place, even while expanded.
+	summary: (() -> string)?,
+	hovered: State<boolean>?,
 	on_toggle: (() -> ())?,
 	id: string?,
 	-- Where it stands, from its list (the sidebar's: laid over its slot).
@@ -935,11 +938,12 @@ function M.Section(props: SectionProps): Node
 	local open = props.open
 	local foldable = open ~= nil and props.on_toggle ~= nil
 	local trail, trail_shown = props.trail, props.trail_shown
+	local summary = props.summary
 	local function trailing(): boolean
 		return trail ~= nil and trail_shown ~= nil and trail_shown()
 	end
 	-- Slate: its chevron under the pointer only, as a group's is.
-	local over = ui.use_state(false)
+	local over = props.hovered or ui.use_state(false)
 	local row: { [any]: any } = {
 		id = props.id,
 		on_hover = function(inside: boolean)
@@ -993,14 +997,15 @@ function M.Section(props: SectionProps): Node
 		ui.div { grow = 1 },
 		if foldable and props.count
 			then ui.show(function(): boolean
-				return not (open :: () -> boolean)() and not trailing()
+				return not trailing() and (not (open :: () -> boolean)() or (summary ~= nil and summary() ~= ""))
 			end, ui.row {
 				shrink = 0,
 				-- (With a trail, back on the line of a section's count without
 				-- one: its trail stands a step further out than words do.)
 				pr = if trail then "$space.1" else nil,
 				M.hint(function(): string
-					return tostring((props.count :: () -> number)())
+					local note = if summary then summary() else ""
+					return if note ~= "" then note else tostring((props.count :: () -> number)())
 				end, if props.card then "$text.secondary" else nil, if props.card then "$font.size.sm" else nil),
 			})
 			else nil,
@@ -1062,6 +1067,8 @@ end
 -- surface, its leading slot, its words), at the list's own width.
 
 export type FrameProps = {
+	-- Panel rows share the launcher's icon column and label gap.
+	panel_icon: number?,
 	name: string | () -> string,
 	lead: Node?,
 	-- Whether its slot shows (with none, its words start at the row's
@@ -1094,7 +1101,10 @@ function M.Frame(r: FrameProps): Node
 	end
 	local content: { any } = {
 		ui.div {
-			w = if leads then motion.tween(ui.computed(slot_w), { duration = 260, ease = "out(3)" }) else M.SLOT,
+			w = if r.panel_icon then r.panel_icon
+				elseif leads then motion.tween(ui.computed(slot_w), { duration = 260, ease = "out(3)" }) else M.SLOT,
+			ml = if r.panel_icon then "$space.2" else nil,
+			mr = if r.panel_icon then "$space.3" else nil,
 			h = M.SLOT,
 			shrink = 0,
 			items = "center",
@@ -1378,6 +1388,7 @@ function M.Header(props: HeaderProps): Node
 end
 
 export type PagerProps = {
+	panel_icon: number?,
 	id: string?,
 	whole: () -> boolean,
 	more: () -> number,
@@ -1396,6 +1407,7 @@ function M.Pager(props: PagerProps): Node
 	local body = M.Frame {
 		id = props.id,
 		class = "group-pager",
+		panel_icon = props.panel_icon,
 		name = says,
 		leads = harness,
 		lead = M.pager_lead(props.whole),
