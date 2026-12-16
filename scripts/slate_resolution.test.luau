@@ -468,7 +468,7 @@ test("More agents reports additional pending requests in a crowded panel",functi
 	for i = 1, 7 do asks[`agent-{i}`] = "approval" end
 	app:set_state("chat.asks",asks)
 	settle(app)
-	expect(app:tree(GROUP)).to_contain("2 need you")
+	expect(app:tree(GROUP)).to_contain("2 pending")
 	expect(app:count(GROUP .. ' >> .panel-home-lane')).to_be(5)
 end)
 
@@ -495,12 +495,12 @@ test("Subagent header separates requests from running work and shares the timer 
 	local row = app:tree(GROUP .. ' >> role:button "Open subagent Review API changes"')
 	expect(edge(app:tree(head),"2 running")).to_be(edge(row,"%d+s"))
 	cmd(app,"related")
-	expect(app:tree(head)).to_contain("1 needs you")
+	expect(app:tree(head)).to_contain("Needs input")
 	expect(app:tree(head)).never.to_contain("running")
 	click(app,head)
 	app:hover(ROW)
 	settle(app)
-	expect(app:tree(head)).to_contain("1 needs you")
+	expect(app:tree(head)).to_contain("Needs input")
 	cmd(app,"five_agents")
 	expect(app:tree(head)).to_contain('text "5"')
 	click(app,head)
@@ -509,16 +509,28 @@ test("Subagent header separates requests from running work and shares the timer 
 	expect(app:tree(head)).never.to_contain('text "5"')
 end)
 
-test("Needs you opens the pending agent from a folded section and clears when answered", function()
+test("The request link opens the pending agent from a folded section and clears when answered", function()
 	local app = start()
 	panel_batch(app,"related")
 	local jump = "#slate-jump-request"
 	local header = "#panel-home-subagents-head"
-	local function x() return app:tree(jump):match(" (%d+),%d+ %d+x") end
-	local before = x()
+	local function bounds(selector)
+		local x, y, w, h = app:tree(selector):match(" (%d+),(%d+) (%d+)x(%d+)")
+		return tonumber(x) + tonumber(w), tonumber(y) + tonumber(h)/2
+	end
+	local before, middle = bounds(jump)
+	local _, header_middle = bounds(header)
+	local row = GROUP .. ' >> role:button "Open subagent Check code examples"'
+	local x, w = app:tree(row):match('text "%d+s" (%d+),%d+ (%d+)x%d+')
+	expect(before - 4).to_be(tonumber(x) + tonumber(w)) -- button inset
+	expect(middle).to_be(header_middle)
+	expect(app:has("#panel-home-subagents-options")).to_be(false)
 	app:hover(header)
 	settle(app)
-	expect(x()).to_be(before)
+	local after = bounds(jump)
+	expect(after).to_be(before)
+	local menu_end = bounds("#panel-home-subagents-options")
+	expect(menu_end < before).to_be(true)
 	click(app,header)
 	expect(app:has(jump)).to_be(true)
 	click(app,jump)
@@ -559,3 +571,18 @@ for _, limits in { {"30s",10,31}, {"1m",31,61}, {"success",115,121}, {"5m",180,3
 		expect(result(app).resolved ~= nil).to_be(true)
 	end)
 end
+
+test("Single requests name the action and multiple requests use a count", function()
+	local app = start()
+	panel_batch(app,"related")
+	local head = "#panel-home-subagents-head"
+	expect(app:tree(head)).to_contain("Needs input")
+	app:set_state("chat.asks",{review="approval"})
+	settle(app)
+	expect(app:tree(head)).to_contain("Needs approval")
+	app:set_state("chat.asks",{review="approval",samples="question"})
+	settle(app)
+	expect(app:tree(head)).to_contain("2 pending")
+	click(app,"#slate-jump-request")
+	expect(tabs(app)[1].chat).to_be("review")
+end)

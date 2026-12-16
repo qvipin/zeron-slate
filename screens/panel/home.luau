@@ -891,6 +891,16 @@ type LanesPart = {
 	on_whole: (on: boolean) -> (),
 }
 
+local function request_label(n: number, kind: string?): string
+	local zh = ui.locale.current == "zh-Hans"
+	if n == 1 then
+		if kind == "approval" then return locale.s("ds.transcript.delegated.needs_approval") end
+		if kind == "input" then return if zh then "需要输入" else "Needs input" end
+		if kind == "plan" then return locale.s("ds.status.plan") end
+	end
+	return if zh then `{n} 项待处理` else `{n} pending`
+end
+
 local function lanes_part(p: LanesPart): Node
 	local all = ui.computed(p.items)
 	-- (Most pressing first, then newest; as they came, else.)
@@ -969,7 +979,7 @@ local function lanes_part(p: LanesPart): Node
 				title = if open then locale.s("ds.sidebar.show_less")
 					else locale.s("ds.sidebar.show_more", { n = count })
 				if requests > 0 then
-					title ..= " · " .. locale.s("ds.transcript.delegated.need_you", { n = requests })
+					title ..= " · " .. request_label(requests, nil)
 				end
 			end
 			-- One pager below all non-archived agents, including settled ones.
@@ -1044,16 +1054,18 @@ local function lanes_part(p: LanesPart): Node
 	-- Count the whole list, even when the preview or section is folded.
 	local summary = ui.computed(function(): string
 		local running, requests = 0, 0
+		local kind: string? = nil
 		for _, lane in all:get() do
 			local k = lane.status
 			if k == "input" or k == "approval" or k == "plan" then
 				requests += 1
+				kind = k
 			elseif k and AT_WORK[k] then
 				running += 1
 			end
 		end
 		if requests > 0 then
-			return locale.s("ds.transcript.delegated.need_you", { n = requests })
+			return request_label(requests, kind)
 		elseif running > 0 then
 			return locale.s("ds.transcript.delegated.running", { n = running })
 		end
@@ -1211,14 +1223,14 @@ local function lanes_part(p: LanesPart): Node
 		id = "slate-jump-request", label = function() return summary:get() end,
 		tooltip = "Open the next request",
 		h = 22, px = "$space.1", py = 0, rounded = "$radius.sm", shrink = 0,
-		bg = "#00000000", color = "$accent", hover = {bg = "$hover"},
+		bg = "#00000000", color = "$accent", hover = { bg = "$hover" },
 		on_click = function()
 			local target = request()
 			if target then p.on_open(target) end
 		end,
-		ui.row { items = "center", gap = "$space.1",
-			ui.text {function() return summary:get() end, text_size = "$font.size.sm", weight = "$font.weight.medium"},
-			Icon {name = "arrow-right", size = 12},
+		ui.text {
+			function(): string return summary:get() end,
+			literal = true, text_size = "$font.size.xs", tabular = true,
 		},
 	})
 	local part = ui.column {
@@ -1237,12 +1249,12 @@ local function lanes_part(p: LanesPart): Node
 			count = function(): number
 				return #all:get()
 			end,
-			trail = ui.row { shrink = 0, items = "center", gap = "$space.1",
-				jump, p.plus,
-				ui.div {
-					w = "$zeron.icon_button.sm", shrink = 0,
-					ui.show(function(): boolean return hovered:get() or menu_open:get() end, dots),
-				},
+			-- Keep the request on the timer edge when the menu appears.
+			trail = ui.row {
+				shrink = 0, items = "center", gap = "$space.1",
+				p.plus,
+				ui.show(function(): boolean return hovered:get() or menu_open:get() end, dots),
+				jump,
 			},
 			trail_shown = function(): boolean
 				return needs() or hovered:get() or menu_open:get()
