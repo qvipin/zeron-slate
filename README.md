@@ -8,11 +8,17 @@ New chats open on **Black Sand** by default. In **Settings → Appearance → Ne
 
 ## Install
 
-**[Download Slate with GitHub (Slate)](https://github.com/qvipin/zeron-slate/releases/latest/download/Slate-Installer.zip)** for Zeron 0.3.32.
+Open Zeron first. On macOS or Linux with Python 3.8+ and the Zeron CLI, run
 
-1. Extract the folder and open Zeron. Run `Install Slate.command` on macOS, `Install Slate.cmd` on Windows or `python3 install.py` on Linux. The launcher uses Python 3.8+ and the Zeron CLI.
-2. Review the two requests in Zeron and choose **Keep** on the Slate preview.
-3. In **Settings → Plugins**, turn off the built-in GitHub plugin before enabling **GitHub (Slate)**. The viewer uses GitHub, network, clipboard, `gh` and `git` access. Use only one GitHub plugin at a time.
+```sh
+curl -fsSL https://github.com/qvipin/zeron-slate/releases/latest/download/install.sh | sh
+```
+
+The [standalone script](https://github.com/qvipin/zeron-slate/releases/latest/download/install.sh) asks Zeron to fetch the latest signed template and GitHub (Slate) plugin. It skips existing and pending installs. For a preview, replace `| sh` with `| sh -s -- --check`. To install one component, use `| sh -s -- --only slate` or `| sh -s -- --only github-slate`.
+
+Review the requests in Zeron and select **Keep** on the Slate preview. In **Settings → Plugins**, turn off the built-in GitHub plugin before enabling **GitHub (Slate)**. The viewer requests GitHub, network, clipboard, `gh` and `git` access.
+
+**[Download the ZIP](https://github.com/qvipin/zeron-slate/releases/latest/download/Slate-Installer.zip)** for Windows or offline setup. Extract the folder, open Zeron and run `Install Slate.cmd` on Windows, `Install Slate.command` on macOS or `python3 install.py` on Linux.
 
 **Manual install** works without Python. In **Settings → Templates → Install**, paste this repository's link or select [slate.zeron-template](https://github.com/qvipin/zeron-slate/releases/latest/download/slate.zeron-template). For the optional PR viewer, use **Settings → Plugins → Install** with [github-slate.zeron-plugin](https://github.com/qvipin/zeron-slate/releases/latest/download/github-slate.zeron-plugin).
 
