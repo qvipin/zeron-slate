@@ -21,7 +21,7 @@ M.archive_days = ui.persist("slate_agents_archive_days", 0)
 
 type Result = {
 	stamp: number, status: string, finished: number?, reviewed: number?, resolved: number?,
-	keep: boolean?, archived: boolean?,
+	keep: boolean?, archived: boolean?, automatic: boolean?,
 }
 local results = ui.persist("slate_agent_results", {} :: { [string]: Result })
 local inactive: { [string]: number } = {}
@@ -43,6 +43,20 @@ function M.result(parent: string, c: any): Result?
 	local r = results:get()[identity(parent, id, native)]
 	if r and r.stamp == stamp and (c.status == nil or r.status == c.status) then return r end
 	return nil
+end
+
+-- Child chats publish their last update. Native agents expose a start
+-- time, so use the first observed completion for those instead.
+function M.completed_at(c: any, r: Result): number?
+	if not r.resolved then return nil end
+	if not c.ref and c.updated and c.updated > 0 then return c.updated end
+	return r.finished or r.resolved
+end
+
+-- Older versions didn't record the source. A manual resolution always
+-- marked the result reviewed, so an unread success was automatic.
+function M.preview(r: Result): boolean
+	return r.status == "done" and (r.automatic == true or r.reviewed == nil)
 end
 
 local function loaded(): string?
@@ -143,6 +157,7 @@ function M.sweep(now: number)
 						and (not tab or not protected(tab)) then
 						r = table.clone(r)
 						r.resolved = now
+						r.automatic = true
 					end
 				end
 				if r.resolved and not selected then
@@ -189,6 +204,7 @@ function M.action(parent: string, mode: string, target: any?)
 		if mode == "restore" then
 			if not r.resolved then return end
 			value.resolved, value.archived, value.keep = nil, nil, true
+			value.automatic = nil
 		else
 			if r.resolved or (r.status == "failed" and (not target or mode ~= "dismiss")) then return end
 			value.reviewed = r.reviewed or os.time()

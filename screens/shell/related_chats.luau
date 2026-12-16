@@ -46,13 +46,18 @@ local function kind(id: string, state: string?, at: number?): status.Kind?
 	return if state and status.KINDS[state :: any] then state :: status.Kind else nil
 end
 
-local function outcome(id: string, c: any, k: status.Kind?): (status.Kind?, string?)
+local function outcome(id: string, c: any, k: status.Kind?): (status.Kind?, string?, number?)
 	local r = resolution.result(id, c)
-	if not r then return k, nil end
+	if not r then return k, nil, nil end
 	if r.resolved then
-		return nil, if r.archived then "Archived" elseif resolution.collapse:get() then "Completed" else nil
+		local bucket = if r.archived then "Archived" elseif resolution.collapse:get() then "Completed" else nil
+		return nil, bucket, resolution.completed_at(c, r)
 	end
-	return if r.status == "failed" then "failed" elseif not r.reviewed then "done" else nil, nil
+	return if r.status == "failed" then "failed" elseif not r.reviewed then "done" else nil, nil, nil
+end
+
+local function pager(label: string?): boolean
+	return label == "More agents" or label == "More completed"
 end
 
 local function list(id: string, expanded: { [string]: boolean }?): { Child }
@@ -72,18 +77,18 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 				if d.id == c.device then device = d.name; break end
 			end
 		end
-		local icon, bucket = outcome(id, c, kind(c.id, state, c.updated))
+		local icon, bucket, finished = outcome(id, c, kind(c.id, state, c.updated))
 		table.insert(rows, {
-			key = `chat:{c.id}`, id = c.id, title = c.title, at = at, device = device,
+			key = `chat:{c.id}`, id = c.id, title = c.title, at = finished or at, device = device,
 			agent = agent, kind = icon, bucket = bucket,
 		})
 	end
 	-- Native agents are published for the loaded transcript only.
 	local native = if loaded(id) then lanes.subagents() else {}
 	for _, a in native do
-		local icon, bucket = outcome(id, a, kind(a.ref, a.status, a.at))
+		local icon, bucket, finished = outcome(id, a, kind(a.ref, a.status, a.at))
 		table.insert(rows, {
-			key = `native:{a.ref}`, id = a.ref, title = a.title, at = a.at,
+			key = `native:{a.ref}`, id = a.ref, title = a.title, at = finished or a.at,
 			agent = true, kind = icon, bucket = bucket,
 		})
 	end
@@ -120,7 +125,16 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 			local disclosure = { id = label, key = `fold:{label}`, agent = true, toggle = label, count = #children, title = title }
 			if label ~= "More agents" then table.insert(visible, disclosure) end
 			if expanded[label] then
-				for _, row in children do table.insert(visible, row) end
+				local extra = if label == "Completed" then #children - PanelHome.LANE_FIRST else 0
+				local all = expanded["More completed"]
+				local limit = if extra > 0 and not all then PanelHome.LANE_FIRST else #children
+				for i = 1, limit do table.insert(visible, children[i]) end
+				if extra > 0 then
+					table.insert(visible, {
+						id = "More completed", key = "fold:More completed", agent = true, toggle = "More completed",
+						title = if all then locale.s("ds.sidebar.show_less") else locale.s("ds.sidebar.show_more", { n = extra }),
+					})
+				end
 			end
 			if label == "More agents" then table.insert(visible, disclosure) end
 		end
@@ -269,6 +283,7 @@ local function content(id: string, open: State<boolean>): Node
 				on_click = function()
 					local row = current()
 					if row.toggle then
+						if row.toggle == "Completed" then expanded:set_key("More completed", nil) end
 						expanded:set_key(row.toggle, not expanded:peek()[row.toggle])
 						return
 					end
@@ -277,19 +292,19 @@ local function content(id: string, open: State<boolean>): Node
 				end,
 				Menu.glyph(function()
 					local label = current().toggle
-					if label == "More agents" then return if expanded:get()[label] then "alt-arrow-up" else "alt-arrow-down" end
+					if label and pager(label) then return if expanded:get()[label] then "alt-arrow-up" else "alt-arrow-down" end
 					if label then return if expanded:get()[label] then "alt-arrow-down" else "alt-arrow-right" end
 					return if current().agent then "bot" else "side-chat"
 				end),
 				FadeText {
 					function()
 						local c = current()
-						if c.toggle == "More agents" then return c.title end
+						if pager(c.toggle) then return c.title end
 						return c.toggle or (if c.device then `{c.title} · {c.device}` else c.title)
 					end,
 					grow = 1, min_w = 0, color = "$text.primary", text_size = "$font.size.md",
 				},
-				if first.toggle == "More agents" then nil else ui.presence(function(): string
+				if pager(first.toggle) then nil else ui.presence(function(): string
 					local c = current()
 					return `{c.kind or ""}:{c.at or 0}:{c.count or 0}`
 				end, function() return corner(current()) end, { shrink = 0 }),

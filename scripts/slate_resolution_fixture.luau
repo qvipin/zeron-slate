@@ -46,6 +46,16 @@ local function batch(count: number, status: string)
 	now.children = { a2 = kids }
 	sessions.now:set(now)
 end
+command("recent_completions", function()
+	batch(21, "done")
+	local now = table.clone(sessions.now:peek())
+	local kids = table.clone(now.children.a2)
+	-- The oldest worker finished last.
+	kids[21] = table.clone(kids[21])
+	kids[21].updated = os.time()
+	now.children = { a2 = kids }
+	sessions.now:set(now)
+end)
 command("large_batch", function() batch(109, "done") end)
 command("running_batch", function() batch(109, "working") end)
 command("eight_agents", function() batch(8, "done") end)

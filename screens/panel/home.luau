@@ -921,7 +921,8 @@ local function lanes_part(p: LanesPart): Node
 	local kept: { [string]: boolean } = {}
 	local expanded = {
 		["More agents"] = ui.use_state(false),
-		Completed = ui.use_state(false),
+		Completed = ui.use_state(nil :: boolean?),
+		["More completed"] = ui.use_state(false),
 		Archived = ui.use_state(false),
 	}
 	local shown = ui.computed(function(): { rows: { any }, hidden: number }
@@ -931,10 +932,12 @@ local function lanes_part(p: LanesPart): Node
 			table.clear(kept)
 		end
 		local more, completed, archived = {}, {}, {}
+		local preview = false
 		for _, l in ordered:get() do
 			if l.result and l.result.archived then
 				table.insert(archived, l)
 			elseif l.result and l.result.resolved and resolution.collapse:get() then
+				preview = preview or resolution.preview(l.result)
 				table.insert(completed, l)
 			elseif p.agents then
 				table.insert(if #rows < PanelHome.LANE_FIRST then rows else more, l)
@@ -954,7 +957,13 @@ local function lanes_part(p: LanesPart): Node
 			end
 		end
 		local function section(label: string, items: { any })
-			if #items == 0 then return end
+			-- Reuse the completed list for its overflow, without copying hidden rows.
+			local offset = if label == "More completed" then PanelHome.LANE_FIRST else 0
+			local count = #items - offset
+			if count <= 0 then return end
+			local open = expanded[label]:get()
+			if open == nil then open = label == "Completed" and preview end
+			local pager = label == "More agents" or label == "More completed"
 			local requests = 0
 			if label == "More agents" then
 				for _, l in items do
@@ -964,23 +973,25 @@ local function lanes_part(p: LanesPart): Node
 				end
 			end
 			local title = label
-			if label == "More agents" then
-				title = if expanded[label]:get() then locale.s("ds.sidebar.show_less")
-					else locale.s("ds.sidebar.show_more", { n = #items })
-				if requests > 0 and not expanded[label]:get() then
+			if pager then
+				title = if open then locale.s("ds.sidebar.show_less")
+					else locale.s("ds.sidebar.show_more", { n = count })
+				if requests > 0 and not open then
 					title ..= " · " .. locale.s("ds.transcript.delegated.need_you", { n = requests })
 				end
 			end
 			-- The pager follows the last visible agent. Completed and Archived
 			-- are section headings, so their rows follow them.
-			local pager = label == "More agents"
 			local disclosure = {
-				id = `section:{label}`, section = label, title = title, count = #items,
-				label = if pager then title else `{title} ({#items})`,
+				pager = pager, open = open,
+				id = `section:{label}`, section = label, title = title, count = count,
+				label = if pager then title else `{title} ({count})`,
 			}
 			if not pager then table.insert(rows, disclosure) end
-			if expanded[label]:get() then
-				for _, row in items do table.insert(rows, row) end
+			if open then
+				local limit = if label == "Completed" then PanelHome.LANE_FIRST else #items
+				for i = offset + 1, math.min(limit, #items) do table.insert(rows, items[i]) end
+				if label == "Completed" then section("More completed", items) end
 			end
 			if pager then table.insert(rows, disclosure) end
 		end
@@ -1002,7 +1013,13 @@ local function lanes_part(p: LanesPart): Node
 				end
 			end
 			for label, toggle in expanded do
-				if not present[label] and toggle:peek() then toggle:set(false) end
+				if not present[label] then
+					if label == "Completed" then
+						if toggle:peek() ~= nil then toggle:set(nil) end
+					elseif toggle:peek() then
+						toggle:set(false)
+					end
+				end
 			end
 		end)
 	end
@@ -1061,13 +1078,13 @@ local function lanes_part(p: LanesPart): Node
 					class = "panel-home-disclosure",
 					panel_icon = PanelHome.ICON,
 					name = function() return now:get().label end,
-					on_click = function() toggle:set(not toggle:peek()) end,
+					on_click = function() toggle:set(not now:peek().open) end,
 					lead = Icon {
 						name = function()
-							if first.section == "More agents" then
-								return if toggle:get() then "alt-arrow-up" else "alt-arrow-down"
+							if first.pager then
+								return if now:get().open then "alt-arrow-up" else "alt-arrow-down"
 							end
-							return if toggle:get() then "alt-arrow-down" else "alt-arrow-right"
+							return if now:get().open then "alt-arrow-down" else "alt-arrow-right"
 						end,
 						size = 14,
 					},
@@ -1077,7 +1094,7 @@ local function lanes_part(p: LanesPart): Node
 							grow = 1, min_w = 0, color = "$text.secondary", text_size = "$font.size.md",
 							weight = "$font.weight.regular",
 						},
-						if first.section == "More agents" then nil else SessionRow.hint(function() return tostring(now:get().count) end)
+						if first.pager then nil else SessionRow.hint(function() return tostring(now:get().count) end)
 					),
 				},
 			}
@@ -1404,6 +1421,7 @@ local function lanes(props: Props, sid: string): Node
 			local r = resolution.result(sid, l.child or l.sub)
 			l.result = r
 			if r then
+				l.at = resolution.completed_at(l.child or l.sub, r) or l.at
 				l.status = if r.resolved then nil elseif r.status == "failed" then "failed"
 					elseif not r.reviewed then "done" else nil
 			end
