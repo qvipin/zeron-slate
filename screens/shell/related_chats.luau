@@ -117,10 +117,12 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 			local title = if label ~= "More agents" then `{label} ({#children})`
 				elseif expanded[label] then locale.s("ds.sidebar.show_less")
 				else locale.s("ds.sidebar.show_more", { n = #children })
-			table.insert(visible, { id = label, key = `fold:{label}`, agent = true, toggle = label, count = #children, title = title })
+			local disclosure = { id = label, key = `fold:{label}`, agent = true, toggle = label, count = #children, title = title }
+			if label ~= "More agents" then table.insert(visible, disclosure) end
 			if expanded[label] then
 				for _, row in children do table.insert(visible, row) end
 			end
+			if label == "More agents" then table.insert(visible, disclosure) end
 		end
 		rows = visible
 	end

@@ -971,13 +971,18 @@ local function lanes_part(p: LanesPart): Node
 					title ..= " · " .. locale.s("ds.transcript.delegated.need_you", { n = requests })
 				end
 			end
-			table.insert(rows, {
+			-- The pager follows the last visible agent. Completed and Archived
+			-- are section headings, so their rows follow them.
+			local pager = label == "More agents"
+			local disclosure = {
 				id = `section:{label}`, section = label, title = title, count = #items,
-				label = if label == "More agents" then title else `{title} ({#items})`,
-			})
+				label = if pager then title else `{title} ({#items})`,
+			}
+			if not pager then table.insert(rows, disclosure) end
 			if expanded[label]:get() then
 				for _, row in items do table.insert(rows, row) end
 			end
+			if pager then table.insert(rows, disclosure) end
 		end
 		section("More agents", more)
 		section("Completed", completed)

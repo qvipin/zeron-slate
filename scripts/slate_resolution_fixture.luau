@@ -48,6 +48,7 @@ local function batch(count: number, status: string)
 end
 command("large_batch", function() batch(109, "done") end)
 command("running_batch", function() batch(109, "working") end)
+command("eight_agents", function() batch(8, "done") end)
 command("five_agents", function() batch(5, "done") end)
 command("comparison", function()
 	batch(109, "done")
