@@ -1,0 +1,58 @@
+{
+  "commands": [
+    "gh",
+    "git"
+  ],
+  "description": "Zeron's GitHub plugin with Slate's redesigned pull request panel. Turn the built-in GitHub plugin off while this is on.",
+  "entry": "init.luau",
+  "icon": "icon.svg",
+  "id": "github-slate",
+  "name": "GitHub (Slate)",
+  "permissions": [
+    "ui.add",
+    "sessions.read",
+    "files.read",
+    "panel.tabs",
+    "navigate",
+    "links.open",
+    "pages.add",
+    "notifications",
+    "network",
+    "github",
+    "commands",
+    "clipboard"
+  ],
+  "settings": [
+    {
+      "default": true,
+      "description": "A pull request link in a chat opens here, beside the chat. Off, it opens where your other links do.",
+      "id": "open_pr_links",
+      "kind": "switch",
+      "label": "Open pull request links in Zeron"
+    }
+  ],
+  "signature": {
+    "files": {
+      "badge.luau": "d83a5f53124076548e7d7d6bc5d2965788843f201668288e46d5b4ff45632b1e",
+      "board.luau": "30fc669bdee3bd821f1e164b6fb29d2866b2cd4d5e12e220fbfa14fb6925851b",
+      "card_row.luau": "ee394d2cf797f7e0c685686f949fc00c865056983497e76b0cb392d640fcfa41",
+      "gh.luau": "99df5799e5c56e46f458cb46ab5368223711b275143fe6f525addfac5b440b1a",
+      "git_history.luau": "652ea6ffd776cc010604948013897988e2097083e3f38c4b1676d3e23ca8e27e",
+      "git_slot.luau": "25dcd351f387623531063477f03fc3acbaac62f6564cda630475fd79e1849518",
+      "html.luau": "db5303c1f1b79a412394a89a666a762cd5ad87693e72a92e381ae6dd8fc84443",
+      "icon.svg": "377ce3c0dd6181e4350bdc9816a3e6440f0f33ca9dafa3eeabbf837976fdf11f",
+      "init.luau": "c976116cddee64fc07cd22ef2552a447e03152115a48c12ea8bfab9ea85322ff",
+      "locales/en.json": "3ba7ec441580f746a119eaf282903e4e07cdb65699a5721f97fc0797ec82960a",
+      "locales/zh-Hans.json": "863a5688fa81dcbfcc75f63244993cf86b897460c31e5e2e8724b1317550f2a7",
+      "notices.luau": "cc45199cab161a8dd5fcbe9383e200582aa971a69c118091cbc2936fd1b17b8c",
+      "panel_row.luau": "74c3d1a1162230dba97d65d68fd3b6e9cc6a9deb8ca08c39d6312fa9e6cd69e8",
+      "pulls.luau": "33652910431900da7d12c7249432d59521f01d212c677211be4244d96b81e17d",
+      "viewer.luau": "97d5118c2f75f22f923eec82a8f12a5c08ae813705139af0cd7b12798190ef7e",
+      "watch.luau": "47b18c17fb28665e77adc127abe638ad1f7068d08f7003df3c2919e2b317e288",
+      "zeron.luau": "a5f50d8840907893142590b024a095b0f39d1d28aaa06589708f73f8ac01c98d"
+    },
+    "key": "-LbT5V9Mi_zrnOPDOfV88PGtVV_526e_ubuhZXkpVKY",
+    "sig": "s-ajkInrA4UbWNF27dXFGpH9HFavu7uZoZ9hxatkbAq6WLx6DA9sGBQoqrh7kesW9Uxnz-8I3TQtBWsg_XGbCw"
+  },
+  "version": "0.1.0"
+}

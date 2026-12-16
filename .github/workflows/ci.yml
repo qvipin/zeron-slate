@@ -8,6 +8,13 @@ permissions:
   contents: read
 
 jobs:
+  installer:
+    name: Installer checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B .distribution/test_installer.py
+
   attribution:
     name: No AI attribution
     runs-on: ubuntu-latest

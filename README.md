@@ -8,10 +8,15 @@ New chats open on **Black Sand** by default. In **Settings → Appearance → Ne
 
 ## Install
 
-Pretty Simple:
-1. In Zeron, open **Settings → Templates → Install**.
-2. Paste this repository's link, or pick `slate.zeron-template` from the [latest release](../../releases/latest).
-3. Allow it in the window Zeron opens, then click **Keep**. Until then it runs as a preview.
+**[Download Slate with GitHub (Slate)](https://github.com/qvipin/zeron-slate/releases/latest/download/Slate-Installer.zip)** for Zeron 0.3.32.
+
+1. Extract the folder and open Zeron. Run `Install Slate.command` on macOS, `Install Slate.cmd` on Windows or `python3 install.py` on Linux. The launcher uses Python 3.8+ and the Zeron CLI.
+2. Review the two requests in Zeron and choose **Keep** on the Slate preview.
+3. In **Settings → Plugins**, turn off the built-in GitHub plugin before enabling **GitHub (Slate)**. The viewer uses GitHub, network, clipboard, `gh` and `git` access. Use only one GitHub plugin at a time.
+
+**Manual install** works without Python. In **Settings → Templates → Install**, paste this repository's link or select [slate.zeron-template](https://github.com/qvipin/zeron-slate/releases/latest/download/slate.zeron-template). For the optional PR viewer, use **Settings → Plugins → Install** with [github-slate.zeron-plugin](https://github.com/qvipin/zeron-slate/releases/latest/download/github-slate.zeron-plugin).
+
+[Plugin source](.distribution/github-slate) · [Installer source and build instructions](.distribution)
 
 Slate's colours apply unless you've picked a theme of your own. To switch to them, choose **Slate** in Settings → Themes.
 
@@ -23,6 +28,12 @@ Zeron checks the link for new versions and asks before updating.
 - Choose **Custom order** in the sidebar view menu to arrange pinned groups and pinned chats together. The mixed order stays on this device. Switching to **Recent activity** keeps your earlier pin order.
 - Click a chat’s bot count to see its side chats and subagents. You can also right-click the parent and choose **Related chats**. Pick a row to open its panel tab. Native subagent details are available while the parent transcript is loaded.
 - To continue work on another device or project, choose it in an open chat’s **Work in** menu. Slate prepares a new draft with the original chat attached. You can edit it before sending.
+
+## Projects and subagents
+
+- Click a project icon to preview a new symbol, initials, emoji or image. Choose a background, adjust its opacity and resize the icon. Select **Save** to apply it. Slate keeps these style adjustments on this device.
+- In the panel, click **Needs you →** to open a pending request, even with Subagents folded. The options menu appears on hover.
+- **Settings → Activity & Notifications → Auto-resolve subagents** controls cleanup. Successful results move to Completed after 30 seconds by default. You can wait until review or turn it off. The five most recent results stay visible. Show more reveals older results.
 
 ## Pull requests in a chat
 
