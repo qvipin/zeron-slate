@@ -32,7 +32,7 @@ Zeron checks the link for new versions and asks before updating.
 
 - Press **⌥⌘G** on macOS or **Ctrl+Alt+G** elsewhere to create a group. The **+** beside a group starts a chat there after you choose a project. In a new draft, **Work in → Add to group** lets you choose a folder before sending.
 - Choose **Custom order** in the sidebar view menu to arrange pinned groups and pinned chats together. The mixed order stays on this device. Switching to **Recent activity** keeps your earlier pin order.
-- Click a chat’s bot count to see its side chats and subagents. You can also right-click the parent and choose **Related chats**. Pick a row to open its panel tab. Native subagent details are available while the parent transcript is loaded.
+- Click a chat’s bot count to see its side chats and subagents. You can also right-click the parent and choose **Related chats**. The preview shows up to five chats. Pick a row to open its tab or choose **Show more** to open the expanded list in the right panel. Right-click a child in the panel for all its linked PRs. Native subagent details are available while the parent transcript is loaded.
 - To continue work on another device or project, choose it in an open chat’s **Work in** menu. Slate prepares a new draft with the original chat attached. You can edit it before sending.
 
 ## Projects and subagents

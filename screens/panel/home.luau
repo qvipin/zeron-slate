@@ -867,10 +867,30 @@ end
 -- Keep busy side chats visible, including those waiting for a response.
 local AT_WORK = { working = true, waiting = true, connecting = true, input = true, approval = true, plan = true }
 
--- Side chats keep their live rows. Subagents have a bounded preview,
--- including during bursts of starts and finishes. The full list stays
--- available without changing the read or resolution state of any agent.
+-- A one-shot request can arrive before the panel mounts, or while it is
+-- already open. Only the target chat and section may consume it.
+local reveal = ui.state("slate_panel_related", nil :: { parent: string, part: string }?)
+ui.effect(function()
+	local id = route.current:get().session
+	local wanted = reveal:peek()
+	if wanted and wanted.parent ~= id then reveal:set(nil) end
+end)
+
+function M.reveal_related(sid: string, part: string)
+	ui.batch(function()
+		if part == "side" or part == "both" then
+			folds:set_key(`{sid}/side`, nil)
+			whole:set_key(`{sid}/side`, true)
+		end
+		if part ~= "side" then folds:set_key(`{sid}/subagents`, nil) end
+		reveal:set({ parent = sid, part = part })
+	end)
+end
+
+-- Side chats keep their live rows. Subagents have a bounded preview.
+-- Showing the full list never marks a child as read or resolved.
 type LanesPart = {
+	parent: string,
 	agents: boolean?,
 	id: string,
 	list: string,
@@ -1025,6 +1045,28 @@ local function lanes_part(p: LanesPart): Node
 			settled = not live
 		end)
 	end
+	local header = ui.ref()
+	ui.effect(function()
+		local wanted = reveal:get()
+		if not wanted or wanted.parent ~= p.parent then return end
+		local part = wanted.part
+		local target_agents = part ~= "side"
+		if target_agents ~= (p.agents == true) then return end
+		-- The header mounts once the parent has published its children.
+		if not p.open() or not header:get() then return end
+		if p.agents then
+			expanded[if part == "archive" then "Archived" else "More agents"]:set(true)
+		end
+		-- The panel and fold need their final height before the scroll
+		-- extent includes the extra rows. Abandon a stale navigation.
+		ui.after(SessionRow.FOLD.open, function()
+			local current = header:peek()
+			reveal:set(nil)
+			if current and route.current:peek().session == p.parent and p.open() then
+				current:scroll_into_view({ block = "start", animate = false })
+			end
+		end)
+	end)
 	local function paged(): boolean
 		return shown:get().hidden > 0
 	end
@@ -1261,6 +1303,7 @@ local function lanes_part(p: LanesPart): Node
 			end,
 			frame = {
 				id = `{p.id}-head`,
+				ref = header,
 				-- Match the end of a row's time, allowing for the button inset.
 				pr = "$space.1",
 				w_full = true,
@@ -1680,6 +1723,7 @@ local function lanes(props: Props, sid: string): Node
 			}),
 		},
 		lanes_part {
+			parent = sid,
 			id = "panel-home-side",
 			list = "panel-home-side-list",
 			label = "panel.home.side_chats",
@@ -1704,6 +1748,7 @@ local function lanes(props: Props, sid: string): Node
 			on_whole = set_whole("side"),
 		},
 		lanes_part {
+			parent = sid,
 			id = "panel-home-subagents",
 			agents = true,
 			list = "panel-home-subagent-list",

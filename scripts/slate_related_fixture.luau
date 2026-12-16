@@ -35,4 +35,21 @@ ui.command { id = "related_native", title = "Show a native agent", run = functio
 	store.session:set({ id = "a2", state = "ready", title = "Write the docs", device = "mac", project = "atlas", agent = "openai", harness = "codex" } :: any)
 	native:set({ { ref = "r1", title = "Trace failures", status = "running", at = os.time() - 120 } })
 end }
+ui.command { id = "related_crowded", title = "A mix of side chats, links and agents", run = function()
+	local at = os.time()
+	local kids = {
+		{ id = "outline", parent = "a2", title = "Mark GitHub PRs Ready", device = "mac", child_kind = "side", created = at - 3610, updated = at - 3600 },
+		{ id = "theme", parent = "a2", title = "Implement Theme Value PR", device = "mac", child_kind = "side", created = at - 7250, updated = at - 7200 },
+	}
+	local names = { "Review mixed pin ordering", "Check panel shortcuts", "Verify plan mode", "Validate desktop commands" }
+	for i = 1, 117 do
+		table.insert(kids, {id = `r{i}`, parent = "a2", title = names[i] or `Review change {i}`,
+			device = "mac", child_kind = "subagent", created = at - 3600 - i * 60,
+			updated = at - i * 60, status = if i == 117 then "input" else "done", agent = "openai"})
+	end
+	children(kids)
+end }
+ui.command { id = "related_demo", title = "Linked PR in the preview", run = function()
+	require("@app/screens/shell/plugin_links").link("outline", {number=25, url="https://github.com/qvipin/zeron-slate/pull/25", state="open"})
+end }
 return root
