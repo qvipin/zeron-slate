@@ -9,7 +9,7 @@ local agents = require("@app/screens/panel/resolution")
 local M = {}
 local AGENTS = "Subagents"
 local AUTO = "Auto-resolve subagents"
-local COLLAPSE = "Collapse resolved agents"
+local HIDE_IN_TRAY = "Hide resolved agents in the task tray"
 local CLOSE = "Close inactive resolved tabs"
 local ARCHIVE = "Archive resolved agents"
 local EARLIER = "Move idle chats to Earlier"
@@ -23,7 +23,7 @@ local INACTIVE = if ui.locale.current == "zh-Hans" then "非活跃聊天" else "
 M.rows = {
 	{ key = "earlier", title = EARLIER, section = SECTIONS, terms = "active settled idle chats seven days" },
 	{ key = "agent_auto", title = AUTO, section = AGENTS, terms = "subagent cleanup automatic completion" },
-	{ key = "agent_collapse", title = COLLAPSE, section = AGENTS, terms = "subagent completed hide" },
+	{ key = "agent_collapse", title = HIDE_IN_TRAY, section = AGENTS, terms = "subagent completed hide" },
 	{ key = "agent_close", title = CLOSE, section = AGENTS, terms = "subagent cleanup tabs" },
 	{ key = "agent_archive", title = ARCHIVE, section = AGENTS, terms = "subagent archive cleanup" },
 	{ key = "working", title = WORKING, section = SECTIONS, terms = "working running agent sidebar section tab" },
@@ -76,20 +76,23 @@ function M.sections(): { Node }
 			ds.Settings.Group {
 				row("agent_auto", {
 					label = AUTO,
-					help = "Move successful results to Completed 30 seconds after they finish or after you review them. Failures stay visible.",
+					help = "Successful results turn gray after the delay. Choose After review to start the two-minute timer when you read them. Failures stay visible.",
 					control = ds.Select {
 						value = agents.auto, name = AUTO, w = 160,
 						options = {
-							{ value = "success", label = "After completion" },
+							{ value = "30s", label = "After 30 seconds" },
+							{ value = "1m", label = "After 1 minute" },
+							{ value = "success", label = "After 2 minutes" },
+							{ value = "5m", label = "After 5 minutes" },
 							{ value = "reviewed", label = "After review" },
 							{ value = "never", label = "Never" },
 						},
 					},
 				}),
 				row("agent_collapse", {
-					label = COLLAPSE,
-					help = "Collect resolved results under Completed in the panel and Related chats.",
-					control = ds.Switch { value = agents.collapse, label = COLLAPSE },
+					label = HIDE_IN_TRAY,
+					help = "Resolved agents stay available in the panel and Related chats.",
+					control = ds.Switch { value = agents.hide_in_tray, label = HIDE_IN_TRAY },
 				}),
 				row("agent_close", {
 					label = CLOSE,

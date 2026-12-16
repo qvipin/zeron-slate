@@ -29,7 +29,7 @@ command("native_done", function()
 	store.session:set({ id="a2", state="ready", device="mac", title="Write the docs", project="atlas" } :: any)
 	ui.shared("chat.subagents", {} :: { any }):set({{ ref="r1", title="Trace failures", status="done", at=1000 }})
 end)
-for _, seconds in { 10, 31, 180, 360, 730, 90000 } do
+for _, seconds in { 10, 31, 61, 115, 121, 180, 301, 360, 730, 90000 } do
 	command(`advance_{seconds}`, function() cleanup.sweep(os.time() + seconds) end)
 end
 
@@ -46,6 +46,21 @@ local function batch(count: number, status: string)
 	now.children = { a2 = kids }
 	sessions.now:set(now)
 end
+command("mixed_agents", function()
+	local now = table.clone(sessions.now:peek())
+	local kids = {}
+	local titles = { "Run integration tests", "Review parser changes", "Check workspace sync", "Audit keyboard shortcuts", "Verify the build", "Compare snapshots", "Check the docs" }
+	for i, title in titles do
+		local at = os.time() - (if i == 1 then 480 elseif i == 2 then 560 else (i - 1) * 60)
+		table.insert(kids, {
+			id = `agent-{i}`, title = title, parent = "a2", device = "mac", agent = "openai",
+			child_kind = "subagent", created = at, updated = at,
+			status = if i == 1 then "working" elseif i == 2 then "input" else "done",
+		})
+	end
+	now.children = { a2 = kids }
+	sessions.now:set(now)
+end)
 command("recent_completions", function()
 	batch(21, "done")
 	local now = table.clone(sessions.now:peek())

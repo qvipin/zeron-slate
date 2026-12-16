@@ -21,10 +21,10 @@ local control = require("@ds/control")
 local M = {}
 local asks = ui.shared("chat.asks", {} :: { [string]: string })
 local LABEL = "Related chats"
-local SECTIONS = { "More agents", "Completed", "Archived" }
+local SECTIONS = { "More agents", "Archived" }
 type Child = {
 	key: string, id: string, title: string, at: number?, device: string?,
-	bucket: string?, toggle: string?, count: number?, pull: Pulls.Pull?, kind: status.Kind?, agent: boolean, summary: boolean?, heading: boolean?, divider: boolean?,
+	settled: boolean?, bucket: string?, toggle: string?, count: number?, pull: Pulls.Pull?, kind: status.Kind?, agent: boolean, summary: boolean?, heading: boolean?, divider: boolean?,
 }
 local function parent(id: string): sessions.Chat?
 	for _, c in sessions.now:get().chats do
@@ -50,14 +50,13 @@ local function outcome(id: string, c: any, k: status.Kind?): (status.Kind?, stri
 	local r = resolution.result(id, c)
 	if not r then return k, nil, nil end
 	if r.resolved then
-		local bucket = if r.archived then "Archived" elseif resolution.collapse:get() then "Completed" else nil
-		return nil, bucket, resolution.completed_at(c, r)
+		return nil, if r.archived then "Archived" else nil, resolution.completed_at(c, r)
 	end
 	return if r.status == "failed" then "failed" elseif not r.reviewed then "done" else nil, nil, nil
 end
 
 local function pager(label: string?): boolean
-	return label == "More agents" or label == "More completed"
+	return label == "More agents"
 end
 
 local function list(id: string, expanded: { [string]: boolean }?): { Child }
@@ -80,7 +79,7 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 		local icon, bucket, finished = outcome(id, c, kind(c.id, state, c.updated))
 		table.insert(rows, {
 			key = `chat:{c.id}`, id = c.id, title = c.title, at = finished or at, device = device,
-			agent = agent, kind = icon, bucket = bucket,
+			agent = agent, kind = icon, bucket = bucket, settled = finished ~= nil,
 		})
 	end
 	-- Native agents are published for the loaded transcript only.
@@ -89,7 +88,7 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 		local icon, bucket, finished = outcome(id, a, kind(a.ref, a.status, a.at))
 		table.insert(rows, {
 			key = `native:{a.ref}`, id = a.ref, title = a.title, at = finished or a.at,
-			agent = true, kind = icon, bucket = bucket,
+			agent = true, kind = icon, bucket = bucket, settled = finished ~= nil,
 		})
 	end
 	if #native == 0 and (p.running_subagents or 0) > 0 then
@@ -99,6 +98,7 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 	end
 	table.sort(rows, function(a, b)
 		if a.agent ~= b.agent then return not a.agent end
+		if (a.settled == true) ~= (b.settled == true) then return not a.settled end
 		local x, y = SessionRow.URGENCY[a.kind or ""] or 99, SessionRow.URGENCY[b.kind or ""] or 99
 		if x ~= y then return x < y end
 		if a.at ~= b.at then return (a.at or 0) > (b.at or 0) end
@@ -114,7 +114,7 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 		end
 	end
 	if expanded then
-		local visible, buckets = {}, { ["More agents"] = {}, Completed = {}, Archived = {} }
+		local visible, buckets = {}, { ["More agents"] = {}, Archived = {} }
 		for _, row in rows do table.insert(if row.bucket then buckets[row.bucket] else visible, row) end
 		for _, label in SECTIONS do
 			local children = buckets[label]
@@ -125,16 +125,7 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 			local disclosure = { id = label, key = `fold:{label}`, agent = true, toggle = label, count = #children, title = title }
 			if label ~= "More agents" then table.insert(visible, disclosure) end
 			if expanded[label] then
-				local extra = if label == "Completed" then #children - PanelHome.LANE_FIRST else 0
-				local all = expanded["More completed"]
-				local limit = if extra > 0 and not all then PanelHome.LANE_FIRST else #children
-				for i = 1, limit do table.insert(visible, children[i]) end
-				if extra > 0 then
-					table.insert(visible, {
-						id = "More completed", key = "fold:More completed", agent = true, toggle = "More completed",
-						title = if all then locale.s("ds.sidebar.show_less") else locale.s("ds.sidebar.show_more", { n = extra }),
-					})
-				end
+				for _, child in children do table.insert(visible, child) end
 			end
 			if label == "More agents" then table.insert(visible, disclosure) end
 		end
@@ -207,8 +198,8 @@ end
 function M.entry(id: string): any
 	local entries = {}
 	local section: boolean? = nil
-	local buckets = { ["More agents"] = {}, Completed = {}, Archived = {} }
-	local count = { ["More agents"] = 0, Completed = 0, Archived = 0 }
+	local buckets = { ["More agents"] = {}, Archived = {} }
+	local count = { ["More agents"] = 0, Archived = 0 }
 	for _, row in list(id) do
 		if section ~= row.agent then
 			section = row.agent
@@ -283,7 +274,6 @@ local function content(id: string, open: State<boolean>): Node
 				on_click = function()
 					local row = current()
 					if row.toggle then
-						if row.toggle == "Completed" then expanded:set_key("More completed", nil) end
 						expanded:set_key(row.toggle, not expanded:peek()[row.toggle])
 						return
 					end
@@ -302,7 +292,8 @@ local function content(id: string, open: State<boolean>): Node
 						if pager(c.toggle) then return c.title end
 						return c.toggle or (if c.device then `{c.title} · {c.device}` else c.title)
 					end,
-					grow = 1, min_w = 0, color = "$text.primary", text_size = "$font.size.md",
+					grow = 1, min_w = 0, text_size = "$font.size.md",
+					color = function() return if current().settled then "$text.secondary" else "$text.primary" end,
 				},
 				if pager(first.toggle) then nil else ui.presence(function(): string
 					local c = current()

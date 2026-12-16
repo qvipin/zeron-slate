@@ -901,6 +901,7 @@ local function lanes_part(p: LanesPart): Node
 			came[l] = i
 		end
 		local function rank(l: any): number
+			if l.result and l.result.resolved then return 100 end
 			return if l.status then SessionRow.URGENCY[l.status] or 99 else 99
 		end
 		table.sort(list, function(a: any, b: any): boolean
@@ -921,8 +922,6 @@ local function lanes_part(p: LanesPart): Node
 	local kept: { [string]: boolean } = {}
 	local expanded = {
 		["More agents"] = ui.use_state(false),
-		Completed = ui.use_state(nil :: boolean?),
-		["More completed"] = ui.use_state(false),
 		Archived = ui.use_state(false),
 	}
 	local shown = ui.computed(function(): { rows: { any }, hidden: number }
@@ -931,14 +930,10 @@ local function lanes_part(p: LanesPart): Node
 		if not p.open() then
 			table.clear(kept)
 		end
-		local more, completed, archived = {}, {}, {}
-		local preview = false
+		local more, archived = {}, {}
 		for _, l in ordered:get() do
 			if l.result and l.result.archived then
 				table.insert(archived, l)
-			elseif l.result and l.result.resolved and resolution.collapse:get() then
-				preview = preview or resolution.preview(l.result)
-				table.insert(completed, l)
 			elseif p.agents then
 				table.insert(if #rows < PanelHome.LANE_FIRST then rows else more, l)
 			elseif l.status and AT_WORK[l.status] then
@@ -957,15 +952,12 @@ local function lanes_part(p: LanesPart): Node
 			end
 		end
 		local function section(label: string, items: { any })
-			-- Reuse the completed list for its overflow, without copying hidden rows.
-			local offset = if label == "More completed" then PanelHome.LANE_FIRST else 0
-			local count = #items - offset
-			if count <= 0 then return end
+			local count = #items
+			if count == 0 then return end
 			local open = expanded[label]:get()
-			if open == nil then open = label == "Completed" and preview end
-			local pager = label == "More agents" or label == "More completed"
+			local pager = label == "More agents"
 			local requests = 0
-			if label == "More agents" then
+			if pager and not open then
 				for _, l in items do
 					if l.status == "approval" or l.status == "input" or l.status == "plan" then
 						requests += 1
@@ -976,12 +968,11 @@ local function lanes_part(p: LanesPart): Node
 			if pager then
 				title = if open then locale.s("ds.sidebar.show_less")
 					else locale.s("ds.sidebar.show_more", { n = count })
-				if requests > 0 and not open then
+				if requests > 0 then
 					title ..= " · " .. locale.s("ds.transcript.delegated.need_you", { n = requests })
 				end
 			end
-			-- The pager follows the last visible agent. Completed and Archived
-			-- are section headings, so their rows follow them.
+			-- One pager below all non-archived agents, including settled ones.
 			local disclosure = {
 				pager = pager, open = open,
 				id = `section:{label}`, section = label, title = title, count = count,
@@ -989,14 +980,11 @@ local function lanes_part(p: LanesPart): Node
 			}
 			if not pager then table.insert(rows, disclosure) end
 			if open then
-				local limit = if label == "Completed" then PanelHome.LANE_FIRST else #items
-				for i = offset + 1, math.min(limit, #items) do table.insert(rows, items[i]) end
-				if label == "Completed" then section("More completed", items) end
+				for _, item in items do table.insert(rows, item) end
 			end
 			if pager then table.insert(rows, disclosure) end
 		end
 		section("More agents", more)
-		section("Completed", completed)
 		section("Archived", archived)
 		return { rows = rows, hidden = hidden }
 	end)
@@ -1005,22 +993,26 @@ local function lanes_part(p: LanesPart): Node
 	end)
 	-- A new batch starts folded even if the last batch was expanded.
 	if p.agents then
+		local settled = false
 		ui.effect(function()
 			local present = {}
+			local live = false
+			for _, l in all:get() do
+				if not (l.result and l.result.resolved) then
+					live = true
+					break
+				end
+			end
 			if p.open() then
 				for _, row in rows:get() do
 					if row.section then present[row.section] = true end
 				end
 			end
 			for label, toggle in expanded do
-				if not present[label] then
-					if label == "Completed" then
-						if toggle:peek() ~= nil then toggle:set(nil) end
-					elseif toggle:peek() then
-						toggle:set(false)
-					end
-				end
+				local new_batch = label == "More agents" and settled and live
+				if (new_batch or not present[label]) and toggle:peek() then toggle:set(false) end
 			end
+			settled = not live
 		end)
 	end
 	local function paged(): boolean
@@ -1106,10 +1098,12 @@ local function lanes_part(p: LanesPart): Node
 			local l = lane()
 			return { id = l.id, title = l.title, status = l.status, agent = l.agent, harness = l.harness, agent_icon = l.agent_icon, time = l.at, turn_start = l.turn_start }
 		end
-		local function strong(): boolean
-			return lane().status ~= nil
-		end
 		local hovered = ui.use_state(false)
+		local function strong(): boolean
+			local l = lane()
+			if p.agents then return hovered:get() or not (l.result and l.result.resolved) end
+			return l.status ~= nil
+		end
 		local archive = p.archive
 		local body = SessionRow.Frame {
 			class = "panel-home-lane",

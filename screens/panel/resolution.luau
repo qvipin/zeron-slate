@@ -15,13 +15,15 @@ local M = {}
 -- Respect an existing opt-out when migrating the old review switch.
 local enabled = ui.persist("slate_agents_auto", true)
 M.auto = ui.persist("slate_agents_resolve", if enabled:peek() then "success" else "never")
-M.collapse = ui.persist("slate_agents_collapse", true)
+-- The existing "success" preference follows the default delay.
+local delays = { ["30s"] = 30, ["1m"] = 60, success = 120, ["5m"] = 300, reviewed = 120 }
+M.hide_in_tray = ui.persist("slate_agents_collapse", true)
 M.close_minutes = ui.persist("slate_agents_close_minutes", 5)
 M.archive_days = ui.persist("slate_agents_archive_days", 0)
 
 type Result = {
 	stamp: number, status: string, finished: number?, reviewed: number?, resolved: number?,
-	keep: boolean?, archived: boolean?, automatic: boolean?,
+	keep: boolean?, archived: boolean?,
 }
 local results = ui.persist("slate_agent_results", {} :: { [string]: Result })
 local inactive: { [string]: number } = {}
@@ -53,12 +55,6 @@ function M.completed_at(c: any, r: Result): number?
 	return r.finished or r.resolved
 end
 
--- Older versions didn't record the source. A manual resolution always
--- marked the result reviewed, so an unread success was automatic.
-function M.preview(r: Result): boolean
-	return r.status == "done" and (r.automatic == true or r.reviewed == nil)
-end
-
 local function loaded(): string?
 	local current = store.session:get()
 	return if current and current.state == "ready" then current.id else nil
@@ -79,7 +75,7 @@ function M.hidden_tasks(parent: string): { [string]: boolean }
 	local hidden = {}
 	each(parent, function(c)
 		local r = M.result(parent, c)
-		if r and (r.archived or (r.resolved and M.collapse:get())) then
+		if r and (r.archived or (r.resolved and M.hide_in_tray:get())) then
 			hidden[c.ref or `chat:{c.id}`] = true
 		end
 	end)
@@ -152,12 +148,12 @@ function M.sweep(now: number)
 						r.finished = now
 					end
 					local mode = M.auto:peek()
-					local since = if mode == "success" then r.finished elseif mode == "reviewed" then r.reviewed else nil
-					if since and now - since >= 30 and (native or not pending(id))
+					local delay = delays[mode]
+					local since = if mode == "reviewed" then r.reviewed else r.finished
+					if delay and since and now - since >= delay and (native or not pending(id))
 						and (not tab or not protected(tab)) then
 						r = table.clone(r)
 						r.resolved = now
-						r.automatic = true
 					end
 				end
 				if r.resolved and not selected then
@@ -204,7 +200,6 @@ function M.action(parent: string, mode: string, target: any?)
 		if mode == "restore" then
 			if not r.resolved then return end
 			value.resolved, value.archived, value.keep = nil, nil, true
-			value.automatic = nil
 		else
 			if r.resolved or (r.status == "failed" and (not target or mode ~= "dismiss")) then return end
 			value.reviewed = r.reviewed or os.time()

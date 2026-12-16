@@ -39,7 +39,7 @@ Zeron checks the link for new versions and asks before updating.
 
 - Click a project icon to preview a new symbol, initials, emoji or image. Choose a background, adjust its opacity and resize the icon. Select **Save** to apply it. Slate keeps these style adjustments on this device.
 - In the panel, click **Needs you →** to open a pending request, even with Subagents folded. The options menu appears on hover.
-- **Settings → Activity & Notifications → Auto-resolve subagents** controls cleanup. Successful results move to Completed after 30 seconds by default. You can wait until review or turn it off. The five most recent results stay visible. Show more reveals older results.
+- **Settings → Activity & Notifications → Auto-resolve subagents** controls cleanup. Successful results turn gray in place after two minutes by default. You can adjust the delay, wait until review or turn it off. The panel shows five agents at first, with requests and active work above settled results. **Show more** reveals the rest.
 
 ## Pull requests in a chat
 
