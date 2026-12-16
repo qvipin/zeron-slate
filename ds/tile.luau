@@ -69,6 +69,20 @@ local function extra_art(props: Props): () -> artwork.Art?
 	end
 end
 
+local function icon_ink(style: Style.Style?, hue: string?): string
+	local dark = ui.theme.kind():find("dark", 1, true) ~= nil
+	if style then
+		local alpha = style.opacity or Style.default_opacity(style.background)
+		if alpha >= 55 then
+			if style.background == "solid" then return "$palette.gray.50" end
+			if style.background == "dark" then dark = true end
+			if style.background == "light" then dark = false end
+		end
+	end
+	if not hue then return "$text.secondary" end
+	return if dark then `$palette.{hue}.400` else `$palette.{hue}.700`
+end
+
 local function tile(props: Props, style: Style.Style?): Node
 	local size = props.size or 18
 	local radius = corner(size)
@@ -152,10 +166,7 @@ local function tile(props: Props, style: Style.Style?): Node
 			return ui.div {
 				w = size, h = size, shrink = 0, items = "center", justify = "center",
 				color = function(): string
-					if style and style.background == "solid" then return "$palette.gray.50" end
-					local h = read(hue)
-					if not h then return "$text.secondary" end
-					return if string.find(ui.theme.kind(), "dark", 1, true) then `$palette.{h}.400` else `$palette.{h}.700`
+					return icon_ink(style, read(hue))
 				end,
 				ui.presence(function(): string
 					local found = art()
@@ -167,7 +178,7 @@ local function tile(props: Props, style: Style.Style?): Node
 						if not found then return mark(generated()) end
 						return ui.svg {
 							class = "project-art", w = side, h = side, aria_hidden = true,
-							code = found.svg, tint = if found.mono then "$text.primary" else nil,
+							code = found.svg, tint = if found.mono then (if style and style.background ~= "none" then "currentColor" else "$text.primary") else nil,
 						}
 					end
 					return mark(path)
@@ -242,7 +253,7 @@ local function project_face(props: Props): Node
 	return ui.presence(function(): string
 		local style = current()
 		if not style then return "" end
-		return `{style.background}:{style.hue or read(props.hue) or ""}:{style.symbol or ""}:{style.letters or ""}`
+		return `{style.background}:{style.hue or read(props.hue) or ""}:{style.symbol or ""}:{style.letters or ""}:{style.size or 0}:{style.opacity or -1}`
 	end, function(): Node
 		local style = current()
 		if not style then return tile(props) end
@@ -250,10 +261,10 @@ local function project_face(props: Props): Node
 		local bare = style.background == "none"
 		local hue = style.hue or read(props.hue) or "gray"
 		local function ink(): string
-			if solid then return "$palette.gray.50" end
-			return if ui.theme.kind():find("dark", 1, true) then `$palette.{hue}.400` else `$palette.{hue}.700`
+			return icon_ink(style, hue)
 		end
-		local side = if bare then size else math.floor(size * 0.76 + 0.5)
+		local ratio = math.clamp(style.size or Style.default_size(style.background), 55, 100)
+		local side = math.round(size * ratio / 100)
 		local function content(): Node
 			if style.symbol then
 				return Icon { name = style.symbol :: Icon.Name, size = side, color = ink }
@@ -262,7 +273,7 @@ local function project_face(props: Props): Node
 				return ui.text {
 					style.letters, literal = true, aria_hidden = true,
 					weight = "$font.weight.semibold", color = ink, line_height = size,
-					text_size = ui.raw(math.floor(size * (if two then 0.48 else 0.64) + 0.5), "fit the project initials"),
+					text_size = ui.raw(math.round(size * (if two then 0.48 else 0.64) * ratio / Style.default_size(style.background)), "fit the project initials"),
 				}
 			end
 			if props.cropped then
@@ -281,8 +292,9 @@ local function project_face(props: Props): Node
 			rounded = corner(size), overflow = "hidden",
 			if not bare then ui.div {
 				w = size, h = size, absolute = true, left = 0, top = 0,
-				bg = if solid then `$palette.{hue}.700` else `$palette.{hue}.500`,
-				opacity = if solid then 1 else 0.19,
+				bg = if style.background == "light" then "#fafafa" elseif style.background == "dark" then "#141519"
+					elseif solid then `$palette.{hue}.700` else `$palette.{hue}.500`,
+				opacity = math.clamp(style.opacity or Style.default_opacity(style.background), 0, 100) / 100,
 			} else nil,
 			content(),
 		}

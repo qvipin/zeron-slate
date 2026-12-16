@@ -11,6 +11,17 @@ local artwork = require("@ds/project_art_cache")
 local Icon = require("@ds/icon")
 local M = {}
 local background = ui.state("slate_edit_background", "none")
+local icon_size = ui.state("slate_edit_size", 100)
+local opacity = ui.state("slate_edit_opacity", 100)
+local previous = "none"
+ui.effect(function()
+	local next_bg = background:get()
+	if previous ~= next_bg then
+		if icon_size:peek() == Style.default_size(previous) then icon_size:set(Style.default_size(next_bg)) end
+		opacity:set(Style.default_opacity(next_bg))
+		previous = next_bg
+	end
+end)
 local symbol = ui.state("slate_edit_symbol", "folder")
 local letters = ui.state("slate_edit_letters", "")
 
@@ -105,6 +116,8 @@ local function draft(): Style.Style
 		symbol = if k == "symbol" then symbol:get() else nil,
 		letters = if k == "letters" then (if invalid() then Style.initials(name:get()) else monogram()) else nil,
 		background = background:get(),
+		size = if icon_size:get() ~= Style.default_size(background:get()) then icon_size:get() else nil,
+		opacity = if background:get() ~= "none" and opacity:get() ~= Style.default_opacity(background:get()) then opacity:get() else nil,
 		hue = shown_hue(),
 	}
 end
@@ -115,6 +128,8 @@ local function reset()
 		if reload_state:peek() ~= "loading" then reload_state:set("") end
 		hue:set(nil)
 		background:set("none")
+		icon_size:set(100)
+		opacity:set(100)
 		failed:set(nil)
 	end)
 end
@@ -140,7 +155,10 @@ function M.open(id: string, start: { [string]: any }?, others: { string }?)
 		emoji:set(icon.emoji)
 		image:set(icon.image)
 		hue:set(if style and style.hue then style.hue else icon.hue)
-		background:set(if style then style.background elseif icon.emoji then "tint" else "none")
+		previous = if style then style.background elseif icon.emoji then "tint" else "none"
+		background:set(previous)
+		icon_size:set(if style and style.size then style.size else Style.default_size(previous))
+		opacity:set(if style and style.opacity then style.opacity else Style.default_opacity(previous))
 		symbol:set(if style and style.symbol then style.symbol else "folder")
 		letters:set(if style and style.letters then style.letters else Style.initials(p.name))
 		picture:set(nil)
@@ -466,6 +484,15 @@ local function automatic(): Node
 	}
 end
 
+local function percentage(label: string, value: State<number>, minimum: number): Node
+	local function format(n: number): string return `{math.round(n)}%` end
+	return ui.row {
+		w_full = true, h = 22, items = "center", gap = "$space.3",
+		ui.text { label, text_size = "$font.size.sm", color = "$text.secondary", w = LABEL_W, shrink = 0 },
+		ds.Slider { label = label, value = value, min = minimum, max = 100, step = 1, grow = 1, format = format },
+	}
+end
+
 local function appearance(): Node
 	return ui.column {
 		w_full = true, gap = "$space.3",
@@ -478,10 +505,14 @@ local function appearance(): Node
 					{ value = "none", label = "None" },
 					{ value = "tint", label = "Tint" },
 					{ value = "solid", label = "Solid" },
+					{ value = "light", label = "Light" },
+					{ value = "dark", label = "Dark" },
 				},
 			} },
 		},
 		colours(),
+		ui.show(function(): boolean return background:get() ~= "none" end, percentage("Opacity", opacity, 0)),
+		percentage("Icon size", icon_size, 55),
 	}
 end
 
