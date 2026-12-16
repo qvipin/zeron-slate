@@ -33,6 +33,7 @@
   "screens/chat/lane_tab.luau": "e19cc0f4a9065478",
   "screens/chat/link_menu.luau": "eb5a753720128855",
   "screens/chat/shared.luau": "b84346fb5b771876",
+  "screens/chat/turn_glue.luau": "88c2ad6845619b2b",
   "screens/files/init.luau": "ed2d69933d371860",
   "screens/panel/browser.luau": "93bca20b9739bf6e",
   "screens/panel/home.luau": "8528568826c72862",
