@@ -426,10 +426,32 @@ function M.take_cargo_of(key: string): { any }
 end
 
 function M.restore_cargo_of(key: string, list: { any })
-	local all = table.clone(list)
-	for _, item in M.peek_cargo(key) do
+	-- A delayed failure may race a second attachment. Keep references in
+	-- the newer draft stable, and allocate fresh numbers for collisions.
+	if #list == 0 then return end
+	local current = M.peek_cargo(key)
+	local ids, used, last = {}, {}, 0
+	for _, item in current do
+		if item.id then ids[item.id] = true end
+		if item.mention then
+			used[item.mention] = true
+			last = math.max(last, item.mention)
+		end
+	end
+	local all = {}
+	for _, item in list do
+		if item.id and ids[item.id] then continue end
+		if item.mention then
+			if used[item.mention] then
+				item = table.clone(item)
+				item.mention = last + 1
+			end
+			used[item.mention] = true
+			last = math.max(last, item.mention)
+		end
 		table.insert(all, item)
 	end
+	for _, item in current do table.insert(all, item) end
 	set_cargo(key, all)
 end
 
@@ -1008,6 +1030,8 @@ function M.set_draft_of(key: string, field: string, value: any)
 			M.text:set(value)
 		elseif field == "atoms" then
 			M.atoms:set(value)
+		elseif field == "quotes" then
+			M.quotes:set(value)
 		else
 			M.chosen:set(value)
 		end

@@ -1005,6 +1005,10 @@ local function Composer(): Node
 			ZeronCommands.run(zeron, session_id:peek())
 			return
 		end
+		-- Validate a new destination before taking anything out of its draft.
+		local id = session_id:peek()
+		if not id and where.blocked:peek() then return end
+		local raw_quotes = shared.quotes:peek()
 		local typed, carried, raw_draft, raw_atoms = shared.take()
 		local pack = Carried.pack(carried, typed, text)
 		local attachments = pack.attachments
@@ -1028,19 +1032,20 @@ local function Composer(): Node
 				end
 				ui.batch(function()
 					if shared.peek_text_of(key) == "" then
-						local text = if #raw_atoms > 0 then raw_draft else text_out
+						-- The wire prompt already contains pasted text, comments and
+						-- expanded quotes. Restore the editable draft and its chips once.
 						if active then
-							ComposerAtoms.apply(shared.text, shared.atoms, text, raw_atoms)
+							ComposerAtoms.apply(shared.text, shared.atoms, raw_draft, raw_atoms)
 						else
-							shared.set_draft_of(key, "text", text)
+							shared.set_draft_of(key, "text", raw_draft)
 							shared.set_draft_of(key, "atoms", raw_atoms)
 						end
+						shared.set_draft_of(key, "quotes", raw_quotes)
 					end
 					shared.restore_cargo_of(key, carried)
 				end)
 			end)
 		end
-		local id = session_id:peek()
 		own_notice:set(nil)
 		if id then
 			-- The prompt shows at once, rising to the view's top with its
@@ -1151,11 +1156,6 @@ local function Composer(): Node
 				req.harness = m.harness
 				break
 			end
-		end
-		-- Nowhere it can start (a project no longer there): the line above
-		-- says why, and the draft stays.
-		if where.blocked:peek() then
-			return
 		end
 		local plan = where.plan()
 		-- Capture the destination before either asynchronous create. Cloud
