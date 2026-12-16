@@ -1203,6 +1203,30 @@ local function lanes_part(p: LanesPart): Node
 			at(x + w - menu_w, y + h + 4)
 		end,
 	}
+	-- Keep a pending request reachable even with a folded list.
+	local function request(): any
+		for _, lane in ordered:get() do
+			if lane.status == "approval" or lane.status == "input" or lane.status == "plan" then return lane end
+		end
+		return nil
+	end
+	local function needs(): boolean
+		return p.agents == true and request() ~= nil
+	end
+	local jump = ui.show(needs, ui.button {
+		id = "slate-jump-request", label = function() return summary:get() end,
+		tooltip = "Open the next request",
+		h = 22, px = "$space.1", py = 0, rounded = "$radius.sm", shrink = 0,
+		bg = "#00000000", color = "$accent", hover = {bg = "$hover"},
+		on_click = function()
+			local target = request()
+			if target then p.on_open(target) end
+		end,
+		ui.row { items = "center", gap = "$space.1",
+			ui.text {function() return summary:get() end, text_size = "$font.size.sm", weight = "$font.weight.medium"},
+			Icon {name = "arrow-right", size = 12},
+		},
+	})
 	local part = ui.column {
 		id = p.id,
 		class = "panel-home-fold",
@@ -1219,9 +1243,15 @@ local function lanes_part(p: LanesPart): Node
 			count = function(): number
 				return #all:get()
 			end,
-			trail = ui.row { shrink = 0, items = "center", gap = "$space.1", p.plus or dots, if p.plus then dots else nil },
+			trail = ui.row { shrink = 0, items = "center", gap = "$space.1",
+				jump, p.plus,
+				ui.div {
+					w = "$zeron.icon_button.sm", shrink = 0,
+					ui.show(function(): boolean return hovered:get() or menu_open:get() end, dots),
+				},
+			},
 			trail_shown = function(): boolean
-				return hovered:get() or menu_open:get()
+				return needs() or hovered:get() or menu_open:get()
 			end,
 			frame = {
 				id = `{p.id}-head`,

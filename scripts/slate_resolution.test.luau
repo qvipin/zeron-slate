@@ -505,3 +505,22 @@ test("Subagent header separates requests from running work and shares the timer 
 	settle(app)
 	expect(app:tree(head)).never.to_contain('text "5"')
 end)
+
+test("Needs you opens the pending agent from a folded section and clears when answered", function()
+	local app = start()
+	panel_batch(app,"related")
+	local jump = "#slate-jump-request"
+	local header = "#panel-home-subagents-head"
+	local function x() return app:tree(jump):match(" (%d+),%d+ %d+x") end
+	local before = x()
+	app:hover(header)
+	settle(app)
+	expect(x()).to_be(before)
+	click(app,header)
+	expect(app:has(jump)).to_be(true)
+	click(app,jump)
+	expect(tabs(app)[1].chat).to_be("review")
+	cmd(app,"home_panel")
+	cmd(app,"related_done")
+	expect(app:has(jump)).to_be(false)
+end)
