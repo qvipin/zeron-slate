@@ -114,7 +114,10 @@ local function list(id: string, expanded: { [string]: boolean }?): { Child }
 		for _, label in SECTIONS do
 			local children = buckets[label]
 			if #children == 0 then continue end
-			table.insert(visible, { id = label, key = `fold:{label}`, agent = true, toggle = label, count = #children, title = `{label} ({#children})` })
+			local title = if label ~= "More agents" then `{label} ({#children})`
+				elseif expanded[label] then locale.s("ds.sidebar.show_less")
+				else locale.s("ds.sidebar.show_more", { n = #children })
+			table.insert(visible, { id = label, key = `fold:{label}`, agent = true, toggle = label, count = #children, title = title })
 			if expanded[label] then
 				for _, row in children do table.insert(visible, row) end
 			end
@@ -203,7 +206,7 @@ function M.entry(id: string): any
 	end
 	for _, label in SECTIONS do
 		if count[label] > 0 then
-			table.insert(entries, { label = `{label} ({count[label]})`, icon = if label == "More agents" then "bot" else "check-circle", submenu = buckets[label] })
+			table.insert(entries, { label = if label == "More agents" then locale.s("ds.sidebar.show_more", { n = count[label] }) else `{label} ({count[label]})`, icon = if label == "More agents" then "bot" else "check-circle", submenu = buckets[label] })
 		end
 	end
 	return if #entries > 0 then { label = LABEL, icon = "side-chat", submenu = entries } else nil
@@ -272,17 +275,19 @@ local function content(id: string, open: State<boolean>): Node
 				end,
 				Menu.glyph(function()
 					local label = current().toggle
+					if label == "More agents" then return if expanded:get()[label] then "alt-arrow-up" else "alt-arrow-down" end
 					if label then return if expanded:get()[label] then "alt-arrow-down" else "alt-arrow-right" end
 					return if current().agent then "bot" else "side-chat"
 				end),
 				FadeText {
 					function()
 						local c = current()
+						if c.toggle == "More agents" then return c.title end
 						return c.toggle or (if c.device then `{c.title} · {c.device}` else c.title)
 					end,
 					grow = 1, min_w = 0, color = "$text.primary", text_size = "$font.size.md",
 				},
-				ui.presence(function(): string
+				if first.toggle == "More agents" then nil else ui.presence(function(): string
 					local c = current()
 					return `{c.kind or ""}:{c.at or 0}:{c.count or 0}`
 				end, function() return corner(current()) end, { shrink = 0 }),

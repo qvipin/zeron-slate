@@ -963,10 +963,17 @@ local function lanes_part(p: LanesPart): Node
 					end
 				end
 			end
-			local title = if requests > 0 then `{label} · {requests} need{if requests == 1 then "s" else ""} you` else label
+			local title = label
+			if label == "More agents" then
+				title = if expanded[label]:get() then locale.s("ds.sidebar.show_less")
+					else locale.s("ds.sidebar.show_more", { n = #items })
+				if requests > 0 and not expanded[label]:get() then
+					title ..= " · " .. locale.s("ds.transcript.delegated.need_you", { n = requests })
+				end
+			end
 			table.insert(rows, {
 				id = `section:{label}`, section = label, title = title, count = #items,
-				label = `{title} ({#items})`,
+				label = if label == "More agents" then title else `{title} ({#items})`,
 			})
 			if expanded[label]:get() then
 				for _, row in items do table.insert(rows, row) end
@@ -1051,7 +1058,12 @@ local function lanes_part(p: LanesPart): Node
 					name = function() return now:get().label end,
 					on_click = function() toggle:set(not toggle:peek()) end,
 					lead = Icon {
-						name = function() return if toggle:get() then "alt-arrow-down" else "alt-arrow-right" end,
+						name = function()
+							if first.section == "More agents" then
+								return if toggle:get() then "alt-arrow-up" else "alt-arrow-down"
+							end
+							return if toggle:get() then "alt-arrow-down" else "alt-arrow-right"
+						end,
 						size = 14,
 					},
 					words = SessionRow.line(
@@ -1060,7 +1072,7 @@ local function lanes_part(p: LanesPart): Node
 							grow = 1, min_w = 0, color = "$text.secondary", text_size = "$font.size.md",
 							weight = "$font.weight.regular",
 						},
-						SessionRow.hint(function() return tostring(now:get().count) end)
+						if first.section == "More agents" then nil else SessionRow.hint(function() return tostring(now:get().count) end)
 					),
 				},
 			}

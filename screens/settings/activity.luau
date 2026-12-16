@@ -8,7 +8,7 @@ local Earlier = require("@ds/earlier")
 local agents = require("@app/screens/panel/resolution")
 local M = {}
 local AGENTS = "Subagents"
-local AUTO = "Resolve reviewed results"
+local AUTO = "Auto-resolve subagents"
 local COLLAPSE = "Collapse resolved agents"
 local CLOSE = "Close inactive resolved tabs"
 local ARCHIVE = "Archive resolved agents"
@@ -76,8 +76,15 @@ function M.sections(): { Node }
 			ds.Settings.Group {
 				row("agent_auto", {
 					label = AUTO,
-					help = "Resolve successful results 30 seconds after you view them or mark them read. Failures stay visible until dismissed.",
-					control = ds.Switch { value = agents.auto, label = AUTO },
+					help = "Move successful results to Completed 30 seconds after they finish or after you review them. Failures stay visible.",
+					control = ds.Select {
+						value = agents.auto, name = AUTO, w = 160,
+						options = {
+							{ value = "success", label = "After completion" },
+							{ value = "reviewed", label = "After review" },
+							{ value = "never", label = "Never" },
+						},
+					},
 				}),
 				row("agent_collapse", {
 					label = COLLAPSE,

@@ -12,13 +12,15 @@ local asks = ui.shared("chat.asks", {} :: { [string]: string })
 local drafts = ui.shared("chat.composer.drafts", {} :: { [string]: any })
 
 local M = {}
-M.auto = ui.persist("slate_agents_auto", true)
+-- Respect an existing opt-out when migrating the old review switch.
+local enabled = ui.persist("slate_agents_auto", true)
+M.auto = ui.persist("slate_agents_resolve", if enabled:peek() then "success" else "never")
 M.collapse = ui.persist("slate_agents_collapse", true)
 M.close_minutes = ui.persist("slate_agents_close_minutes", 5)
 M.archive_days = ui.persist("slate_agents_archive_days", 0)
 
 type Result = {
-	stamp: number, status: string, reviewed: number?, resolved: number?,
+	stamp: number, status: string, finished: number?, reviewed: number?, resolved: number?,
 	keep: boolean?, archived: boolean?,
 }
 local results = ui.persist("slate_agent_results", {} :: { [string]: Result })
@@ -113,7 +115,7 @@ function M.sweep(now: number)
 			if not native and asks:peek()[id] then
 				r = nil
 			elseif not r and terminal(c.status) then
-				r = { status = c.status, stamp = stamp }
+				r = { status = c.status, stamp = stamp, finished = now }
 			end
 			if r then
 				local tab = nil
@@ -128,10 +130,20 @@ function M.sweep(now: number)
 					r = table.clone(r)
 					r.reviewed = now
 				end
-				if r.status == "done" and not r.keep and not r.resolved and M.auto:peek()
-					and r.reviewed and now - r.reviewed >= 30 then
-					r = table.clone(r)
-					r.resolved = now
+				-- Start the grace period when we see a successful result, not
+				-- when a long-running job started. Folding does not mark it read.
+				if r.status == "done" and not r.keep and not r.resolved then
+					if not r.finished then
+						r = table.clone(r)
+						r.finished = now
+					end
+					local mode = M.auto:peek()
+					local since = if mode == "success" then r.finished elseif mode == "reviewed" then r.reviewed else nil
+					if since and now - since >= 30 and (native or not pending(id))
+						and (not tab or not protected(tab)) then
+						r = table.clone(r)
+						r.resolved = now
+					end
 				end
 				if r.resolved and not selected then
 					if tab and minutes > 0 and not protected(tab) then
