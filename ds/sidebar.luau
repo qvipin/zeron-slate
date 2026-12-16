@@ -421,16 +421,15 @@ local Earlier = require("@self/earlier")
 -- sessions.
 -- Slate: titles as tall as a row (30), so their highlight has a row's padding.
 local TITLE = 30
--- Slate: a group of yours in Activity's list, T3 Code's thread group
--- (SidebarThreadGroup): its heading (h-9 pt-1: 32 under 4 of room), its
--- chats a step in (ps-5) off a rail under its chevron (start-3, w-2: the
--- rail 8 short of the card), each rail's elbow meeting its card at its
--- middle.
-local GROUP_HEAD, GROUP_ROOM = 32, 6
+-- A folder uses the same trailing gap as each Activity card.
+local GROUP_HEAD = 32
+-- Leave a common time column for short timestamps. Long running clocks
+-- can grow into the title space without colliding with the pin.
+local PIN_TIME = 26
 -- Slate: the rail down a group on its folder's middle, the loose cards'
 -- tiles' middle (TOP and half a tile in); its chats a step past it, their
 -- tiles under its name.
-local GROUP_RAIL, GROUP_INDENT = 20, 26
+local GROUP_RAIL, GROUP_INDENT = TOP + FEED_GLYPH / 2, 26
 -- Slate: the room above a group's header (Reason's groups stand apart).
 local GROUP_SPACE = 6
 -- How far an icon beside a name sits from its line's middle (down;
@@ -468,7 +467,8 @@ local RAIL_UNDER = 10
 -- Slate: a group heading's folder, a tile wide; and how far in a grouped
 -- card its words start (its tile on its group's name's line, the loose
 -- cards' words': GROUP_INDENT + GROUPED_TOP, as TOP + a tile + its gap).
-local GROUP_GLYPH, GROUP_GLYPH_AT, GROUP_FOLDER = 18, 11, 18
+local GROUP_GLYPH = 18
+local GROUP_GLYPH_AT = GROUP_RAIL - GROUP_GLYPH / 2
 local GROUPED_TOP = 8
 -- Slate: Activity's place to pin while a chat or group is dragged and none
 -- is pinned: a card's width at the list's top, this tall.
@@ -2163,11 +2163,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- nothing else to say, the mark then at the title's end (`feed_foot`,
 		-- which its height reads too).
 		local function feed_words(): Node
-			-- (The corner's width, for the pin to keep its gap to what stands
-			-- there.)
-			local corner_w = ui.use_state(0)
 			local function pinned(): boolean
 				return (if list_now then list_now() else (place :: Place).list) == "pinned"
+			end
+			local function pin(): Node
+				return ui.div {
+					shrink = 0, y = FIGURES_Y, color = "$text.tertiary",
+					Icon { name = "pin", size = 12 },
+				}
+			end
+			local function end_of_line(): Node
+				return ui.div {
+					shrink = 0, items = "end",
+					min_w = function(): number return if pinned() then PIN_TIME else 0 end,
+					corner_of("$text.secondary", true),
+				}
 			end
 			local function project_name(): string
 				local p = project_of(s.id)
@@ -2197,40 +2207,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					color = "$text.secondary",
 				},
 				ui.div { grow = 1 },
-				-- Slate: pinned's glyph at the line's right end, just before its
-				-- corner (as T3's one-line rows hold it, after the title and
-				-- before the status slot), never between the tile and the name:
-				-- a pinned card's project name starts on the very line every
-				-- other card's does. Under the pointer, its action laid over the
-				-- corner flush with its end, the glyph keeps its gap to the
-				-- action as it had to the time (the corner's width, measured,
-				-- less the action's glyph's).
-				ui.show(pinned, ui.div {
-					shrink = 0,
-					y = FIGURES_Y,
-					x = function(): number
-						if not (hovered:get() and jump() == nil) then
-							return 0
-						end
-						return corner_w:get() - ((ui.theme.get("zeron.icon_button.glyph.sm") :: number?) or 14)
-					end,
-					color = "$text.tertiary",
-					Icon { name = "pin", size = 12 },
-				}),
-				ui.div {
-					shrink = 0,
-					on_resize = function(size: { w: number, h: number })
-						if math.abs(size.w - corner_w:peek()) >= 0.25 then
-							corner_w:set(size.w)
-						end
-					end,
-					corner_of("$text.secondary", true),
-				},
+				ui.show(pinned, pin()),
+				end_of_line(),
 			}
-			-- Slate: compact, its title on its first line, after its project's
-			-- tile, its pin and its corner at its end (the meta line's own,
-			-- kept its gap to its action as there).
-			local head_corner_w = ui.use_state(0)
+			-- Compact cards put the same pin and corner on the title line.
 			local head = ui.row {
 				w_full = true,
 				h = FEED_LINE,
@@ -2263,29 +2243,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				}),
 				ui.show(function(): boolean
 					return compact_card(place ~= nil and place.grouped) and pinned()
-				end, ui.div {
-					shrink = 0,
-					y = FIGURES_Y,
-					x = function(): number
-						if not (hovered:get() and jump() == nil) then
-							return 0
-						end
-						return head_corner_w:get() - ((ui.theme.get("zeron.icon_button.glyph.sm") :: number?) or 14)
-					end,
-					color = "$text.tertiary",
-					Icon { name = "pin", size = 12 },
-				}),
+				end, pin()),
 				ui.show(function(): boolean
 					return compact_card(place ~= nil and place.grouped)
-				end, ui.div {
-					shrink = 0,
-					on_resize = function(size: { w: number, h: number })
-						if math.abs(size.w - head_corner_w:peek()) >= 0.25 then
-							head_corner_w:set(size.w)
-						end
-					end,
-					corner_of("$text.secondary", true),
-				}),
+				end, end_of_line()),
 			}
 			-- (Each text gives way as the line crowds, and keeps no more than it
 			-- needs: T3's sidebarRowItemFlexClassName.)
@@ -4228,9 +4189,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					last = i == #sessions and not tail,
 					trunk = trunk,
 					base = function(): number
-						-- (Slate: a group's last chat with a heading's room under
-						-- it, so where a group ends reads as where one begins.)
-						return session_h(s, row_by, feed, slim, grouped) + (if feed and not slim then FEED_ROW_GAP else gap_after) + (if grouped and i == #sessions then GROUP_ROOM else 0)
+						return session_h(s, row_by, feed, slim, grouped) + (if feed and not slim then FEED_ROW_GAP else gap_after)
 					end,
 				})
 			end
@@ -4421,7 +4380,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				if #own > 0 or #sec.sessions == 0 then
 					local gf = section_fold(sec.id)
 					add({ kind = "agroup", key = `agroup:{sec.id}`, place = sec.id, chain = {}, sec = sec, n = #own, members = own, base = function(): number
-						return GROUP_ROOM + GROUP_HEAD
+						return GROUP_HEAD + FEED_ROW_GAP
 					end })
 					sessions_rows(sec.id, own, "none", { gf }, sec.id, nil, function(s: Session): { Fold }?
 						if s.id == open_id then
@@ -4691,7 +4650,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						local own = members[sec.id]
 						local gf = section_fold(sec.id)
 						add({ kind = "agroup", key = `agroup:{sec.id}`, place = sec.id, chain = { lf }, sec = sec, n = #own, members = own, base = function(): number
-							return GROUP_ROOM + GROUP_HEAD
+							return GROUP_HEAD + FEED_ROW_GAP
 						end })
 						-- (The one open shows though its group is folded, as T3's
 						-- reveals it, the fold kept as you left it.)
@@ -5042,7 +5001,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- line in the middle of the room they leave.
 	hold.chat_land = function(sh: Shape, heights: { number }, cy: number, chat: string): (number?, number?)
 		local gm = GROUP_META:peek()
-		type B = { from: number, to: number, rank: number?, head: number, tail: number }
+		type B = { from: number, to: number, rank: number?, tail: number }
 		local list: { B } = {}
 		-- (Where it stands now, among them: let go there, nothing moves.)
 		local own_k: number? = nil
@@ -5051,10 +5010,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local top = 0
 		for i, it in sh.items do
 			local h = heights[i] or 0
-			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP + (if it.grouped and it.last then GROUP_ROOM else 0) else 0
+			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP else 0
 			if it.kind == "agroup" then
 				local sid = (it.sec :: Section).id
-				local b: B = { from = top, to = top + h, rank = hold.grank[it.key], head = GROUP_ROOM, tail = 0 }
+				local b: B = { from = top, to = top + h, rank = hold.grank[it.key], tail = FEED_ROW_GAP }
 				cur, cur_id = b, sid
 				if not (gm[sid] and gm[sid].pin) then
 					table.insert(list, b)
@@ -5065,7 +5024,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			elseif it.kind == "session" and it.place == "regular" and hold.grank[it.key] ~= nil then
 				cur, cur_id = nil, nil
 				if not (it.s and (it.s :: Session).id == chat) then
-					table.insert(list, { from = top, to = top + h, rank = hold.grank[it.key], head = 0, tail = tail })
+					table.insert(list, { from = top, to = top + h, rank = hold.grank[it.key], tail = tail })
 				else
 					own_k = #list + 1
 				end
@@ -5089,9 +5048,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local at: number = if ra and rb then (ra + rb) / 2 elseif rb then rb + 1 elseif ra then ra - 1 else os.time()
 		local line: number? = nil
 		if above and below then
-			line = (above.to - above.tail + below.from + below.head) / 2
+			line = (above.to - above.tail + below.from) / 2
 		elseif below then
-			line = math.max(1, below.from + below.head - FEED_ROW_GAP / 2)
+			line = math.max(1, below.from - FEED_ROW_GAP / 2)
 		elseif above then
 			line = above.to - above.tail + FEED_ROW_GAP / 2
 		end
@@ -5141,6 +5100,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return
 		end
 		local it = hit :: Item
+		-- The folder icon's vertical span accepts a chat. Only the padding
+		-- above or below it inserts a peer in Custom order.
+		local folder_edge = (GROUP_HEAD - GROUP_GLYPH) / 2
+		local above_folder = it.kind == "agroup" and dy < folder_edge
 		if custom_chat and not railed() then
 			local function pin(key: string?, after: boolean?, line: number?)
 				hold.gline:set(line)
@@ -5167,18 +5130,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local head = it.kind == "agroup"
 				local next_row = sh.items[sh.at[it.key] + 1]
 				local last = not next_row or next_row.place ~= it.place
-				if head and dy < hh * 0.35 then
-					pin(it.key, false, top + GROUP_ROOM / 2)
+				if above_folder then
+					pin(it.key, false, math.max(1, top - FEED_ROW_GAP / 2))
 					return
-				elseif last and dy > hh * 0.65 then
-					pin(`agroup:{it.place}`, true, top + hh - (if head then 1 else GROUP_ROOM / 2))
+				elseif last and dy > (if head then GROUP_HEAD - folder_edge else hh * 0.65) then
+					pin(`agroup:{it.place}`, true, top + hh - FEED_ROW_GAP / 2)
 					return
 				end
 			end
 		end
 		-- Slate: with Order Custom, a chat over a group's heading's top or its
 		-- last chat's foot goes between it and its neighbour, not into it.
-		if custom_chat and ((it.kind == "agroup" and dy < hh * 0.35) or (it.grouped and it.last and dy > hh * 0.65)) then
+		if custom_chat and (above_folder or (it.grouped and it.last and dy > hh * 0.65)) then
 			to_list()
 			return
 		end
@@ -5234,10 +5197,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local cy = y - top_y + list_offset:peek()
 		hold.near_top(cy)
 		local gm = GROUP_META:peek()
-		-- (Each block's top and foot, and the room its first row keeps over
-		-- it (a group's heading's) and its last under it (a card's gap): its
-		-- line goes in the middle of the room two blocks leave between them.)
-		type B = { id: string?, key: string?, pin: boolean, from: number, to: number, rank: number?, head: number, tail: number }
+		-- Drop indicators sit halfway through the preceding row's gap.
+		type B = { id: string?, key: string?, pin: boolean, from: number, to: number, rank: number?, tail: number }
 		local pins: { B } = {}
 		local list: { B } = {}
 		local mixed = GROUP_ORDER:peek() == "custom" and not railed()
@@ -5250,13 +5211,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local top = 0
 		for i, it in sh.items do
 			local h = heights[i] or 0
-			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP + (if it.grouped and it.last then GROUP_ROOM else 0) else 0
+			local tail = if it.kind == "session" and not it.slim then FEED_ROW_GAP else 0
 			if it.shelf and cy >= top and cy < top + h then
 				over_shelf = true
 			end
 			if it.kind == "agroup" then
 				local sid = (it.sec :: Section).id
-				local b: B = { id = sid, pin = gm[sid] ~= nil and gm[sid].pin ~= nil, from = top, to = top + h, rank = hold.grank[it.key], head = GROUP_ROOM, tail = 0 }
+				local b: B = { id = sid, pin = gm[sid] ~= nil and gm[sid].pin ~= nil, from = top, to = top + h, rank = hold.grank[it.key], tail = FEED_ROW_GAP }
 				cur = b
 				if sid ~= moving then
 					if mixed and b.pin then b.key = it.key end
@@ -5272,15 +5233,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				cur = nil
 			elseif it.place == "pinned" then
 				if mixed and it.s then
-					table.insert(pins, { key = it.key, pin = true, from = top, to = top + h, head = 0, tail = tail })
+					table.insert(pins, { key = it.key, pin = true, from = top, to = top + h, tail = tail })
 				else
-					pinned_chats = { pin = true, from = zone_to or 0, to = top + h, head = 0, tail = tail }
+					pinned_chats = { pin = true, from = zone_to or 0, to = top + h, tail = tail }
 				end
 				cur = nil
 			elseif it.kind == "session" and it.place == "regular" and hold.grank[it.key] ~= nil then
 				-- (The list's own chats; a shelf's, though theirs say
 				-- "regular" too, aren't where a group goes.)
-				local b: B = { pin = false, from = top, to = top + h, rank = hold.grank[it.key], head = 0, tail = tail }
+				local b: B = { pin = false, from = top, to = top + h, rank = hold.grank[it.key], tail = tail }
 				cur = b
 				table.insert(list, b)
 			else
@@ -5290,9 +5251,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		local function between(above: B?, below: B?): number?
 			if above and below then
-				return (above.to - above.tail + below.from + below.head) / 2
+				return (above.to - above.tail + below.from) / 2
 			elseif below then
-				return math.max(1, below.from + below.head - FEED_ROW_GAP / 2)
+				return math.max(1, below.from - FEED_ROW_GAP / 2)
 			elseif above then
 				return above.to - above.tail + FEED_ROW_GAP / 2
 			end
@@ -5687,8 +5648,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		}, "menu"))
 		return ui.column {
 			w_full = true,
-			h = GROUP_ROOM + GROUP_HEAD,
-			pt = ui.raw(GROUP_ROOM, "clearance above the folder heading"),
+			h = GROUP_HEAD + FEED_ROW_GAP,
 			shrink = 0,
 			-- Slate: being dragged, it and its chats a step back where they
 			-- stood, the lifted card under the pointer.
@@ -5731,7 +5691,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							items = "center",
 							justify = "center",
 							color = "$text.tertiary",
-							Icon { name = "folder", size = GROUP_FOLDER },
+							Icon { name = "folder", size = GROUP_GLYPH },
 						},
 						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
 						hold.badge(),
@@ -5746,10 +5706,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end,
 				w_full = true,
 				h = GROUP_HEAD,
-				-- Slate: as T3's folder header: its name at the row's start, on
-				-- the loose cards' tiles' line (TOP in), its chevron at its end
-				-- (on the cards' times' column); its chats' rail hanging from
-				-- under its name.
+				-- Match the project icon and label columns of adjacent chats.
 				pl = ui.raw(TOP, "the cards' tiles' line"),
 				pr = ui.raw(EDGE, "its menu at the row's end"),
 				gap = "$space.2",
@@ -5778,7 +5735,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					absolute = true,
 					left = 0,
 					top = 0,
-					bottom = 0,
+					bottom = -FEED_ROW_GAP,
 					w = GROUP_INDENT,
 					pointer_events = "none",
 					aria_hidden = true,
@@ -5798,7 +5755,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						if not shown or #chats() == 0 then
 							return
 						end
-						local from = math.floor(h / 2) + RAIL_UNDER
+						local from = GROUP_HEAD / 2 + RAIL_UNDER
 						c:stroke(ui.path():move(GROUP_RAIL, from):line(GROUP_RAIL, h), hold.rail_ink(id), 1, { cap = "round" })
 					end,
 				},
@@ -5809,10 +5766,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					w = GROUP_GLYPH,
 					h = GROUP_GLYPH,
 					shrink = 0,
-					-- (Its name on its chats' tiles' line, GROUP_INDENT + TOP in,
-					-- the row's gap counted.)
-					ml = ui.raw(GROUP_GLYPH_AT - TOP, "the folder's ink as wide as a tile, on its edges"),
-							mr = ui.raw(GROUP_INDENT + GROUPED_TOP - GROUP_GLYPH_AT - GROUP_GLYPH - 8, "the name on the loose cards' words' line, its chats' tiles'"),
+					ml = ui.raw(GROUP_GLYPH_AT - TOP, "center the folder over the rail"),
+					mr = ui.raw(GROUP_INDENT + GROUPED_TOP - GROUP_GLYPH_AT - GROUP_GLYPH - 8, "align folder and project labels"),
 					items = "center",
 					justify = "center",
 					color = function(): string
@@ -5825,7 +5780,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end
 						return "folder"
 					end, function(icon: string): Node
-						return Icon { name = icon :: Icon.Name, size = if icon == "folder" then GROUP_FOLDER else 12 }
+						return Icon { name = icon :: Icon.Name, size = if icon == "folder" then GROUP_GLYPH else 12 }
 					end),
 				},
 				ui.show(
@@ -5893,9 +5848,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end, ui.div {
 					shrink = 0,
 					color = "$text.tertiary",
-					-- (Its ink ending on the cards' times' column, its glyph's own
-					-- side room taken back. Measured.)
-					mr = ui.raw(-2.5, "the pin's ink on the cards' times' end"),
+					y = FIGURES_Y,
+					mr = ui.raw(PIN_TIME + ((ui.theme.get("zeron.space.tight") :: number?) or 6), "match the pin before a chat timestamp"),
 					Icon { name = "pin", size = 12 },
 				}),
 				-- (Its "…", the popover's own anchor, under the pointer or while
@@ -5906,8 +5860,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end, ui.row {
 					shrink = 0,
 					items = "center",
-					gap = "$zeron.space.hair",
-					mr = ui.raw(-4.5, "the dots' end on the cards' times' end, the button's inset taken back"),
+					gap = "$zeron.space.snug",
+					mr = ui.raw(-5, "align the plus with the pin and the menu with the time"),
 					if props.on_new_in_group then IconButton {
 						icon = "plus",
 						label = "New chat in group",
@@ -5954,13 +5908,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				pointer_events = "none",
 				aria_hidden = true,
 				draw = function(c, w, h)
-					-- (Slate: on the chevron's middle, GROUP_RAIL in, as the
-					-- heading's rail stub over it is; the elbow meeting the
-					-- card at its middle and at its edge, GROUP_INDENT in, so a
-					-- card's wash takes it up with no gap.)
+					-- The connector meets the first icon, even with a branch or
+					-- project line below it. Extra lines only extend the trunk.
 					local x, r = GROUP_RAIL, 5
-					local card_h = h - FEED_ROW_GAP
-					local y = math.floor(card_h / 2) + 0.5
+					local y = FEED_PAD + FEED_LINE / 2 + OPTICAL
 					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w, y)
 					if not is_last:get() then
 						path = path:move(x, y - r):line(x, h)
