@@ -2,7 +2,7 @@
 
 ![Slate in Zeron](preview.png)
 
-Slate gives [Zeron](https://zeron.app) a dark palette, a compact sidebar and two photographic wallpapers.
+Slate gives [Zeron](https://zeron.sh) a dark palette, a compact sidebar and two photographic wallpapers.
 
 New chats open on **Black Sand** by default. In **Settings → Appearance → New chat → Wallpaper**, choose **Himalaya** for the original mountain view, **Image** for your own photo or **None** for a plain background.
 
