@@ -39,4 +39,10 @@ command("deferred_prompt", function()
 	s.queue = {{id=store.messages:at(store.messages:len()).id, text="Will send later"}}
 	store.session:set(s)
 end)
+command("recent_copy", function()
+	store.messages:set({{id="restored-id", role="user", text="Check my build", waiting="sending", since=os.time() - 2}})
+end)
+command("expired_copy", function()
+	store.messages:set({{id="restored-id", role="user", text="Check my build", waiting="sending", since=os.time() - 65}})
+end)
 return root

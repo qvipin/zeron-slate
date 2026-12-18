@@ -16,9 +16,11 @@ curl -fsSL https://github.com/qvipin/zeron-slate/releases/latest/download/instal
 
 The [standalone script](https://github.com/qvipin/zeron-slate/releases/latest/download/install.sh) asks Zeron to fetch the latest signed template and GitHub (Slate) plugin. It skips existing and pending installs. For a preview, replace `| sh` with `| sh -s -- --check`. To install one component, use `| sh -s -- --only slate` or `| sh -s -- --only github-slate`.
 
-Review the requests in Zeron and select **Keep** on the Slate preview. In **Settings → Plugins**, turn off the built-in GitHub plugin before enabling **GitHub (Slate)**. The viewer requests GitHub, network, clipboard, `gh` and `git` access.
+Review the requests in Zeron and select **Keep** on the Slate preview. In **Settings → Plugins**, turn off the built-in GitHub plugin before enabling **GitHub (Slate)**. The plugin requests GitHub, network, clipboard, `gh` and `git` access.
 
 **[Download the ZIP](https://github.com/qvipin/zeron-slate/releases/latest/download/Slate-Installer.zip)** for Windows or offline setup. Extract the folder, open Zeron and run `Install Slate.cmd` on Windows, `Install Slate.command` on macOS or `python3 install.py` on Linux.
+
+With GitHub (Slate) 0.2.0, open **Issues** in the sidebar to search, filter, and read GitHub discussions. Select a project to look up an exact issue number like `#42`. Across repositories, Open and Closed show issues involving you. **Work on issue** opens an unsent draft with the issue link in the matching project, or without a project if there’s no matching checkout. Finish an existing new chat draft first. Issue actions are read-only on GitHub.
 
 **Manual install** works without Python. In **Settings → Templates → Install**, paste this repository's link or select [slate.zeron-template](https://github.com/qvipin/zeron-slate/releases/latest/download/slate.zeron-template). For the optional PR viewer, use **Settings → Plugins → Install** with [github-slate.zeron-plugin](https://github.com/qvipin/zeron-slate/releases/latest/download/github-slate.zeron-plugin).
 
@@ -41,12 +43,12 @@ Zeron checks the link for new versions and asks before updating.
 - In the panel, click **Needs input**, **Needs approval** or the pending count to open the next request, even with Subagents folded. The options menu appears on hover.
 - **Settings → Activity & Notifications → Auto-resolve subagents** controls cleanup. Successful results turn gray in place after two minutes by default. You can adjust the delay, wait until review or turn it off. The panel shows five agents at first, with requests and active work above settled results. **Show more** reveals the rest.
 
-## Pull requests in a chat
+## GitHub references in a chat
 
 Slate keeps pull request links on this device across branch changes and merges. The sidebar shows the current PR. Click **+N** to open the others, or use the chat’s details panel to open or unlink individual PRs. Open and draft PRs take priority over completed work.
 
 - When the agent runs `gh pr create`, Slate checks the returned GitHub URL and links the verified PR to the chat that ran the command. This works across worktrees. The template reads completed commands in the active chat and its open side chats, and checks recent replies when you return.
-- Type `#43` in a GitHub project and choose the verified suggestion. Sending the message links all selected PRs and shares their URLs with the agent. Press Escape to keep plain text.
+- In a GitHub project, type `#43` in the composer or a side chat. GitHub (Slate) checks the number using your local GitHub CLI sign-in and shows the issue or PR with its title and state. Tab or Enter selects the suggestion. Escape keeps the text as typed. Sending shares the selected URLs with the agent. Only PRs enter the chat’s linked PR list. The built-in GitHub plugin supports PR suggestions only.
 - Right-click a PR link in the transcript to link or unlink it. You can also right-click the chat and choose **Link pull request…** to enter a number or URL directly.
 - Unlinking removes just that association. The same branch or replayed command cannot add it back. You can link it again explicitly.
 

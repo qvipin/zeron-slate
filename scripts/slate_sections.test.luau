@@ -179,3 +179,36 @@ test("Slate sections align the archive and pager with active cards in a full sid
 	local _, heading = box(archive)
 	expect(heading - (top + height) >= 12).to_be(true)
 end)
+
+test("Slate sections keep the row gap after Working and before the profile", function()
+	local app = open()
+	app:command("settings_stub.sign_in")
+	app:set_state("shell_star_banner_dismissed", true)
+	app:set_state("slate_sidebar_usage", false)
+	app:set_state("activity_working_shelf", true)
+	app:command("sleep_a3")
+	app:frames(40)
+	click(app, WORKING)
+	click(app, ARCHIVED)
+	local function bounds(selector: string): (number, number)
+		local y, h = app:tree(selector):match(" %d+,(%d+) %d+x(%d+)")
+		return tonumber(y) :: number, tonumber(h) :: number
+	end
+	local function gap(a: string, b: string): number
+		local y, h = bounds(a)
+		return bounds(b) - y - h
+	end
+	local asleep = SIDE .. ' >> role:button "Asleep 1"'
+	for _, density in { "full", "all" } do
+		app:set_state("slate_card_density", density)
+		app:frames(35)
+		expect(gap(JOB, asleep)).to_be(2)
+		expect(gap(asleep, OPEN_ARCHIVE)).to_be(2)
+		expect(gap(OPEN_ARCHIVE, OLD)).to_be(2)
+		-- The profile button starts six points below the divider.
+		expect(gap(OLD, SIDE .. " >> .account-profile")).to_be(2 + 6)
+	end
+	click(app, OPEN_ARCHIVE)
+	expect(gap(ARCHIVED, SIDE .. " >> .account-profile")).to_be(2 + 6)
+	expect(app:error()).to_be(nil)
+end)

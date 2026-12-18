@@ -30,10 +30,21 @@ end
 local PLUGINS = { "github-slate", "github" }
 local plugins = ui.shared("plugins", { state = "loading", list = {} } :: any)
 
-local function owner(lookup: boolean?, include_failed: boolean?): string?
+local function issue_url(url: string): (string?, number?, string?)
+	local address, repo, n, tail = url:match("^(https://github%.com/([%w%-]+/[%w%._%-]+)/issues/([1-9]%d*))(.*)$")
+	if not address or repo:match("/%.%.?$") or #n > 10 or (tonumber(n) or 0) > 2147483647
+		or not (tail == "" or tail == "/" or tail:match("^/?%?")) then
+		return nil, nil, nil
+	end
+	return address, tonumber(n), repo
+end
+
+local function owner(lookup: boolean?, include_failed: boolean?, issue: boolean?): string?
 	local on: { [string]: boolean } = {}
 	for _, entry in settings:peek() do
-		on[entry.plugin] = entry.values ~= nil and (lookup == true or entry.values.open_pr_links == true)
+		on[entry.plugin] = entry.values ~= nil and (if issue
+			then entry.plugin == "github-slate" and entry.values.open_issue_links == true
+			else lookup == true or entry.values.open_pr_links == true)
 	end
 	for _, item in plugins:peek().list or {} do
 		if (item.failed and not include_failed) or item.status ~= "on" then on[item.id] = nil end
@@ -49,14 +60,16 @@ end
 -- The GitHub link preference wins over the general web browser for
 -- chat links. A plugin's explicit Open on GitHub action passes through.
 function M.prefers_panel(url: string): boolean
-	return not passing and M.pull_request(url) ~= nil and owner(false, true) ~= nil
+	if passing then return false end
+	if issue_url(url) then return owner(false, true, true) ~= nil end
+	return M.pull_request(url) ~= nil and owner(false, true) ~= nil
 end
 
-local function unavailable(url: string, number: number)
+local function unavailable(url: string, number: number, issue: boolean?)
 	-- A missing panel or a plugin reload must not launch the browser.
 	require("@ds/toast").show {
 		key = "slate-pr-unavailable", tone = "warning",
-		title = `PR #{number} couldn't open in Zeron`,
+		title = `{if issue then "Issue" else "PR"} #{number} couldn't open in Zeron`,
 		body = "Check the GitHub plugin in Settings.",
 		action = { label = "Open on GitHub", run = function()
 			require("@ds/links").outside(url)
@@ -67,31 +80,109 @@ end
 function M.take(session: any, url: string, source: string?): boolean
 	-- A linked PR button is an explicit viewer action, even when
 	-- ordinary links in messages are set to open in the browser.
-	local plugin = owner(source ~= nil)
 	if passing or not session then return false end
-	local address, number = M.pull_request(url)
+	local address, number = issue_url(url)
+	local issue = address ~= nil
+	if not issue then address, number = M.pull_request(url) end
+	local plugin = owner(source ~= nil, false, issue)
 	if not address or not number then return false end
 	local panel: any = if plugin then boundary.load("@app/screens/panel") else nil
 	if not panel or not panel.open_plugin_tab then
 		if not source and M.prefers_panel(url) then
-			unavailable(url, number)
+			unavailable(url, number, issue)
 			return true
 		end
 		return false
 	end
 	panel.open_plugin_tab(session, {
 		plugin = plugin,
-		kind = "github-pr",
+		kind = if issue then "github-issue" else "github-pr",
 		title = `#{number}`,
-		icon = "pull-request",
+		icon = if issue then "inbox" else "pull-request",
 		data = { url = address, number = number, session = source or session.id },
 	})
 	return true
 end
 
+-- Only a click in Slate can create a draft. Keep GitHub content out of
+-- the prompt and never append to or move another project's draft.
+function M.issue_action(data: any): Node?
+	if type(data) ~= "table" or type(data.url) ~= "string" then return nil end
+	local url, number, repo = issue_url(data.url)
+	if not url or not repo then return nil end
+	local label = if ui.locale.current == "zh-Hans" then "处理议题" else "Work on issue"
+	local sessions = require("@account/sessions")
+	-- The destination shown in the footer is the same checkout used on click.
+	local destination = ui.computed(function(): any
+		local here = sessions.here:get()
+		local local_copy = nil
+		for _, project in sessions.projects:get() do
+			local name = project.github or (project.repository or ""):match("^github%.com/(.+)$")
+			if name and name:lower() == repo:lower() then
+				if project.id == data.project then return project end
+				if project.device == here then local_copy = project end
+			end
+		end
+		return local_copy
+	end)
+	return ui.column {
+		w_full = true, shrink = 0, items = "center", class = "issue-footer",
+		ui.div { h = 1, w_full = true, max_w = 680, bg = "$border.subtle" },
+		ui.row {
+			w_full = true, max_w = 712, items = "center", px = "$space.4", py = "$space.2", gap = "$zeron.space.snug",
+			ui.row {
+				shrink = 1, min_w = 0, items = "center", gap = "$zeron.space.tight", color = "$text.secondary",
+				require("@ds/icon") { name = "folder", size = 14 },
+				require("@ds/fade_text") {
+					function(): string
+						local p = destination:get()
+						return if p then p.name or repo else ui.t("panel.home.no_project"):get()
+					end,
+					literal = true, min_w = 0, shrink = 1, text_size = "$font.size.sm", color = "$text.secondary",
+				},
+			},
+			require("@ds/button") {
+				label = label, size = "sm", shrink = 0, tone = "secondary", gap = "$zeron.space.tight",
+				require("@ds/icon") { name = "chat-add", size = 14 },
+				label,
+				on_click = function()
+					local shared = require("@app/screens/chat/shared")
+					local draft = shared.draft_of("")
+					if draft.text ~= "" or #draft.cargo > 0 or #draft.atoms > 0 or next(draft.chosen) then
+						require("@ds/toast").show {
+							key = "issue-draft-busy", tone = "warning",
+							title = if ui.locale.current == "zh-Hans" then "请先完成新对话中的草稿。" else "Finish your existing new chat draft first.",
+						}
+						return
+					end
+					local target = destination:peek()
+					local project = if target then target.id else "none"
+					local route = require("@app/screens/shell/route")
+					if project == "none" then route.quick_draft() else route.new_chat(project) end
+					local prefix = if ui.locale.current == "zh-Hans" then "请处理此 GitHub 议题：" else "Work on this GitHub issue: "
+					shared.set_draft_of("", "text", prefix .. url)
+					shared.focus:add(1)
+					-- Once the draft owns the panel, keep the issue alongside it.
+					ui.after(0, function()
+						if route.current:peek().name ~= "home" or shared.peek_text_of("") ~= prefix .. url then return end
+						local panel: any = boundary.load("@app/screens/panel")
+						if panel and panel.open_plugin_tab then
+							panel.open_plugin_tab(nil, {
+								plugin = "github-slate", kind = "github-issue", title = `#{number}`, icon = "inbox",
+								data = { url = url, number = number, draft = true },
+							}, true)
+						end
+					end)
+				end,
+			},
+		},
+	}
+end
+
 -- A chat can own more than one PR. An explicit unlink must survive
 -- replaying the same tool result and the GitHub plugin's branch watch.
 export type Pull = {
+	kind: "pull_request"?,
 	url: string, number: number, title: string?, state: string?,
 	head: string?, base: string?, order: number?, changed: number?, source: string?,
 }
@@ -307,12 +398,12 @@ function M.reference(input: string, repo: string?): Pull?
 	return { url = url, number = n }
 end
 
--- Only the exact repository and PR number can satisfy a lookup. A plugin's
--- link-opening preference is independent of whether it can read GitHub.
+-- Match the requested repository, type and number before showing a result.
+-- The link-opening preference is independent of GitHub read access.
 local function summary(pr: Pull, d: any): Pull?
 	if type(d) ~= "table" or d.number ~= pr.number or type(d.url) ~= "string"
 		or string.lower(d.url) ~= string.lower(pr.url) or type(d.title) ~= "string"
-		or d.title == "" or type(d.state) ~= "string" then
+		or not d.title:find("%S") or type(d.state) ~= "string" then
 		return nil
 	end
 	local state = string.lower(d.state)
@@ -357,16 +448,93 @@ local function lookup(pr: Pull, session: string?, project: string?, done: (Pull?
 	end)
 end
 
+-- GitHub uses one repository-local number for both types. Keep this lookup
+-- small: the selected panel fetches the full discussion only when opened.
+local REFERENCE = [[
+query SlateReference($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on Issue { number title url state }
+      ... on PullRequest { number title url state isDraft headRefName baseRefName }
+    }
+  }
+}]]
+
+-- Use the same permission-checked gh action as the GitHub (Slate) boards.
+-- Only the repo and number are sent. The query is fixed and takes JSON variables.
+function M.fetch_number(repo: string, number: number, done: (any) -> ())
+	local user, name = repo:match("^([%w%-]+)/([%w%._%-]+)$")
+	if not user or name == "." or name == ".." or number < 1 or number > 2147483647 then
+		done(nil)
+		return
+	end
+	local ok, request = pcall(ui.call, "plugin.github-slate.run", {
+		program = "gh",
+		args = { "api", "graphql", "--hostname", "github.com", "--input", "-" },
+		stdin = ui.json.encode({ query = REFERENCE, variables = { owner = user, name = name, number = number } }),
+		timeout = 10,
+	})
+	if not ok or not request then
+		done(nil)
+		return
+	end
+	request:after(function(result: any)
+		if type(result) ~= "table" or result.status ~= 0 or type(result.stdout) ~= "string" then
+			done(nil)
+			return
+		end
+		local decoded, response = pcall(ui.json.decode, result.stdout)
+		local data = decoded and type(response) == "table" and not response.errors and response.data
+		local project = type(data) == "table" and data.repository
+		done(if type(project) == "table" then project.issueOrPullRequest else nil)
+	end, function() done(nil) end)
+end
+
+type Issue = { kind: "issue", url: string, number: number, title: string, state: string }
+type Mention = Pull | Issue
+type NumberQuery = { repo: string, number: number }
+
+local function lookup_number(query: NumberQuery, session: string?, project: string?, done: (Mention?) -> ())
+	local repo, n = query.repo, query.number
+	local pr = M.reference(tostring(n), repo)
+	if not pr then done(nil) return end
+	-- The built-in GitHub provider only knows how to look up PRs.
+	if owner(true) ~= "github-slate" then
+		lookup(pr, session, project, done)
+		return
+	end
+	M.fetch_number(repo, n, function(item: any)
+		if type(item) ~= "table" or owner(true) ~= "github-slate" then
+			done(nil)
+		elseif item.__typename == "PullRequest" then
+			local pull = summary(pr, item)
+			if pull then pull.url = item.url end
+			done(pull)
+		elseif item.__typename == "Issue" and (item.state == "OPEN" or item.state == "CLOSED") then
+			local issue = summary({ number = n, url = `https://github.com/{repo}/issues/{n}` }, item)
+			if not issue or not issue.title then done(nil) return end
+			done({ kind = "issue", number = n, url = item.url, title = issue.title, state = item.state:lower() })
+		else
+			done(nil)
+		end
+	end)
+end
+
 -- A search belongs to one field. Invalidate even an outstanding request
 -- when its text, target or focus changes. Never display a stale match.
-function M.search(read: () -> (Pull?, string?, string?)): () -> (Pull?, boolean)
-	local result = ui.use_state(nil :: Pull?)
+local function search<Q, R>(
+	read: () -> (Q?, string?, string?),
+	identify: (Q) -> string,
+	resolve: (Q, string?, string?, (R?) -> ()) -> ()
+): () -> (R?, boolean)
+	local result = ui.use_state(nil :: R?)
 	local pending = ui.use_state(false)
 	local generation = 0
 	local last: string? = nil
 	ui.effect(function()
-		local pr, session, project = read()
-		local key = if pr then `{session or ""}|{project or ""}|{pr.url}` else nil
+		local query, session, project = read()
+		local key = if query then `{session or ""}|{project or ""}|{identify(query)}` else nil
 		if key == last then
 			return
 		end
@@ -374,15 +542,15 @@ function M.search(read: () -> (Pull?, string?, string?)): () -> (Pull?, boolean)
 		generation += 1
 		local mine = generation
 		result:set(nil)
-		pending:set(pr ~= nil)
-		if not pr then
+		pending:set(query ~= nil)
+		if not query then
 			return
 		end
 		ui.after(180, function()
 			if mine ~= generation then
 				return
 			end
-			lookup(pr, session, project, function(found: Pull?)
+			resolve(query, session, project, function(found: R?)
 				if mine == generation then
 					pending:set(false)
 					result:set(found)
@@ -393,9 +561,18 @@ function M.search(read: () -> (Pull?, string?, string?)): () -> (Pull?, boolean)
 	ui.on_cleanup(function()
 		generation += 1
 	end)
-	return function(): (Pull?, boolean)
+	return function(): (R?, boolean)
 		return result:get(), pending:get()
 	end
+end
+
+-- The manual Link pull request dialog keeps its PR-only verification.
+function M.search(read: () -> (Pull?, string?, string?)): () -> (Pull?, boolean)
+	return search(read, function(pr: Pull): string return pr.url end, lookup)
+end
+
+function M.search_number(read: () -> (NumberQuery?, string?, string?)): () -> (Mention?, boolean)
+	return search(read, function(q: NumberQuery): string return `{q.repo}#{q.number}` end, lookup_number)
 end
 
 local checked: { [string]: number } = {}

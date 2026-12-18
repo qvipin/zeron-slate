@@ -299,5 +299,20 @@
       "failing": "检查未通过",
       "running": "检查运行中"
     }
+  },
+  "issues": {
+    "title": "议题",
+    "assigned": "分配给我",
+    "created": "我创建的",
+    "open": "打开",
+    "closed": "已关闭",
+    "search": "搜索议题",
+    "assigned_to": "负责人",
+    "empty": "没有匹配的议题",
+    "loading": "正在加载议题…",
+    "failed": "无法加载议题",
+    "missing": "未找到议题或无权访问。",
+    "labels": "标签",
+    "repository": "仓库"
   }
 }

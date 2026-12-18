@@ -1,5 +1,6 @@
 -- A project's file or folder as Zeron mentions it in a prompt (crates/proto file_mentions.rs `local_file_link`): `[name](zeron-file:path)`, the name's brackets es
 
+local scratch_relative = require("@ds/scratch_path")
 local M = {}
 
 function M.link(path: string, dir: boolean?): string
@@ -244,7 +245,7 @@ function M.resolve(target: string, root: string?): Resolved?
 		if #path == 1 or string.sub(path, 1, 2) == "//" or string.sub(path, -1) == "/" or (not file_url and not string.find(file_name(path), ".", 1, true)) then
 			return nil
 		end
-		local rel = inside(path, root)
+		local rel = inside(path, root) or scratch_relative(path, root)
 		if rel then
 			return { path = rel, line = line, column = column, end_line = end_line }
 		end

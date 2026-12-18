@@ -25,6 +25,7 @@ local FileIcon = require("@self/file_icons")
 local git = require("@self/git")
 local control = require("@self/control")
 local locale = require("@self/locale")
+local scratch_relative = require("@self/scratch_path")
 
 local M = {}
 
@@ -32,7 +33,7 @@ local M = {}
 -- N more".
 local MOST = 5
 
-export type File = { path: string, added: number?, removed: number? }
+export type File = { path: string, added: number?, removed: number?, exact: boolean? }
 export type Context = {
 	-- The chat's latest reply (nil once a newer prompt is under way).
 	latest: () -> string?,
@@ -73,22 +74,24 @@ end
 
 -- A path under the chat's folder, from there; any other as it is. (A
 -- Windows folder, `C:\...`, matched without regard to case.)
-local function relative(path: string, cwd: string?): string
+local function relative(path: string, cwd: string?): (string, boolean)
 	local p = normal(path)
 	if type(cwd) ~= "string" or cwd == "" then
-		return p
+		return p, false
 	end
 	local root = string.gsub(normal(cwd), "/+$", "")
 	if root == "" then
-		return p
+		return p, false
 	end
 	local head = string.sub(p, 1, #root + 1)
 	local want = root .. "/"
 	local windows = string.match(root, "^%a:/") ~= nil
 	if head == want or (windows and string.lower(head) == string.lower(want)) then
-		return string.sub(p, #root + 2)
+		return string.sub(p, #root + 2), true
 	end
-	return p
+	local scratch = scratch_relative(p, root)
+	if scratch then return scratch, true end
+	return p, false
 end
 
 local function base(path: string): string
@@ -145,12 +148,13 @@ end
 -- stands apart.
 local function files_of(m: any, cwd: string?): { File }
 	-- Each edit's path and counts, in order; then each full path by its name.
-	local edits: { { path: string, added: any, removed: any } } = {}
+	local edits: { File } = {}
 	local function add(path: any, added: any, removed: any)
 		if type(path) ~= "string" or path == "" then
 			return
 		end
-		table.insert(edits, { path = relative(path, cwd), added = added, removed = removed })
+		local name, exact = relative(path, cwd)
+		table.insert(edits, { path = name, exact = exact, added = added, removed = removed })
 	end
 	local function tool(t: any)
 		-- (A failed edit changed nothing.)
@@ -205,7 +209,7 @@ local function files_of(m: any, cwd: string?): { File }
 	local by: { [string]: File } = {}
 	for _, e in edits do
 		local p = e.path
-		if not string.find(p, "/", 1, true) and named[p] == 1 then
+		if not e.exact and not string.find(p, "/", 1, true) and named[p] == 1 then
 			p = only[p]
 		end
 		local f = by[p]
@@ -214,6 +218,7 @@ local function files_of(m: any, cwd: string?): { File }
 			by[p] = f
 			table.insert(order, f)
 		end
+		if e.exact then f.exact = true end
 		if type(e.added) == "number" or type(e.removed) == "number" then
 			f.added = (f.added or 0) + (if type(e.added) == "number" then e.added else 0)
 			f.removed = (f.removed or 0) + (if type(e.removed) == "number" then e.removed else 0)
@@ -334,10 +339,12 @@ local function absolute(path: string): boolean
 	return string.sub(path, 1, 1) == "/" or string.match(path, "^%a:/") ~= nil
 end
 
--- A path a `zeron-file:` link can't carry: one with a `:` in it
--- (screens/chat/file_links' `resolve` takes none). Its row is only a line.
+-- Offer a button only for a file the chat-relative link can open.
 local function unlinkable(path: string): boolean
-	return string.find(path, ":", 1, true) ~= nil
+	local padded = "/" .. path .. "/"
+	return path == "" or path:sub(1, 2) == "~/" or path:find("[:%c]") ~= nil
+		or padded:find("//", 1, true) ~= nil or padded:find("/./", 1, true) ~= nil
+		or padded:find("/../", 1, true) ~= nil
 end
 
 -- A path as a `zeron-file:` link (screens/chat/file_links' own encoding):
@@ -358,12 +365,14 @@ local FOUND: { [string]: string } = {}
 -- that name at its top, else the first of that name the search finds, else
 -- (nothing found, or the search failed) the guess at its top. An answer that
 -- comes once another chat is shown opens nothing.
-local function open_file(ctx: Context, id: string, path: string)
+local function open_file(ctx: Context, id: string, path: string, exact: boolean?)
 	local open = ctx.open
 	if not open then
 		return
 	end
-	if string.find(path, "/", 1, true) then
+	-- An absolute path already resolved to the root must not select
+	-- another file of the same name from a subdirectory.
+	if exact or string.find(path, "/", 1, true) then
 		open(file_link(path))
 		return
 	end
@@ -417,17 +426,17 @@ export type Reply = { id: string, context: Context, message: () -> any }
 function M.Inspect(now: () -> any, reply: Reply?): Node
 	local ctx = if reply then reply.context else nil
 	local zh = ui.locale.current == "zh-Hans"
-	local function path(): string
+	local function path(): (string, boolean)
 		local t = now()
-		if t.stats and #t.stats > 1 then return "" end
+		if t.stats and #t.stats > 1 then return "", false end
 		local name = if t.stats and t.stats[1] then t.stats[1].path else t.target
-		return if type(name) == "string" and name ~= "" then relative(name, if ctx then ctx.cwd() else nil) else ""
+		if type(name) ~= "string" or name == "" then return "", false end
+		return relative(name, if ctx then ctx.cwd() else nil)
 	end
 	local function can_open(): boolean
 		local p = path()
 		return ctx ~= nil and ctx.open ~= nil and ctx.here()
-			and p ~= "" and not absolute(p) and not unlinkable(p)
-			and not string.find("/" .. p .. "/", "/../", 1, true)
+			and not absolute(p) and not unlinkable(p)
 	end
 	local function can_review(): boolean
 		local t = now()
@@ -451,14 +460,17 @@ function M.Inspect(now: () -> any, reply: Reply?): Node
 				local t = now()
 				-- A long target can be clipped in the header. Keep it selectable here.
 				return #path() > 24 and not (t.stats and #t.stats > 0) and not t.call
-			end, ui.text { path, literal = true, wrap = true, font = "$font.mono", text_size = "$font.size.sm", color = "$text.primary" }),
+			end, ui.text { function() return (path()) end, literal = true, wrap = true, font = "$font.mono", text_size = "$font.size.sm", color = "$text.primary" }),
 			ui.text { info, literal = true, wrap = true, text_size = "$font.size.sm", color = "$text.secondary" },
 			ui.show(function(): boolean return can_open() or can_review() end, ui.row {
 				w_full = true, flex_wrap = true, gap = "$space.2", mt = "$space.1",
 				ui.show(can_open, Button {
 					if zh then "打开文件" else "Open file", tone = "secondary", size = "xs",
 					on_click = function()
-						if reply and ctx and can_open() then open_file(ctx, reply.id, path()) end
+						if reply and ctx and can_open() then
+							local name, exact = path()
+							open_file(ctx, reply.id, name, exact)
+						end
 					end,
 				}),
 				ui.show(can_review, Button {
@@ -734,12 +746,12 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 						local live = kind == "live" and not absolute(f.path) and not unlinkable(f.path)
 						return file_row(id, f, i == 1, live, function()
 							if ctx then
-								open_file(ctx, id, f.path)
+								open_file(ctx, id, f.path, f.exact)
 							end
 						end)
 					end, {
 						key = function(f: File): string
-							return `{f.path}|{f.added or ""}|{f.removed or ""}`
+							return `{f.path}|{f.added or ""}|{f.removed or ""}|{f.exact == true}`
 						end,
 						w_full = true,
 					})

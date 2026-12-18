@@ -45,12 +45,11 @@ local island = require("@self/island")
 local TitleBar = require("@self/title_bar")
 local Tile = require("@self/tile")
 local Surface = require("@self/surface")
-local Avatar = require("@self/avatar")
+local AccountRow = require("@self/account_row")
 local Glass = require("@self/glass")
 local Menu = require("@self/menu")
 local icon_button = require("@self/icon_button")
 local IconButton = icon_button.IconButton
-local ToggleButton = require("@self/toggle_button")
 local ContextMenu = require("@self/context_menu")
 local motion = require("@self/motion")
 local seam = require("@self/seam")
@@ -301,8 +300,6 @@ local TOP, STEP = 12, 12
 -- Slate: how far a chat stands in from its heading, past where its mark
 -- would line up: slight, near flush, alike under every heading.
 local NUDGE = 2.5
--- Slate: the bottom bar (you), a two-line row's height.
-local FOOT = 46
 -- Slate: the usage strip over the bottom bar, and whether it shows (yours to
 -- toggle from the bar, kept).
 local USAGE_H = 36
@@ -377,7 +374,7 @@ local ARCHIVE_MIN = 3
 -- Thin static marks drawn for a 12 pt canvas. The heading still uses the
 -- same leading column as a project tile, even in a narrow sidebar.
 local SHELF_PATHS: { [string]: string } = {
-	["ds.sidebar.working"] = "M.75 6.5h2.4l1.7-5.25 2.3 9.5 1.7-5.25h2.4",
+	["ds.sidebar.working"] = "M1.25 8.25l2-4.5 M4.1 10.25l3.8-8.5 M8.75 8.25l2-4.5",
 	["ds.sidebar.asleep"] = "M1 6.5h3.5L1 10h3.5 M6.25 1.75H11L6.25 6.5H11",
 	["settings.archived.group.earlier"] = "M1.25 1.75v3h3 M1.4 4.5a4.75 4.75 0 1 1 .25 3.6 M6 3.5V6l1.75 1",
 	["ds.sidebar.archived"] = "M1.25 1.75h9.5v2.5h-9.5z M2 4.25v5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-5 M4.75 6.5h2.5",
@@ -423,9 +420,6 @@ local Earlier = require("@self/earlier")
 local TITLE = 30
 -- A folder uses the same trailing gap as each Activity card.
 local GROUP_HEAD = 32
--- Leave a common time column for short timestamps. Long running clocks
--- can grow into the title space without colliding with the pin.
-local PIN_TIME = 26
 -- Slate: the rail down a group on its folder's middle, the loose cards'
 -- tiles' middle (TOP and half a tile in); its chats a step past it, their
 -- tiles under its name.
@@ -470,6 +464,21 @@ local RAIL_UNDER = 10
 local GROUP_GLYPH = 18
 local GROUP_GLYPH_AT = GROUP_RAIL - GROUP_GLYPH / 2
 local GROUPED_TOP = 8
+
+-- The two folder silhouettes share a baseline and a center over the rail.
+local OPEN_FOLDER = [[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+<path d="M19 10.5V10a3 3 0 0 0-3-3h-5L9.2 4.8A2 2 0 0 0 7.6 4H5.5a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h11.4a3 3 0 0 0 2.9-2.2l1.5-5.3a1.55 1.55 0 0 0-1.5-2H8.3a3 3 0 0 0-2.9 2.2L3.7 19.3"/>
+</svg>]]
+local function group_folder(expanded: boolean): Node
+	if not expanded then
+		return Icon { name = "folder", size = GROUP_GLYPH }
+	end
+	return ui.svg {
+		class = "folder-open", code = OPEN_FOLDER, tint = "currentColor",
+		w = GROUP_GLYPH, h = GROUP_GLYPH, shrink = 0, aria_hidden = true,
+	}
+end
+
 -- Slate: Activity's place to pin while a chat or group is dragged and none
 -- is pinned: a card's width at the list's top, this tall.
 local PIN_DROP = 40
@@ -1295,10 +1304,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		snapshot: () -> (),
 		badge: () -> Node,
 		chat_land: (sh: any, heights: { number }, cy: number, chat: string) -> (number?, number?),
+		folder_version: number,
 		rail_ink: (group: string?) -> string,
 		gdrop: () -> (),
 	}
 	local hold: Hold = {
+		folder_version = 0,
 		shown_rank = {},
 		docked = nil,
 		at_end = function(): boolean
@@ -1503,8 +1514,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- past the tree's gutter); its wash still runs its full width.
 		indent: (() -> number)?,
 		wide: boolean?,
-		-- Room kept beside it at its end, in points (the foot's settings
-		-- button): its wash stops short of it.
+		-- Space already used by a grouped card's indent.
 		less: number?,
 		selected: (() -> boolean)?,
 		-- Open, but not what's selected (others are picked out): the quiet wash.
@@ -2166,16 +2176,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			local function pinned(): boolean
 				return (if list_now then list_now() else (place :: Place).list) == "pinned"
 			end
-			local function pin(): Node
-				return ui.div {
-					shrink = 0, y = FIGURES_Y, color = "$text.tertiary",
-					Icon { name = "pin", size = 12 },
-				}
-			end
+			-- Keep the pin beside the timestamp as it changes width. The
+			-- corner still reserves its own space for the archive action.
 			local function end_of_line(): Node
-				return ui.div {
-					shrink = 0, items = "end",
-					min_w = function(): number return if pinned() then PIN_TIME else 0 end,
+				return ui.row {
+					shrink = 0, items = "center", gap = "$zeron.space.hair",
+					ui.show(pinned, ui.div {
+						shrink = 0, y = FIGURES_Y, color = "$text.tertiary",
+						Icon { name = "pin", size = 12 },
+					}),
 					corner_of("$text.secondary", true),
 				}
 			end
@@ -2195,7 +2204,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return ui.presence(function(): string
 						local p = project_of(s.id)
 						return if p then p.id else ""
-					end, tile_now, { shrink = 0, y = OPTICAL })
+					end, tile_now, { shrink = 0 })
 				end),
 				FadeText {
 					project_name,
@@ -2207,7 +2216,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					color = "$text.secondary",
 				},
 				ui.div { grow = 1 },
-				ui.show(pinned, pin()),
 				end_of_line(),
 			}
 			-- Compact cards put the same pin and corner on the title line.
@@ -2226,7 +2234,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return ui.presence(function(): string
 						local p = project_of(s.id)
 						return if p then p.id else ""
-					end, tile_now, { shrink = 0, y = OPTICAL })
+					end, tile_now, { shrink = 0 })
 				end),
 				title,
 				-- Slate: the harness's mark, at the title's end while the card has
@@ -2241,9 +2249,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					y = 0,
 					agent(s, strong, cur),
 				}),
-				ui.show(function(): boolean
-					return compact_card(place ~= nil and place.grouped) and pinned()
-				end, pin()),
 				ui.show(function(): boolean
 					return compact_card(place ~= nil and place.grouped)
 				end, end_of_line()),
@@ -2261,11 +2266,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- (T3's: its glyph 14 in the secondary ink, a bare branch's
 					-- 12; its words 12 on a 16 line.)
 					ui.presence(glyph, function(name: string): Node
+						-- Both Git marks have a heavier left stem. Center their ink
+						-- on the project tile and the lowercase branch name.
+						local git_mark = name == "git-branch" or name == "worktree"
 						return ui.div {
 							w = FEED_GLYPH,
 							shrink = 0,
 							items = "center",
-							y = OPTICAL,
+							x = if git_mark then 0.5 else 0,
+							y = if git_mark then 0.5 else OPTICAL,
 							color = "$text.secondary",
 							Icon { name = name :: Icon.Name, size = if name == "git-branch" then 12 else 14 },
 						}
@@ -3354,7 +3363,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			lead = Icon { name = "search", size = 16 },
 			words = line(label(function(): string
 				return locale.s("ds.sidebar.search")
-			end), hint(ui.shortcut_text("cmd+k"))),
+			end, nil, "$font.weight.medium"), hint(ui.shortcut_text("cmd+k"))),
 			on_click = props.on_search,
 		},
 		if props.pages
@@ -3373,7 +3382,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, function(icon: string): Node
 						return Icon { name = icon :: any, size = 16 }
 					end),
-					words = line(label(title)),
+					words = line(label(title, nil, "$font.weight.medium")),
 					on_click = function()
 						if props.on_page then
 							props.on_page(now:peek())
@@ -3571,6 +3580,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		return f
 	end
 	local function fold_set(f: Fold, on: boolean)
+		-- Activity folders paint the header, connector and cards in one
+		-- layout. No animation clock or second rebuild at the end of a fold.
+		if act_peek() and string.sub(f.key, 1, 4) == "sec:" then
+			f.present = on
+			f.h = still(if on then 1 else 0)
+			f.o = f.h
+			hold.folder_version += 1
+			ui.batch(function()
+				if f.is_open() ~= on then f.write(on) end
+				shape:set(shape:peek() + 1)
+			end)
+			return
+		end
 		-- (Slate: an Activity shelf's, `docked`: whether the list stood at
 		-- its end, read before anything moves.)
 		local shelf = string.match(f.key, "^shelf:(.*)$")
@@ -5691,7 +5713,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							items = "center",
 							justify = "center",
 							color = "$text.tertiary",
-							Icon { name = "folder", size = GROUP_GLYPH },
+							group_folder(open()),
 						},
 						FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
 						hold.badge(),
@@ -5778,9 +5800,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						if hovered:get() then
 							return if open() then "alt-arrow-down" else "alt-arrow-right"
 						end
-						return "folder"
+						return if open() then "folder-open" else "folder"
 					end, function(icon: string): Node
-						return Icon { name = icon :: Icon.Name, size = if icon == "folder" then GROUP_GLYPH else 12 }
+						if icon == "folder-open" or icon == "folder" then
+							return group_folder(icon == "folder-open")
+						end
+						return Icon { name = icon :: Icon.Name, size = 12 }
 					end),
 				},
 				ui.show(
@@ -5849,7 +5874,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					shrink = 0,
 					color = "$text.tertiary",
 					y = FIGURES_Y,
-					mr = ui.raw(PIN_TIME + ((ui.theme.get("zeron.space.tight") :: number?) or 6), "match the pin before a chat timestamp"),
 					Icon { name = "pin", size = 12 },
 				}),
 				-- (Its "…", the popover's own anchor, under the pointer or while
@@ -5860,8 +5884,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end, ui.row {
 					shrink = 0,
 					items = "center",
-					gap = "$zeron.space.snug",
-					mr = ui.raw(-5, "align the plus with the pin and the menu with the time"),
+					gap = "$zeron.space.hair",
+					mr = ui.raw(-5, "align the menu with the time column"),
 					if props.on_new_in_group then IconButton {
 						icon = "plus",
 						label = "New chat in group",
@@ -5911,7 +5935,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- The connector meets the first icon, even with a branch or
 					-- project line below it. Extra lines only extend the trunk.
 					local x, r = GROUP_RAIL, 5
-					local y = FEED_PAD + FEED_LINE / 2 + OPTICAL
+					local y = FEED_PAD + FEED_LINE / 2
 					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w, y)
 					if not is_last:get() then
 						path = path:move(x, y - r):line(x, h)
@@ -6370,12 +6394,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			return { items = items, at = at, counts = next.counts }
 		end
+		local seen_folder = hold.folder_version
 		local shaped = ui.computed(function(): number
-			local old = laid.shape
-			local t = clock:peek()
-			local before = if old and quiet() then stood(old, laid.heights, t) else nil
-			current = reshaped(old, laid.heights, build_shape(by, act == true))
-			pending = before
+			-- On a folder toggle, use the final rows directly. Only reconcile
+			-- animations if another change was already in progress.
+			local toggled = act and seen_folder ~= hold.folder_version
+			seen_folder = hold.folder_version
+			local old = if toggled then nil else laid.shape
+			pending = if old and quiet() then stood(old, laid.heights, clock:peek()) else nil
+			local built = build_shape(by, act == true)
+			current = if toggled and not next(going) and not next(grows)
+				then built
+				else reshaped(old, laid.heights, built)
 			version += 1
 			return version
 		end)
@@ -6473,12 +6503,6 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			for i, it in s.items do
 				if it.kind ~= "gap" then
 					out[i] = it.base()
-					-- The extra space belongs to the last visible row, so it folds
-					-- with that section and leaves adjacent closed headers compact.
-					local next_item = s.items[i + 1]
-					if it.shelf and (it.kind == "session" or it.kind == "more") and next_item and next_item.kind == "title" then
-						out[i] += (ui.theme.get("space.2") :: number?) or 8
-					end
 				end
 			end
 			return out
@@ -7729,124 +7753,144 @@ fn layer(input:LayerInput)->vec4<f32> {
 		local function name(): string
 			return who().name
 		end
-		-- Slate: under your name, how your chats stand: who needs you, else
-		-- what's working, else all quiet.
-		local function standing(): string
-			local needs, working = 0, 0
-			for _, s in index:get().everything do
-				local k = s.status
-				if k == "approval" or k == "input" then
-					needs += 1
-				elseif k == "working" then
-					working += 1
+		-- Keep requests ahead of running chats, including those in folded groups.
+		local active = ui.computed(function()
+			local needs, running = {}, {}
+			for _, chat in index:get().everything do
+				if chat.status == "approval" or chat.status == "input" then
+					table.insert(needs, chat)
+				elseif chat.status == "working" then
+					table.insert(running, chat)
 				end
 			end
-			if needs > 0 then
-				return `{needs} need{if needs == 1 then "s" else ""} you`
-			elseif working > 0 then
-				return `{working} working`
+			return { needs = needs, running = running }
+		end)
+		local function standing(): string
+			local a = active:get()
+			local n = #a.needs
+			local zh = ui.locale.current == "zh-Hans"
+			if n > 0 then
+				return if zh then `{n} 待处理` else `{n} need{if n == 1 then "s" else ""} you`
 			end
-			return "All quiet"
+			if #a.running > 0 then
+				return if zh then `{#a.running} 进行中` else `{#a.running} working`
+			end
+			return ""
 		end
-		local you = row {
-			-- Slate: your avatar's edge on TOP; the bar FOOT tall, the avatar
-			-- centred on your name and the line under it.
-			edge = TOP - (SLOT - 20) / 2,
-			h = function(): number
-				return FOOT
-			end,
-			center_lead = true,
-			name = name,
-			on_click = props.on_user,
-			selected = props.user_open,
-			-- (Room for settings' button beside it, and the list's gap.)
-			-- Slate: the row runs the sidebar's whole width (its wash the whole
-			-- bottom bar); the gear sits over its end.
-			-- Your avatar: a gradient of your own, from your id (another
-			-- account, another avatar).
-			lead = ui.presence(function(): string
-				local u = who()
-				return u.id or u.name
-			end, function(seed: string): Node
-				return Avatar {
-					seed = seed,
-					size = 20,
-					label = who().name,
-					-- Your photo, once you have one.
-					src = function(): string?
-						return who().avatar
-					end,
-				}
-			end),
-			words = ui.column {
-				w_full = true,
-				h_full = true,
-				justify = "center",
-				gap = 1,
-				ui.text { name, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.primary" },
-				ui.text { standing, text_size = "$font.size.xs", color = "$text.tertiary" },
-			},
-		}
-		if props.on_settings then
-			local on = ui.use_state(props.settings_open ~= nil and props.settings_open())
-			if props.settings_open then
-				local open = props.settings_open
-				ui.effect(function()
-					local v = open()
-					if on:peek() ~= v then
-						on:set(v)
-					end
-				end)
+		local function jump(id: string)
+			if index:peek().by_id[id] then
+				unmark_all()
+				selected:set(id)
 			end
-			local on_settings = props.on_settings
-			foot = ui.div {
-				w_full = true,
-				relative = true,
-				you,
-				-- Slate: usage shown or hidden, beside settings.
-				ui.div {
-					absolute = true,
-					right = EDGE + 24 + 2,
-					top = (FOOT - 24) / 2,
-					opacity = shown_wide,
-					ToggleButton {
-						on = usage_on,
-						label = "Usage",
-						icon = "donut-bitten",
-						tone = "quiet",
-						w = 24,
-						h = 24,
-						rounded = "$radius.sm",
-						shrink = 0,
-					},
-				},
-				ui.div {
-					absolute = true,
-					-- Under the "…" up top: EDGE in, on the row's middle.
-					right = EDGE,
-					top = (FOOT - 24) / 2,
-					ToggleButton {
-					on = on,
-					-- (ToggleButton's label is its tooltip: a string.)
-					label = locale.s("ds.sidebar.settings"),
-					icon = "settings",
-					tone = "quiet",
-					-- Slate: the "…" up top's box (24), on its centre line.
-					w = 24,
-					h = 24,
-					rounded = "$radius.sm",
-					shrink = 0,
-					-- (Hidden on the rail, as your name is: the rail has no foot.)
-					opacity = shown_wide,
-					on_change = function()
-						on_settings()
+		end
+		local active_open = ui.use_state(false)
+		local function activity_menu(): Node
+			local rows = ui.computed(function()
+				local a = active:get()
+				local chats = table.clone(a.needs)
+				for _, chat in a.running do table.insert(chats, chat) end
+				return chats
+			end)
+			local function entry(chat: Session, _i: number, now: State<Session>): Node
+				local id = chat.id
+				local function title(): string
+					return now:get().title
+				end
+				local function project(): string
+					if room() < 280 then return "" end
+					local p = project_of(id)
+					return if p then p.name else ""
+				end
+				return ui.menu_item(Menu.look {
+					label = title,
+					on_click = function()
+						active_open:set(false)
+						jump(id)
 					end,
-				},
-				},
+					ui.presence(function(): string
+						return now:get().status or ""
+					end, function(kind: string): Node
+						return ui.div {
+							w = 16, items = "center", color = "$text.secondary",
+							if kind == "working" then shelf_icon("ds.sidebar.working", 14)
+								else status.StatusIcon { kind = kind :: status.Kind, size = 14 },
+						}
+					end, { shrink = 0 }),
+					FadeText { title, grow = 1, min_w = 0, text_size = "$font.size.md", color = "$text.primary" },
+					FadeText { project, max_w = "32%", shrink = 1, text_size = "$font.size.xs", color = "$text.secondary" },
+				})
+			end
+			return Menu.List {
+				id = "active-chat-list",
+				h = function(): number
+					local row = (ui.theme.get("zeron.menu.row") :: number?) or 28
+					local gap = (ui.theme.get("zeron.list.gap") :: number?) or 2
+					return math.max(0, math.min(#rows:get(), 7) * (row + gap) - gap)
+				end,
+				lines = ui.each(rows, entry, {
+					w_full = true, gap = "$zeron.list.gap",
+					key = function(chat: Session): string return chat.id end,
+				}),
 			}
-		else
-			foot = you
 		end
+		local function activity_kind(): string
+			local a = active:get()
+			return if #a.needs > 0 then "needs" elseif #a.running > 0 then "working" else "quiet"
+		end
+		ui.effect(function()
+			if active_open:get() and (collapsed:get() or activity_kind() == "quiet") then active_open:set(false) end
+		end)
+		local activity = ui.presence(function(): boolean
+			return activity_kind() ~= "quiet"
+		end, function(busy: boolean): Node
+			if not busy then
+				return ui.div { hidden = true }
+			end
+			local title = if ui.locale.current == "zh-Hans" then "活跃对话" else "Active chats"
+			local function single(): Session?
+				local a = active:get()
+				return if #a.needs + #a.running == 1 then a.needs[1] or a.running[1] else nil
+			end
+			local button = ui.button {
+				class = "account-activity", label = standing, shrink = 0, items = "center",
+				h = 28, px = "$space.1", gap = "$space.1", rounded = "$radius.md",
+				color = function(): string
+					return if activity_kind() == "needs" then "$zeron.status.input" else "$text.secondary"
+				end,
+				bg = function(): string return if active_open:get() then "$hover" else "#00000000" end,
+				cursor = "pointer", focus = require("@self/control").ring,
+				hover = { bg = "$hover", color = "$text.primary" }, active = { bg = "$pressed" },
+				tooltip = Tooltip { function(): string
+					local chat = single()
+					return if chat then chat.title else title
+				end },
+				on_click = function()
+					local chat = single()
+					if chat then jump(chat.id) else active_open:set(true) end
+				end,
+				ui.presence(activity_kind, function(mode: string): Node
+					return if mode == "needs" then Icon { name = "status-input", size = 13 }
+						else shelf_icon("ds.sidebar.working", 12) :: Node
+				end, { shrink = 0, hidden = function(): boolean return room() < 264 end }),
+				ui.text { standing, y = -1, text_size = "$font.size.sm", tabular = true },
+			}
+			return ui.menu(Menu.panel {
+				open = active_open, anchor = button, label = title,
+				-- Leave the two footer controls to the right and an inset on the left.
+				w = function(): number return math.clamp(room() - 74, 156, 268) end,
+				placement = { side = "top", align = "end", offset = 8 },
+				build = activity_menu,
+			})
+		end, { shrink = 0 })
+		foot = AccountRow {
+			name = name,
+			id = function(): string? return who().id end,
+			avatar = function(): string? return who().avatar end,
+			user_open = props.user_open, on_user = props.on_user,
+			settings_open = props.settings_open, on_settings = props.on_settings,
+			usage = if props.on_settings then usage_on else nil,
+			activity = activity,
+		}
 	end)() end
 
 	-- The rail: an island of the menus' glass at the window's bottom left
@@ -8241,7 +8285,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 		shrink = 0,
 		px = ui.raw(PAD, "its inset, counted in its rows' widths"),
 		pt = ui.raw((props.top or 0) + 4, "the title bar's strip over it, then its own inset"),
-		gap = "$space.2",
+		-- The list supplies its own trailing row gap at the footer.
+		gap = 0,
 		-- (Slate: the scope a row under New chat and Search, a list's gap
 		-- after the last of them, the list its own room on. The pages' list,
 		-- empty, already ends the top a gap down.)
@@ -8261,13 +8306,14 @@ fn layer(input:LayerInput)->vec4<f32> {
 	}
 	if props.notice then
 		-- Slate: cards keep the old inset (the rows run edge to edge).
-		table.insert(body, ui.div { w_full = true, shrink = 0, px = ui.raw(EDGE, "the cards' inset"), props.notice })
+		table.insert(body, ui.div { w_full = true, shrink = 0, mt = "$space.2", px = ui.raw(EDGE, "the cards' inset"), props.notice })
 	end
 	-- (The list's region: what plugins place in the sidebar by, and its
 	-- sessions, in order, under them.)
 	table.insert(body, ui.column {
 		id = if is_island then nil else "sidebar",
 		provide = { sessions = order },
+		mt = "$space.2",
 		w_full = true,
 		grow = 1,
 		min_h = 0,
@@ -8289,11 +8335,19 @@ fn layer(input:LayerInput)->vec4<f32> {
 		}),
 		middle,
 	})
-	-- The foot: a tip over you, a row's gap between them as between the
-	-- rows at the top, so the two read as one list.
+	-- Hidden notices and usage meters must not reserve a gap above the profile.
 	local feet: { any } = {}
 	if props.tip then
-		table.insert(feet, ui.div { w_full = true, shrink = 0, px = ui.raw(EDGE, "the cards' inset"), props.tip })
+		local has_tip = ui.use_state(false)
+		table.insert(feet, ui.div {
+			w_full = true, shrink = 0, px = ui.raw(EDGE, "the cards' inset"),
+			mb = function(): any return if has_tip:get() then "$zeron.list.gap" else 0 end,
+			on_resize = function(size: { w: number, h: number })
+				local visible = size.h > 0
+				if has_tip:peek() ~= visible then has_tip:set(visible) end
+			end,
+			props.tip,
+		})
 	end
 	if foot and usage then
 		table.insert(feet, ui.div {
@@ -8310,23 +8364,13 @@ fn layer(input:LayerInput)->vec4<f32> {
 		})
 	end
 	if foot then
-		-- (The sidebar's own foot: it never folds, the rail having none, so
-		-- it's as tall as it is from the start, a reload included.)
-		table.insert(feet, ui.column {
-			-- You: out of plugins' reach.
-			hook = false,
-			w_full = true,
-			-- Slate: you sit on the window's bottom edge, your wash reaching it,
-			-- a hairline over you setting the bar apart from the list.
-			h = FOOT + 1,
-			shrink = 0,
-			overflow = "hidden",
-			ui.div { w_full = true, h = 1, shrink = 0, bg = "$border.subtle" },
+		table.insert(feet, ui.div {
+			hook = false, w_full = true, shrink = 0, overflow = "hidden", opacity = shown_wide,
 			foot,
 		})
 	end
 	if #feet > 0 then
-		table.insert(body, ui.column { w_full = true, shrink = 0, gap = "$zeron.list.gap", table.unpack(feet) })
+		table.insert(body, ui.column { w_full = true, shrink = 0, gap = 0, table.unpack(feet) })
 	end
 	-- Its edge lit: under the pointer and as it's dragged, not held past an end.
 	local edge_lit = seam.lit(function(): boolean

@@ -299,5 +299,20 @@
       "failing": "Checks failing",
       "running": "Checks running"
     }
+  },
+  "issues": {
+    "title": "Issues",
+    "assigned": "Assigned",
+    "created": "Created",
+    "open": "Open",
+    "closed": "Closed",
+    "search": "Search issues",
+    "assigned_to": "Assignees",
+    "empty": "No matching issues",
+    "loading": "Loading issue…",
+    "failed": "Couldn’t load issues",
+    "missing": "Issue not found or unavailable.",
+    "labels": "Labels",
+    "repository": "Repository"
   }
 }

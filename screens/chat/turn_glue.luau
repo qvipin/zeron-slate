@@ -10,6 +10,24 @@ local TICK = ui.state("chat_turn_tick", 0)
 local due: { [number]: boolean } = {}
 local stepped: { [string]: TurnState.State } = {}
 
+-- The host can replay a recent prompt as "sending" for up to a minute
+-- after its turn stopped (chat.rs SEND_GRACE_SECONDS). Keep only IDs,
+-- outside the transcript instance, so chat switches and remounts are safe.
+local SEND_GRACE = 60
+local recent: { string } = {}
+local ran: { [string]: string } = {}
+local function remember(chat: string, prompt: string)
+	if ran[chat] == prompt then return end
+	local i = table.find(recent, chat)
+	if i then
+		table.remove(recent, i)
+	elseif #recent >= 128 then
+		ran[table.remove(recent, 1) :: string] = nil
+	end
+	table.insert(recent, chat)
+	ran[chat] = prompt
+end
+
 local function judge_again_at(at: number)
 	local key = math.ceil(at)
 	if due[key] then
@@ -46,7 +64,6 @@ local function pending(s: any, m: any): boolean
 end
 
 function M.of(session: () -> any, messages: any?): (m: any, sending: boolean) -> TurnState.State?
-	local active_chat, active_prompt = nil :: string?, nil :: string?
 	return function(m: any, sending: boolean): TurnState.State?
 		local s = session()
 		if not s or s.state ~= "ready" then
@@ -93,14 +110,18 @@ function M.of(session: () -> any, messages: any?): (m: any, sending: boolean) ->
 			host = host,
 		}
 		local said = TurnState.of(turn)
-		if m.role == "user" and m.waiting and m.id then
+		if m.role == "user" and m.waiting and m.id and s.id then
 			if s.running then
-				active_chat, active_prompt = s.id, m.id
-			elseif s.running == false and active_chat == s.id and active_prompt == m.id
-				and not said and not unreachable and not pending(s, m) then
-				-- Supply a final line before keep_step can reuse a previous
-				-- Cloud setup spinner. Leave the actual message untouched.
-				said = { text = ui.t("chat.turn_state.interrupted"):get() }
+				remember(s.id, m.id)
+			elseif s.running == false and not said and not unreachable and not pending(s, m) then
+				-- A fresh view may never have seen the run. Only host transcript
+				-- rows carry a send time. Keep local optimistic sends untouched.
+				local expires = if sending and m.since and not m.here then m.since + SEND_GRACE else nil
+				if ran[s.id] == m.id or (expires and now >= expires) then
+					said = { text = ui.t("chat.turn_state.interrupted"):get() }
+				elseif expires then
+					judge_again_at(expires)
+				end
 			end
 		end
 		if type(m.id) == "string" then

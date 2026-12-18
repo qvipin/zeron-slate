@@ -329,8 +329,16 @@ local function Composer(): Node
 			return
 		end
 		local asked = route.take_project()
-		if asked and project:peek() ~= asked.project then
-			project:set(asked.project)
+		if asked then
+			ui.batch(function()
+				-- Cloud needs a repository. A quick chat can run locally.
+				if route.quick_chat:peek() and device:peek() == Where.CLOUD then
+					device:set(sessions.here:peek())
+				end
+				if project:peek() ~= asked.project then
+					project:set(asked.project)
+				end
+			end)
 		end
 	end)
 	-- A device asked of a new chat already showing (a device's "+" in the
@@ -383,10 +391,13 @@ local function Composer(): Node
 				end
 			end
 			-- (By name: a choice of none is a nil a table's loop skips.)
-			for _, k in WHERE do
-				if d[k] ~= where[k] then
-					d[k] = where[k]
-					changed = true
+			-- Preserve the whole location, including the branch cleared by No project.
+			if not (route.quick_chat:peek() and where.project == Where.NO_PROJECT) then
+				for _, k in WHERE do
+					if d[k] ~= where[k] then
+						d[k] = where[k]
+						changed = true
+					end
 				end
 			end
 			if changed then
@@ -575,6 +586,9 @@ local function Composer(): Node
 	ui.effect(function()
 		if new_chat() then
 			local id = project:get()
+			if id ~= Where.NO_PROJECT and route.quick_chat:peek() then
+				route.quick_chat:set(false)
+			end
 			if route.new_chat_project:peek() ~= id then
 				route.new_chat_project:set(id)
 			end

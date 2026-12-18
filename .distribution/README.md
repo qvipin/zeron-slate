@@ -1,6 +1,6 @@
 # Slate distribution
 
-The [GitHub (Slate) plugin](github-slate) adapts Zeron's MIT-licensed GitHub plugin for Slate. Its permission list is unchanged. The [root license](../LICENSE) covers both. The source lives outside the template overlay so the plugin can be reviewed, enabled and removed independently.
+The [GitHub (Slate) plugin](github-slate) adapts Zeron's MIT-licensed GitHub plugin for Slate. Its Issues page uses the same GitHub CLI access as pull requests. The permission list is unchanged. The [root license](../LICENSE) covers both. The source lives outside the template overlay so the plugin can be reviewed, enabled and removed independently.
 
 The [installer](installer) uses Python's standard library and the public Zeron MCP tools over standard input and output. It checks the bundle before submitting either package. Zeron verifies the signatures and handles consent. No shell profile edits, plugin toggles or template folder writes are needed.
 

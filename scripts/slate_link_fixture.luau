@@ -21,4 +21,27 @@ files.open_external = function(target: any, path: string)
 	external:set(`{target.chat}:{target.root}:{path}`)
 	return { after = function(_, ok) ok() end }
 end
+ui.command {
+	id = "scratch_edit",
+	title = "Show a project-free edit",
+	run = function()
+		local s = table.clone(store.session:peek())
+		s.project = nil
+		s.cwd = "~/.zeron/scratch/2026-12-17-abc12345"
+		store.session:set(s)
+		local path = "/Users/demo/.zeron/scratch/2026-12-17-abc12345/notes.md"
+		local tool = {id="write-scratch", kind="write", verb="Wrote", target=path, stats={
+			{path=path,added=12,removed=0},
+			{path="/Users/demo/.zeron/scratch/2026-12-17-abc12345/docs/notes.md",added=3,removed=0},
+			{path="/Users/demo/.zeron/scratch/2026-12-17-abc12345-other/other.md",added=2,removed=0},
+			{path="/Users/demo/.zeron/scratch/2026-12-17-abc12345/../outside.md"},
+		}}
+		store.messages:push {
+			id="scratch-reply", role="assistant", text="Done.", blocks={
+				{id="scratch-tools", kind="tools", summary="Activity", tools={tool}},
+				{id="scratch-text", kind="text", text="Done."},
+			},
+		}
+	end,
+}
 return root

@@ -30,11 +30,12 @@ export type Item = {
 	additions: number?,
 	deletions: number?,
 	updatedAt: string?,
+	state: string?,
+	labels: any?,
 }
 
 local EVERY = "*"
 
-local FILTER_KEYS = { "authored", "reviewing", "all" }
 
 local T: any = nil
 
@@ -122,7 +123,7 @@ end
 
 local function row_body(item: Item, every: boolean): Node
 	local login = item.author and item.author.login
-	local state = if item.isDraft then "draft" else "open"
+	local state = if item.state == "CLOSED" then "closed" elseif item.isDraft then "draft" else "open"
 	local ci = (item.ci and item.ci.state) or ""
 	local signals: { Node } = {}
 	if ci == "passed" then
@@ -151,6 +152,12 @@ local function row_body(item: Item, every: boolean): Node
 		end
 		table.insert(meta, FadeText { item.repository, literal = true, shrink = 1, min_w = 0, text_size = "$font.size.xs", color = "$text.tertiary" })
 	end
+	if item.labels and item.labels.nodes and item.labels.nodes[1] then
+		if login or (every and item.repository) then
+			table.insert(meta, ui.text { "·", literal = true, text_size = "$font.size.xs", color = "$text.tertiary" })
+		end
+		table.insert(meta, FadeText { item.labels.nodes[1].name, literal = true, shrink = 1, min_w = 0, text_size = "$font.size.xs", color = "$text.secondary" })
+	end
 	return ui.row {
 		w_full = true,
 		px = "$space.3",
@@ -161,9 +168,12 @@ local function row_body(item: Item, every: boolean): Node
 			shrink = 0,
 			pt = 2,
 			role = "img",
-			label = dslocale.s("ds.badge.pr.label", { n = tostring(item.number), state = state }),
+			label = if item.state then T.s(`issues.{state}`) else dslocale.s("ds.badge.pr.label", { n = tostring(item.number), state = state }),
 			color = `$zeron.pr.{state}`,
-			Icon { name = (STATE_ICON[state] or "pull-request") :: any, size = 16 },
+			if item.state and state == "open" then ui.svg {
+				w = 16, h = 16, tint = "currentColor", aria_hidden = true,
+				code = [[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.45" fill="none"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>]],
+			} else Icon { name = (if item.state then "check-circle" else STATE_ICON[state] or "pull-request") :: any, size = 16 },
 		},
 		ui.column {
 			grow = 1,
@@ -211,15 +221,12 @@ local Row = function(props: { item: Item, every: boolean, chosen: () -> boolean,
 	}
 end
 
-return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, panel: any? }) -> Node
+return function(zeron: any, pulls: any, issues: boolean): (props: { page: any, panel: any? }) -> Node
 	T = zeron
-	local FILTERS = {}
-	for _, f in FILTER_KEYS do
-		table.insert(FILTERS, { value = f, label = zeron.s(`board.filters.{f}`) })
-	end
-	T = zeron
+	local filters = if issues then { "assigned", "created", "open", "closed" } else { "authored", "reviewing", "all" }
+	local default = filters[1]
 	return ui.component(function(props: { page: any, panel: any? }): Node
-		local kept = zeron.store("board", { project = nil :: string?, filter = "authored" })
+		local kept = zeron.store(if issues then "issues_board" else "board", { project = nil :: string?, filter = default })
 		local query = ui.use_state("")
 		local repo = ui.use_state(nil :: string?)
 		local items = ui.use_state({} :: { Item })
@@ -230,6 +237,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 		local open = ui.use_state(nil :: Item?)
 		local width = ui.use_state(0)
 		local asked = 0
+		ui.on_cleanup(function() asked += 1 end)
 		local started = false
 		local loading_first = false
 		local more_pending = false
@@ -283,7 +291,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 		end
 
 		local saved = kept:peek() or {}
-		local chosen = { project = saved.project or EVERY, filter = saved.filter or "authored" }
+		local chosen = { project = saved.project or EVERY, filter = if table.find(filters, saved.filter) then saved.filter else default }
 		local project_value = ui.use_state(chosen.project :: string?)
 		local filter_value = ui.use_state(chosen.filter)
 		local me = ui.persist("github_me", "")
@@ -330,6 +338,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 			end
 			pulls.list(if every then nil else r, {
 				filter = chosen.filter,
+				query = if issues then query:peek() else nil,
 				after = after,
 				cached = if h.more or h.refresh then nil else function(page: any)
 					if mine == asked then
@@ -345,7 +354,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 				if mine ~= asked then
 					return
 				end
-				if h.more or state:peek() ~= "ready" then
+				if issues or h.more or state:peek() ~= "ready" then
 					failed:set(if type(err) == "table" and err.message then tostring(err.message) else tostring(err))
 					state:set("failed")
 				end
@@ -422,6 +431,22 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 			end
 		end)
 
+		if issues then
+			local previous = query:peek()
+			ui.effect(function()
+				local text = query:get()
+				if text == previous then return end
+				previous = text
+				if not repo:peek() then return end
+				asked += 1
+				local mine = asked
+				state:set("loading")
+				ui.after(250, function()
+					if mine == asked then load() end
+				end)
+			end)
+		end
+
 		local function project_options(): { any }
 			local sorted: { { value: string, label: string } } = {}
 			local seen: { [string]: boolean } = {}
@@ -444,7 +469,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 				h = 32,
 				gap = "$space.3",
 				items = "center",
-				ui.text { zeron.t("board.title"), heading = 1, grow = 1, min_w = 0, text_size = "$font.size.xl", line_height = "$font.line.xl", weight = "$font.weight.semibold", color = "$text.primary" },
+				ui.text { zeron.t(if issues then "issues.title" else "board.title"), heading = 1, grow = 1, min_w = 0, text_size = "$font.size.xl", line_height = "$font.line.xl", weight = "$font.weight.semibold", color = "$text.primary" },
 				IconButton {
 					icon = "refresh",
 					label = zeron.s("board.refresh"),
@@ -462,8 +487,8 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 
 		local function toolbar(): Node
 			local options = {}
-			for _, f in FILTER_KEYS do
-				table.insert(options, { value = f, label = zeron.s(`board.filters.{f}`) })
+			for _, f in filters do
+				table.insert(options, { value = f, label = zeron.s(if issues then `issues.{f}` else `board.filters.{f}`) })
 			end
 			return ui.row {
 				id = "github-board-filters",
@@ -474,7 +499,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 				ui.div {
 					grow = 1,
 					min_w = 220,
-					SearchField { value = query, placeholder = zeron.s("board.search"), name = zeron.s("board.search"), size = "sm", w_full = true },
+					SearchField { value = query, placeholder = zeron.s(if issues then "issues.search" else "board.search"), name = zeron.s(if issues then "issues.search" else "board.search"), size = "sm", w_full = true },
 				},
 				Dropdown {
 					value = project_value,
@@ -512,9 +537,9 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 					open:set(item)
 					if props.panel then
 						props.panel.open_tab {
-							kind = "github-pr",
+							kind = if issues then "github-issue" else "github-pr",
 							title = if item.title ~= "" then item.title else `#{item.number}`,
-							icon = "pull-request",
+							icon = if issues then "inbox" else "pull-request",
 							data = { url = item.url, number = item.number, project = chosen.project },
 						}
 					end
@@ -529,14 +554,14 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 				local q = query:peek()
 				local shown: { Item } = {}
 				for _, item in items:peek() do
-					if matches(item, q) then
+					if issues or matches(item, q) then
 						table.insert(shown, item)
 					end
 				end
 				if #shown == 0 then
 					local key = if chosen.project == EVERY then `every_{chosen.filter}` else chosen.filter
 					return EmptyState {
-						title = if q ~= "" then zeron.s("board.empty.nomatch_title", { q = q }) else zeron.s(`board.empty.{key}_title`),
+						title = if q ~= "" then zeron.s("board.empty.nomatch_title", { q = q }) elseif issues then zeron.s("issues.empty") else zeron.s(`board.empty.{key}_title`),
 					}
 				end
 				local login = me:peek()
@@ -582,7 +607,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 				return state:get()
 			end, function(key: string): Node
 				if key == "idle" then
-					return EmptyState { title = zeron.s("board.empty.choose_title"), fill = true }
+					return EmptyState { title = zeron.s(if issues then "issues.empty" else "board.empty.choose_title"), fill = true }
 				elseif key == "loading" then
 					local skeletons: { Node } = {}
 					for _ = 1, 6 do
@@ -594,7 +619,7 @@ return function(zeron: any, pulls: any, _Viewer: any): (props: { page: any, pane
 				elseif key == "failed" then
 					return banner.Callout {
 						tone = "danger",
-						title = zeron.s("board.failed_title"),
+						title = zeron.s(if issues then "issues.failed" else "board.failed_title"),
 						body = failed:peek() or "",
 						action = {
 							label = zeron.s("board.try_again"),

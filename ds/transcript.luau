@@ -650,9 +650,9 @@ local function turn_line(line: () -> TurnLine?): Node
 				local l = line()
 				return if l then l.text else ""
 			end,
-			text_size = "$font.size.sm",
-			line_height = "$font.line.sm",
-			color = "$text.tertiary",
+			text_size = "$font.size.md",
+			line_height = "$font.line.md",
+			color = "$text.secondary",
 		},
 	}
 end

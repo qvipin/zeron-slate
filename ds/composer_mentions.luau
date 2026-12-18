@@ -87,14 +87,14 @@ function M.use(opts: Use)
 		return t
 	end)
 	local Pulls = require("@app/screens/shell/plugin_links")
-	local pull = Pulls.search(function()
+	local reference = Pulls.search_number(function()
 		local t = token:get()
 		if not t or t.trigger ~= "#" or not focused:get() or ui.window.active:get() == false
 			or away_from() == t.from or (opts.in_view and not opts.in_view()) then
 			return nil, nil, nil
 		end
 		local source = sources()
-		return Pulls.reference(t.query, source.pull_repo), source.pull_chat, source.pull_project
+		return { repo = source.pull_repo, number = tonumber(t.query) :: number }, source.pull_chat, source.pull_project
 	end)
 	local scope = ui.use_state("all")
 	local function sections_of(t: Token?): { Launcher.Section }?
@@ -137,17 +137,24 @@ function M.use(opts: Use)
 			return out
 		end
 		if t.trigger == "#" then
-			local pr = pull()
-			if not pr or tostring(pr.number) ~= t.query or pr.url ~= `https://github.com/{sources().pull_repo}/pull/{t.query}` then
-				return {}
-			end
+			local ref = reference()
+			if not ref or tostring(ref.number) ~= t.query then return {} end
+			local issue = ref.kind == "issue"
+			local path = if issue then "issues" else "pull"
+			local expected = `https://github.com/{sources().pull_repo}/{path}/{t.query}`
+			if ref.url:lower() ~= expected:lower() then return {} end
 			return { {
-				label = `#{pr.number}`,
-				detail = pr.title,
+				label = `#{ref.number}`,
+				detail = ref.title,
 				value = t.query,
-				icon = if pr.state == "merged" then "git-merge" elseif pr.state == "closed" then "pull-request-closed" elseif pr.state == "draft" then "pull-request-draft" else "pull-request",
-				link = pr.url,
-				pull = pr,
+				icon = if issue then (if ref.state == "closed" then "check-circle" else "github-issue")
+					elseif ref.state == "merged" then "git-merge"
+					elseif ref.state == "closed" then "pull-request-closed"
+					elseif ref.state == "draft" then "pull-request-draft"
+					else "pull-request",
+				link = ref.url,
+				pull = if issue then nil else ref,
+				issue = if issue then ref else nil,
 			} }
 		end
 		local items = sources()[t.trigger]
@@ -360,10 +367,10 @@ function M.use(opts: Use)
 		return if open() and list and list[active:get()] then `mention-{active:get()}` else nil
 	end
 	local function row(item: Item, i: number): Node
-		local pr = (item :: any).pull
+		local ref = (item :: any).pull or (item :: any).issue
 		local lead: Node
-		if pr then
-			lead = Icon { name = item.icon :: Icon.Name, size = 16, color = `$zeron.pr.{pr.state}` }
+		if ref then
+			lead = Icon { name = item.icon :: Icon.Name, size = 16, color = `$zeron.pr.{ref.state}` }
 		elseif item.file then
 			lead = FileIcon { name = item.label, dir = item.dir, size = 16 }
 		else
@@ -375,8 +382,8 @@ function M.use(opts: Use)
 			selected = function()
 				return active:get() == i
 			end,
-			label = if pr then `{item.label} {pr.title}` else item.label,
-			tooltip = if pr then `{pr.title} · {pr.state}` else nil,
+			label = if ref then `{item.label} {ref.title}` else item.label,
+			tooltip = if ref then `{ref.title} · {ref.state}` else nil,
 			h = ROW,
 			w_full = true,
 			px = "$space.2",
@@ -412,8 +419,10 @@ function M.use(opts: Use)
 				return ""
 			end
 			if t.trigger == "#" then
-				local pr = pull()
-				return if pr then `{sources().pull_repo} · {pr.state}` else "Pull request"
+				local ref = reference()
+				if not ref then return "GitHub" end
+				local kind = if ref.kind == "issue" then (if ui.locale.current == "zh-Hans" then "议题" else "Issue") else "PR"
+				return `{sources().pull_repo} · {kind} · {ref.state}`
 			end
 			local titles = opts.titles or {}
 			return titles[t.trigger]
@@ -445,7 +454,7 @@ function M.use(opts: Use)
 		end, {
 			key = function(entry: { item: Item, i: number }): string
 				local item = entry.item :: any
-				return if item.pull then item.link else tostring(entry.i)
+				return if item.pull or item.issue then item.link else tostring(entry.i)
 			end,
 			gap = "$zeron.list.gap",
 		})

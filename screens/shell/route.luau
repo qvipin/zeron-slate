@@ -147,6 +147,8 @@ function M.can_forward(): boolean
 end
 
 local chosen = ui.persist("shell_project", nil :: string?)
+-- The second New chat changes the open draft only, never the launch project.
+M.quick_chat = ui.state("slate_quick_chat", false)
 
 local function same(a: any, b: any): boolean
 	if type(a) ~= "table" or type(b) ~= "table" then
@@ -215,7 +217,7 @@ local where = steady(function(): Current
 	elseif r.name == "plugin" then
 		return { name = "plugin", plugin = r.params.plugin, page = r.params.page }
 	end
-	local p = chosen:get()
+	local p = if M.quick_chat:get() then "none" else chosen:get()
 	if p and p ~= "none" and sessions.state:get() == "ready" and not project_of(p) then
 		p = nil
 	end
@@ -277,7 +279,7 @@ M.device = steady(function(): string?
 end)
 
 M.needs_project = ui.computed(function(): boolean
-	return sessions.state:get() == "ready" and #sessions.projects:get() == 0 and M.chat:get().name == "home" and chosen:get() ~= "none"
+	return sessions.state:get() == "ready" and #sessions.projects:get() == 0 and M.chat:get().name == "home" and M.chat:get().project ~= "none"
 end)
 
 M.hue = look.hue
@@ -465,6 +467,9 @@ M.new_chat_group = ui.state("slate_new_chat_group", nil :: string?)
 local last_chat = ui.state("shell_last_chat", nil :: string?)
 ui.effect(function()
 	local c = M.chat:get()
+	if c.name ~= "home" and M.quick_chat:peek() then
+		M.quick_chat:set(false)
+	end
 	if c.name ~= "home" and M.new_chat_group:peek() then
 		M.new_chat_group:set(nil)
 	end
@@ -492,6 +497,7 @@ function M.new_chat(project: string?, device: string?, group: string?)
 		unchosen = asked ~= nil and project == nil
 	end
 	ui.batch(function()
+		M.quick_chat:set(false)
 		M.new_chat_group:set(group)
 		if project then
 			chosen:set(project)
@@ -507,6 +513,26 @@ function M.new_chat(project: string?, device: string?, group: string?)
 		if at().name ~= "home" then
 			go("home")
 		end
+	end)
+end
+
+-- Only the user's plain New chat action repeats. Explicit destinations and
+-- navigation after archiving or closing a tab still use new_chat directly.
+function M.request_new_chat()
+	if at().name ~= "home" then
+		M.new_chat()
+		return
+	end
+	M.quick_draft()
+end
+
+function M.quick_draft()
+	last_chat:set(nil)
+	ui.batch(function()
+		M.new_chat_group:set(nil)
+		M.quick_chat:set(true)
+		M.project_pick:set({ project = "none" })
+		if at().name ~= "home" then go("home") end
 	end)
 end
 

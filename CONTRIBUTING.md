@@ -77,7 +77,9 @@ To test Usage display, copy `scripts/slate_usage.test.luau` into the `tests/` di
 
 To check permission prompts, copy `scripts/slate_permission_fixture.luau` to the root of the temporary UI and `scripts/slate_approval.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "Slate permissions"`. The fixture captures responses locally.
 
-To test pull request links, copy the four `scripts/slate_pr_*.luau` fixture files without `.test.` in their names to the root of the temporary UI. Copy `scripts/slate_pr.test.luau` and `scripts/slate_pr_progress.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "PR refs"` and `zgx test <ui-directory> "Thread PRs"`. The fixtures simulate GitHub replies, including delayed and missing results.
+To test Issues, copy `.distribution/github-slate` into the test UI as `github_slate`. Copy `scripts/slate_issues_fixture.luau` to the UI root and `scripts/slate_issues.test.luau` into `tests/`. Include the pull request fixtures below for link and draft tests. Run `zgx test <ui-directory> "Slate issues"`. The tests use simulated GitHub responses.
+
+To test pull request links, copy the four `scripts/slate_pr_*.luau` fixture files without `.test.` in their names to the root of the temporary UI. Copy `scripts/slate_pr.test.luau` and `scripts/slate_pr_progress.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "GitHub refs"`, `zgx test <ui-directory> "PR refs"` and `zgx test <ui-directory> "Thread PRs"`. The fixtures simulate GitHub replies, including delayed and missing results.
 
 CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
 

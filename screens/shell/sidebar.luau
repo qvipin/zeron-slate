@@ -502,6 +502,10 @@ local OPTICAL = ds_session_row.OPTICAL
 -- (An up-down chevron: Zeron's icons have none. Two of its alt-arrow's
 -- strokes, closer together.)
 local UP_DOWN = [==[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9.5 12 5.5 16 9.5"/><path d="M8 14.5 12 18.5 16 14.5"/></svg>]==]
+-- A stack for the collection, distinct from a single chat folder.
+local ALL_PROJECTS_ICON = [[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="m2.5 7.5 9.5-5 9.5 5-9.5 5z M2.5 12l9.5 5 9.5-5 M2.5 16.5l9.5 5 9.5-5"/>
+</svg>]]
 local function project_filter(): Node
 	-- (Slate: the chosen as the menu lists it: a repository's clones are one
 	-- choice, its oldest clone's, so a choice made on another clone (or an
@@ -531,8 +535,7 @@ local function project_filter(): Node
 		end,
 	}
 	local function items(): { any }
-		-- (Slate: All projects' glyph the plain folder, as the row's.)
-		local out: { any } = { { value = ALL, label = locale.s("shell.sidebar.project_filter.all_projects"), icon = "folder" } }
+		local out: { any } = { { value = ALL, label = locale.s("shell.sidebar.project_filter.all_projects"), svg = ALL_PROJECTS_ICON } }
 		local all = sessions.projects:get()
 		local seen: { [string]: boolean } = {}
 		for _, p in all do
@@ -560,8 +563,6 @@ local function project_filter(): Node
 	local function name(): string
 		return current().label or ""
 	end
-	-- (Its lead: the chosen project's tile, as its header's (18); all of them,
-	-- the folder, as New chat's and Search's glyphs (16, secondary).)
 	local function look(): string
 		local c = current()
 		return `{c.value}\0{c.label or ""}\0{c.hue or ""}\0{c.src or ""}\0{c.emoji or ""}`
@@ -570,7 +571,10 @@ local function project_filter(): Node
 		return ui.presence(look, function(_: string): Node
 			local c = current()
 			if c.value == ALL then
-				return ui.div { color = "$text.secondary", ds.Icon { name = "folder", size = 16 } }
+				return ui.svg {
+					class = "all-projects", code = ALL_PROJECTS_ICON, w = 16, h = 16,
+					color = "$text.secondary", tint = "currentColor", aria_hidden = true,
+				}
 			end
 			return ds.Tile { label = c.label, hue = c.hue, src = c.src, emoji = c.emoji, size = 18, project = c.project }
 		end)
@@ -1787,6 +1791,10 @@ M.Sidebar = ui.component(function(props: Props): Node
 			end)
 		end else nil,
 		on_new = function(project: string?, device: string?)
+			if project == nil and device == nil then
+				route.request_new_chat()
+				return
+			end
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
 		on_archive = M.archive,

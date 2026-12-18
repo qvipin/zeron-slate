@@ -645,13 +645,13 @@ end
 -- A plugin's tab in `session`'s panel (screens/plugins, asked by the plugin
 -- with "panel.tabs"): the one already showing that plugin's kind and title,
 -- else a new tab. The panel opens for the session showing.
-function M.open_plugin_tab(session: any, tab: { [string]: any })
+function M.open_plugin_tab(session: any, tab: { [string]: any }, draft: boolean?)
 	-- (On its own page, the page's panel: a plugin's own pages only.)
 	local page = tab.page
 	if type(page) == "table" and page.plugin ~= tab.plugin then
 		return
 	end
-	local k = state.key(session, nil, page)
+	local k = if draft then route_key() else state.key(session, nil, page)
 	if not k then
 		return
 	end
@@ -1051,7 +1051,7 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		-- PR links arrive with either a short number or the full title.
 		-- Keep the original tab data for the viewer and disambiguate in the tooltip.
-		local pr = tab.kind == "plugin" and tab.plugin_kind == "github-pr"
+		local pr = tab.kind == "plugin" and (tab.plugin_kind == "github-pr" or tab.plugin_kind == "github-issue")
 		local data = if pr and type(tab.data) == "table" then tab.data else {}
 		local url = if type(data.url) == "string" then data.url else ""
 		local number = tonumber(data.number) or tonumber(url:match("/pull/(%d+)"))
@@ -1064,7 +1064,7 @@ M.Panel = ui.component(function(props: Props): Node
 			return t
 		end
 		local function pr_hint(): string
-			local repo = url:match("^https://github%.com/([^/]+/[^/]+)/pull/") or ""
+			local repo = url:match("^https://github%.com/([^/]+/[^/]+)/") or ""
 			local ref = repo .. (short or "")
 			if tab.title and tab.title ~= short and tab.title ~= "" then
 				return if ref ~= "" then `{ref} · {tab.title}` else tab.title
@@ -1090,6 +1090,10 @@ M.Panel = ui.component(function(props: Props): Node
 					end
 					return ui.image { src = path, w = 14, h = 14, fit = "contain", rounded = "$radius.sm" }
 				end)
+			elseif tab.kind == "plugin" and tab.plugin_kind == "github-issue" then ui.svg {
+				code = [[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="8" cy="8" r="1.8" fill="currentColor"/></svg>]],
+				w = 14, h = 14, tint = "currentColor", aria_hidden = true,
+			}
 			elseif tab.kind == "plugin" then Icon { name = (tab.icon or "widget") :: any, size = 14 }
 			elseif (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then Icon { name = Lanes.icon(tab) :: any, size = 14 }
 			else ui.presence(function(): string
@@ -1696,13 +1700,16 @@ M.Panel = ui.component(function(props: Props): Node
 			-- or with its plugin off, a quiet word. What's around it gives
 			-- the tab, so the plugin's node reads it in its place.
 			local plugin = tab.plugin or ""
+			local issue = plugin == "github-slate" and tab.plugin_kind == "github-issue" and not (tab.data and tab.data.draft)
 			return ui.column {
 				grow = 1,
 				w_full = true,
 				provide = { tab = { kind = tab.plugin_kind, title = tab.title, data = tab.data } },
 				ui.column {
 					class = `plugin-tab plugin-{plugin}`,
-					grow = 1,
+					grow = if issue then 0 else 1,
+					shrink = if issue then 1 else nil,
+					min_h = 0,
 					w_full = true,
 					ds.EmptyState {
 						icon = "widget",
@@ -1712,6 +1719,7 @@ M.Panel = ui.component(function(props: Props): Node
 						body = ui.t("panel.plugin_off") :: any,
 					},
 				},
+				if issue then require("@app/screens/shell/plugin_links").issue_action(tab.data) else nil,
 			}
 		end
 		if tab.kind == "browser" then

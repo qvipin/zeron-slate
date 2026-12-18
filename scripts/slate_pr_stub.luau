@@ -35,4 +35,26 @@ pulls.fetch = function(pr: any, session: string?, project: string?, done: (any) 
 		answer()
 	end
 end
+
+-- The combined lookup is available when GitHub (Slate) is enabled.
+-- Keep the PR-only stub above to cover built-in GitHub and manual PR linking.
+pulls.fetch_number = function(repo: string, n: number, done: (any) -> ())
+	asked:add(1)
+	local function answer()
+		if n == 404 then done(nil) return end
+		local issue = n >= 400 or n == 77
+		local path = if issue then "issues" else "pull"
+		local base = if n == 405 then "other/repo" else repo
+		done({
+			__typename = if n == 408 then "Discussion" elseif n == 409 then "PullRequest" elseif issue then "Issue" else "PullRequest",
+			url = `https://github.com/{base}/{path}/{n}`,
+			number = if n == 407 then n+1 else n,
+			title = if issue then `Fix issue {n}` else `Change {n}`,
+			state = if n == 410 then "CLOSED" elseif n == 43 or n == 411 then "MERGED" else "OPEN",
+			isDraft = n == 42, headRefName = if not issue then `work-{n}` else nil,
+			baseRefName = if not issue then "main" else nil,
+		})
+	end
+	if n == 77 then pending = answer else answer() end
+end
 return true

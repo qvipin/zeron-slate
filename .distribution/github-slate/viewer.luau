@@ -24,7 +24,8 @@ local progress = require("@ds/progress")
 local EmptyState = require("@ds/empty_state")
 local Icon = require("@ds/icon")
 local FadeText = require("@ds/fade_text")
-local Segmented = require("@ds/segmented")
+local DetailUI = require("./detail_ui")
+local epoch = DetailUI.epoch
 local dslocale = require("@ds/locale")
 
 export type Detail = {
@@ -73,16 +74,6 @@ local T: any = nil
 
 local function reason(err: any): string
 	return if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
-end
-
-local UTC_OFFSET = os.time() - os.time(os.date("!*t") :: any)
-local function epoch(iso: string?): number?
-	local y, mo, d, h, mi, se = string.match(iso or "", "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-	if not y then
-		return nil
-	end
-	local t = os.time({ year = tonumber(y) :: number, month = tonumber(mo) :: number, day = tonumber(d) :: number, hour = tonumber(h) :: number, min = tonumber(mi) :: number, sec = tonumber(se) :: number })
-	return t + UTC_OFFSET
 end
 
 local function ago(at: number?): string
@@ -411,22 +402,8 @@ local function read(text: string): { Html.Segment }
 	return segs
 end
 
-local HEADINGS: { [string]: { h1: { size: number, line: number }, h2: { size: number, line: number }, h3: { size: number, line: number } } } = {
-	md = { h1 = { size = 17, line = 24 }, h2 = { size = 15, line = 22 }, h3 = { size = 13, line = 20 } },
-	sm = { h1 = { size = 15, line = 22 }, h2 = { size = 13, line = 20 }, h3 = { size = 12, line = 18 } },
-}
-
 local function prose(text: string, size: ("md" | "sm")?, window: Window?): Node
-	local h = if size then HEADINGS[size] else nil
-	return ui.column {
-		w_full = true,
-		min_w = 0,
-		gap = "$space.3",
-		theme = if size and h
-			then { zeron = { prose = { size = `\{font.size.{size}\}`, line = `\{font.line.{size}\}`, h1 = h.h1, h2 = h.h2, h3 = h.h3 } } }
-			else nil,
-		table.unpack(segments(read(text), window)),
-	}
+	return DetailUI.prose(size, table.unpack(segments(read(text), window)))
 end
 
 local CommentBox = ui.component(function(props: {
@@ -1326,7 +1303,9 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		end
 
 		-- Each label sits beside the first line, including when a value wraps.
-		local FACT_LABEL, FACT_LINE = 112, 20
+		local FACT_LABEL, FACT_LINE = DetailUI.label_width, DetailUI.line_height
+		local fact, fact_icon = DetailUI.fact, DetailUI.fact_icon
+		local value_text, section = DetailUI.value_text, DetailUI.section
 
 		local function verdicts(d: Detail): Node?
 			local last: { [string]: Comment } = {}
@@ -1376,14 +1355,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		local function may_write(d: Detail): boolean
 			local p = d.repo and d.repo.permission
 			return p == "ADMIN" or p == "MAINTAIN" or p == "WRITE"
-		end
-
-		local function fact_icon(name: string, ink: string?): Node
-			return ui.div {
-				shrink = 0,
-				color = ink or "$text.tertiary",
-				Icon { name = name :: any, size = 14 },
-			}
 		end
 
 		type Standing = { mark: Node, value: Node }
@@ -1635,47 +1606,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				return T.s("viewer.checks_line.some_passed", { passed = passed, n = #list }), "info-circle", "$text.tertiary"
 			end
 			return T.s("viewer.checks_line.passed"), "check-circle", "$zeron.checks.passing"
-		end
-
-		local function section(id: string, title: string, trail: Node?, is_open: () -> boolean, set_open: (boolean) -> (), body: () -> Node): Node
-			return ui.column {
-				id = id,
-				w_full = true,
-				ui.button {
-					w_full = true,
-					h = 32,
-					p = 0,
-					gap = "$zeron.space.tight",
-					items = "center",
-					bg = "#00000000",
-					hover = { bg = "#00000000" },
-					active = { bg = "#00000000" },
-					color = "$text.tertiary",
-					cursor = "pointer",
-					selectable = false,
-					label = title,
-					expanded = is_open,
-					on_click = function()
-						set_open(not is_open())
-					end,
-					ui.text { title, literal = true, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.medium", color = "$text.primary" },
-					ui.div {
-						shrink = 0,
-						color = "$text.tertiary",
-						Icon {
-							name = function(): any
-								return if is_open() then "alt-arrow-down" else "alt-arrow-right"
-							end,
-							size = 14,
-						},
-					},
-					ui.div { grow = 1 },
-					trail,
-				},
-				ui.show(is_open, function(): Node
-					return ui.column { w_full = true, pt = "$space.1", pb = "$space.2", body() }
-				end),
-			}
 		end
 
 		local ORDER: { [string]: number } = { failing = 1, running = 2 }
@@ -2036,43 +1966,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			}
 		end
 
-		local function fact(id: string, mark: Node, label: string, value: Node, on_click: (() -> ())?, disclosure: { label: string, expanded: () -> boolean }?): Node
-			local props: { any } = {
-				id = id,
-				w_full = true,
-				px = 0,
-				py = "$space.1",
-				gap = "$space.3",
-				items = "start",
-				ui.row {
-					w = FACT_LABEL,
-					h = FACT_LINE,
-					shrink = 0,
-					gap = "$space.2",
-					items = "center",
-					mark,
-					ui.text { label, literal = true, text_size = "$font.size.md", line_height = FACT_LINE, color = "$text.tertiary" },
-				},
-				ui.row { grow = 1, min_w = 0, min_h = FACT_LINE, items = "center", value },
-			}
-			if on_click then
-				props.bg = "#00000000"
-				props.hover = { bg = "#00000000" }
-				props.active = { bg = "#00000000" }
-				props.cursor = "pointer"
-				props.selectable = false
-				props.label = if disclosure then disclosure.label else label
-				props.expanded = if disclosure then disclosure.expanded else nil
-				props.on_click = on_click
-				return ui.button(props)
-			end
-			return ui.row(props)
-		end
-
-		local function value_text(text: string, ink: string?): Node
-			return ui.text { text, literal = true, text_size = "$font.size.md", color = ink or "$text.primary", tabular = true }
-		end
-
 		local STATE_WORD: { [string]: string } = { open = "viewer.state.open", draft = "viewer.state.draft", merged = "viewer.state.merged", closed = "viewer.state.closed" }
 
 		local function locale_label(d: Detail): string
@@ -2081,37 +1974,8 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 
 		local function title_block(d: Detail): Node
 			local created = epoch(d.createdAt)
-			local author = who(d.author)
-			local meta: { any } = { gap = "$zeron.space.tight", items = "center", flex_wrap = true, min_w = 0 }
-			table.insert(meta, people.Person { id = author.id, name = author.name, src = author.src, size = 16 } :: any)
-			local function dot(): Node
-				return ui.text { "·", literal = true, text_size = "$font.size.md", color = "$text.tertiary" }
-			end
-			if created then
-				table.insert(meta, dot())
-				table.insert(meta, value_text(ago(created), "$text.tertiary"))
-			end
-			table.insert(meta, dot())
-			table.insert(meta, value_text(T.s(STATE_WORD[state_of(d)] or "viewer.state.open"), "$text.tertiary"))
-			return ui.column {
-				id = "github-pr-head",
-				w_full = true,
-				gap = "$space.2",
-				role = "group",
-				label = locale_label(d),
-				ui.text {
-					d.title,
-					literal = true,
-					heading = 1,
-					wrap = true,
-					w_full = true,
-					text_size = "$font.size.xl",
-					line_height = "$font.line.xl",
-					weight = "$font.weight.semibold",
-					color = "$text.primary",
-				},
-				ui.row(meta),
-			}
+			return DetailUI.title_block("github-pr-head", locale_label(d), d.title, who(d.author),
+				if created then ago(created) else nil, T.s(STATE_WORD[state_of(d)] or "viewer.state.open"))
 		end
 
 		local function facts(d: Detail): Node
@@ -2188,28 +2052,11 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		end
 
 		local function top_bar(d: Detail): Node
-			return ui.row {
-				id = "github-pr-tabs",
-				w_full = true,
-				h = 32,
-				gap = "$space.3",
-				items = "center",
-				ui.div {
-					shrink = 0,
-					Segmented {
-						value = tab,
-						label = T.s("viewer.tabs.label"),
-						tabs = true,
-						options = {
-							{ value = "summary", label = T.s("viewer.tabs.summary") },
-							{ value = "activity", label = T.s("viewer.tabs.activity") },
-							{ value = "code", label = T.s("viewer.tabs.code") },
-						},
-					} :: any,
-				},
-				ui.div { grow = 1 },
-				actions(d),
-			}
+			return DetailUI.top_bar("github-pr-tabs", T.s("viewer.tabs.label"), tab, {
+				{ value = "summary", label = T.s("viewer.tabs.summary") },
+				{ value = "activity", label = T.s("viewer.tabs.activity") },
+				{ value = "code", label = T.s("viewer.tabs.code") },
+			}, actions(d))
 		end
 
 		local function page(d: Detail, narrow: boolean, split: boolean, fixed: boolean): Node
@@ -2245,14 +2092,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					if t == "activity" then
 						return activity(current)
 					end
-					return ui.column {
-						w_full = true,
-						gap = "$space.4",
-						title_block(current),
-						facts(current),
-						ui.div { w_full = true, h = 1, shrink = 0, bg = "$border.subtle" },
-						summary(current, narrow),
-					}
+					return DetailUI.summary(title_block(current), facts(current), summary(current, narrow))
 				end, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" })
 			end, { w_full = true })
 			return ui.scroll {

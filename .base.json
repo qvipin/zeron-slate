@@ -8,6 +8,7 @@
   "ds/composer_mentions.luau": "81970191a001e6f8",
   "ds/context_menu.luau": "c124e6d7f2d96d98",
   "ds/context_usage.luau": "ecd5ac31babf63b1",
+  "ds/dialog.luau": "6a744a2af26503a3",
   "ds/dropdown.luau": "3d58bd90cc5556db",
   "ds/effects.luau": "f93dcc039f983d20",
   "ds/empty_state.luau": "39d8cd6f4e7ca788",
@@ -34,6 +35,7 @@
   "screens/chat/link_menu.luau": "eb5a753720128855",
   "screens/chat/shared.luau": "b84346fb5b771876",
   "screens/chat/turn_glue.luau": "88c2ad6845619b2b",
+  "screens/chat/where.luau": "bf52da0819e501e6",
   "screens/files/init.luau": "ed2d69933d371860",
   "screens/panel/browser.luau": "93bca20b9739bf6e",
   "screens/panel/home.luau": "8528568826c72862",
@@ -55,6 +57,7 @@
   "screens/shell/project_look.luau": "7481714dee49aa24",
   "screens/shell/route.luau": "7aab959234fa4ea3",
   "screens/shell/sidebar.luau": "b1d4e1be9a5fd348",
+  "screens/shell/updates.luau": "ddb735b8711f5cfd",
   "screens/shell/view.luau": "5ba596189716348f",
   "theme.luau": "eb566d70daeb2dd6"
 }

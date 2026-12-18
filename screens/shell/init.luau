@@ -73,7 +73,7 @@ return function(): Node
 		return find ~= nil and find.open ~= nil and (find.open :: any)() == true
 	end
 	runs["shell.new_chat"] = function()
-		route.new_chat()
+		route.request_new_chat()
 		local shared: any = boundary.load("@app/screens/chat/shared")
 		if shared and shared.focus then
 			shared.focus:add(1)
@@ -556,6 +556,14 @@ return function(): Node
 			local sidebar: any = boundary.load("@app/screens/shell/sidebar")
 			if sidebar and sidebar.key_pressed then
 				sidebar.key_pressed(string.match(e.key, "^[1-9]$") ~= nil and not (e.shift or e.alt or (e.ctrl and e.meta)))
+			end
+			-- Ctrl+N also starts a chat on Mac. Let focused controls and
+			-- custom shortcuts take it first, without adding another File item.
+			if e.key == "n" and e.ctrl and not (e.alt or e.shift or e.meta)
+				and string.find(ui.shortcut_text("cmd"), "⌘", 1, true)
+				and not keys.customized("shell.new_chat") and not ui.shortcut_owner("ctrl+n") then
+				if not e["repeat"] then runs["shell.new_chat"]() end
+				return true
 			end
 			if e.key == "Escape" and not (e.shift or e.cmd or e.alt or e.ctrl) then
 				local store: any = boundary.load("@app/screens/chat/store")

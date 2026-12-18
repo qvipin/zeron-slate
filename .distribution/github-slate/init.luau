@@ -6,7 +6,7 @@ local CardRow = require("./card_row")
 local pulls = require("./pulls")(zeron)
 local watch = require("./watch")(zeron, pulls)
 local Viewer = require("./viewer")(zeron, pulls)
-local Board = require("./board")(zeron, pulls, Viewer)
+local Board = require("./board")(zeron, pulls, false)
 require("./notices")(zeron, watch)
 
 local function pr_badge(id: string, panel: any): Node
@@ -93,5 +93,17 @@ zeron.page {
 	icon = "pull-request",
 	build = function(page: any): Node
 		return Board { page = page, panel = zeron.context("panel") }
+	end,
+}
+
+local issues = require("./issues")(zeron, pulls)
+local IssuesBoard = require("./board")(zeron, issues, true)
+zeron.tab("github-issue", issues.viewer)
+zeron.page {
+	id = "issues",
+	title = zeron.t("issues.title"),
+	icon = "inbox",
+	build = function(page: any): Node
+		return IssuesBoard { page = page, panel = zeron.context("panel") }
 	end,
 }
