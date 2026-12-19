@@ -213,9 +213,8 @@ local function info(sid: string): Node
 
 	-- The branch as plugins read it in its row's slot (`panel_branch`, and
 	-- `panel_details` under the panel's details): the session, by its id
-	-- alone, while it has a branch. The SDK finds its device, branch and
-	-- folder in the plugin's records, as far as its grants reach
-	-- ("sessions.read", "files.read"): a place gives ids, never records.
+	-- alone, while it has a branch. The SDK resolves the device, branch
+	-- and folder from the session id.
 	-- Git puts what the branch adds over its base there. Core says nothing
 	-- of git past the branch's name.
 	-- Linked work can be on a different branch from the checkout below.
@@ -851,7 +850,7 @@ local function actions(props: Props, sid: string): Node
 				edit(nil)
 			end,
 		},
-		ui.div { hook = false, editor, confirm_delete },
+		ui.div { editor, confirm_delete },
 	})
 end
 

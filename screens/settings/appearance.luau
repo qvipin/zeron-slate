@@ -19,7 +19,7 @@ local M = {}
 M.ID = "appearance"
 M.TITLE = "Appearance"
 
-search.index(M.ID, ui.t("settings.appearance.title"), ui.t("settings.appearance.terms"), {
+local rows: { search.Row } = {
 	{ key = "scheme", title = ui.t("settings.appearance.scheme.label"), terms = ui.t("settings.appearance.scheme.terms") },
 	{ key = "theme_light", title = ui.t("settings.appearance.theme.light"), terms = ui.t("settings.appearance.theme.terms") },
 	{ key = "theme_dark", title = ui.t("settings.appearance.theme.dark"), terms = ui.t("settings.appearance.theme.terms") },
@@ -38,7 +38,16 @@ search.index(M.ID, ui.t("settings.appearance.title"), ui.t("settings.appearance.
 	{ key = "wallpaper", title = ui.t("settings.appearance.wallpaper.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.wallpaper.terms") },
 	{ key = "wallpaper_image", title = ui.t("settings.appearance.wallpaper.image.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.wallpaper.image.terms") },
 	{ key = "effect", title = ui.t("settings.appearance.effect.label"), section = ui.t("settings.appearance.new_chat"), terms = ui.t("settings.appearance.effect.terms") },
-})
+}
+if prefs.supports_heavier_text then
+	table.insert(rows, {
+		key = "heavier_text",
+		title = ui.t("settings.appearance.heavier_text.label"),
+		section = ui.t("settings.appearance.fonts"),
+		terms = ui.t("settings.appearance.heavier_text.terms"),
+	})
+end
+search.index(M.ID, ui.t("settings.appearance.title"), ui.t("settings.appearance.terms"), rows)
 
 local function row(key: string, props: any): Node
 	return search.anchor(key, ds.Settings.Row(props))
@@ -288,6 +297,23 @@ local function theme_row(kind: string): Node
 	})
 end
 
+local function with_smoothing(text_size: Node): Node
+	if not prefs.supports_heavier_text then
+		return text_size
+	end
+	local label = ui.t("settings.appearance.heavier_text.label")
+	return ui.column {
+		w_full = true,
+		text_size,
+		settings_rule(),
+		row("heavier_text", {
+			label = label,
+			description = ui.t("settings.appearance.heavier_text.description"),
+			control = ds.Switch { value = prefs.heavier_text, label = label },
+		}),
+	}
+end
+
 local function theme_rows(): Node
 	local scheme = appearance.scheme
 	return ui.column {
@@ -382,7 +408,7 @@ function M.view(): Node
 					description = ui.t("settings.appearance.interface_font.description"),
 					control = font_picker("interface", ds.look.interface_font, ui.t("settings.appearance.interface_font.label")),
 				}),
-				row("text_size", {
+				with_smoothing(row("text_size", {
 					label = ui.t("settings.appearance.text_size.label"),
 					description = ui.t("settings.appearance.text_size.description"),
 					control = ds.Select {
@@ -397,7 +423,7 @@ function M.view(): Node
 							return out
 						end,
 					},
-				}),
+				})),
 				row("code_font", {
 					label = ui.t("settings.appearance.code_font.label"),
 					description = ui.t("settings.appearance.code_font.description"),

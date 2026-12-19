@@ -44,11 +44,7 @@ M.LIST = {
 	{ id = "shell.new_group", title = "New group", key = "alt+cmd+g", group = "Sessions", menu = "File", reserved = true },
 	{ id = "shell.group_picker", title = "Choose chat group", key = "", group = "Sessions", menu = "View", reserved = true },
 	{ id = "shell.model_picker", title = "Choose model", key = "cmd+/", group = "Sessions", menu = "View", reserved = true },
-	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L the
-	-- composer, as Paseo's (screens/shell/init: a browser tab with the
-	-- keyboard keeps it for its address, a side chat with the panel's
-	-- keyboard for its own composer).
-	{ id = "shell.focus_composer", title = "Focus composer", key = "cmd+l", group = "Sessions", menu = "View", reserved = true },
+	{ id = "shell.focus_composer", title = "Focus composer", key = "cmd+l", group = "Sessions", menu = "View" },
 	{ id = "shell.toggle_sidebar", title = "Toggle sidebar", key = "cmd+b", group = "Panels", menu = "View", reserved = true },
 	{ id = "shell.toggle_files", title = "Toggle panel", key = "cmd+r", group = "Panels", menu = "View", reserved = true },
 	{ id = "shell.toggle_files_tab", title = "Toggle files", key = "cmd+e", group = "Panels", menu = "View", reserved = true },
@@ -58,9 +54,6 @@ M.LIST = {
 	-- tab shows.)
 	{ id = "panel.annotate", title = "Annotate Element", key = "cmd+shift+i", group = "Panels", menu = "View", elsewhere = true },
 	{ id = "panel.new_browser_tab", title = "New Browser Tab", key = "cmd+t", group = "Panels", menu = "File", elsewhere = true },
-	-- Slate (until Zeron's focus-composer PR ships; then remove): no key of
-	-- its own (⌘L is Focus composer's, which focuses the address itself while
-	-- a browser tab has the keyboard); Zeron's has "cmd+l".
 	{ id = "panel.focus_address", title = "Open Location", key = "", group = "Panels", menu = "View", elsewhere = true },
 	{ id = "panel.reload_page", title = "Reload Page", key = "cmd+shift+r", group = "Panels", menu = "View", elsewhere = true },
 	{ id = "shell.next_session", title = "Next session", key = "ctrl+tab", group = "Go", menu = "Go", reserved = true },

@@ -211,7 +211,7 @@ local Row = function(props: { item: Item, every: boolean, chosen: () -> boolean,
 		cursor = "pointer",
 		selectable = true,
 		bg = function(): string
-			return if props.chosen() then "$selected" else "#00000000"
+			return if props.chosen() then "$zeron.selected.flat.bg" else "#00000000"
 		end,
 		hover = { bg = "$hover" },
 		active = { bg = "$pressed" },

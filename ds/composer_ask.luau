@@ -170,7 +170,6 @@ M.Question = ui.component(function(props: QuestionProps): Node
 	end
 	local page = if q.pages and q.pages > 1 then `{q.page or 1}/{q.pages}` else nil
 	return ui.column {
-		hook = false,
 		w_full = true,
 		px = "$space.4",
 		pt = "$space.2",
@@ -245,7 +244,6 @@ M.Approval = ui.component(function(props: ApprovalProps): Node
 	local stacked = props.narrow or a.command ~= nil or a.detail ~= nil or a.cwd ~= nil
 	return ui.column {
 		id = "composer-permission",
-		hook = false,
 		w_full = true,
 		pl = "$space.4",
 		pr = "$space.3",

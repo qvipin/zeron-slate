@@ -5,6 +5,19 @@
 
 return {
 	name = "Slate",
+	-- Keep Slate's type, menu geometry and contrast when changing palettes.
+	tokens = {
+		font = { sans = "System Font", size = { hero = 46 } },
+		zeron = {
+			menu = { blur = 16 },
+			dropdown = {
+				chip = { ink = "{text.secondary}", ink_hover = "{text.primary}", detail = "{text.tertiary}" },
+			},
+			sidebar = {
+				card = { lift = "0 0 0 0 #00000000", recede = "alpha({text.primary}, 0.75)" },
+			},
+		},
+	},
 	dark = {
 		background = "#030303",
 		raised = "#0d0e11",

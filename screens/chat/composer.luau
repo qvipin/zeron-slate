@@ -49,7 +49,7 @@ local Carried = require("@app/screens/chat/carried")
 local ComposerAtoms = require("@ds/composer_atoms")
 local ComposerLayout = require("@ds/composer_layout")
 local Completions = require("@app/screens/chat/completions")
--- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's key,
+-- Slate: ⌘L's key,
 -- for its hint.
 local keys = require("@app/screens/shell/keys")
 
@@ -1433,7 +1433,7 @@ local function Composer(): Node
 	end, function(): boolean
 		return asks.question:get() ~= nil or asks.approval:get() ~= nil or route.current:get().name == "settings" or route.current:get().name == "plugin"
 	end, "main")
-	-- Slate (until Zeron's focus-composer PR ships; then remove): whether the
+	-- Slate: whether the
 	-- draft has the keys, heard through dictation's own focus and blur (the
 	-- draft's box calls both), for ⌘L's hint (`focus_hint` below).
 	local draft_focused = ui.state("chat_composer_draft_focused", false)
@@ -1709,7 +1709,7 @@ local function Composer(): Node
 			send_with = function(): string
 				return prefs.send_with:get()
 			end,
-			-- Slate (until Zeron's focus-composer PR ships; then remove): an
+			-- Slate: an
 			-- Escape the agent didn't take gives the keys back to the window:
 			-- ⌘L's hint shows again (said here too, whatever the blur says).
 			on_escape = function(): boolean
@@ -1868,7 +1868,7 @@ local function Composer(): Node
 		}
 	end
 
-	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's hint,
+	-- Slate: ⌘L's hint,
 	-- as Paseo's: "⌘L to focus" (the shortcut as menus show it, following a
 	-- rebind; none unbound), small and quiet, at the right end of the
 	-- draft's first line, while the draft is empty and without the keys (a
@@ -2148,7 +2148,7 @@ local function Composer(): Node
 				hook = "chat.composer",
 				-- Slate: Zeron's mark placed by this, the box's own frame.
 				relative = true,
-				-- Slate (until Zeron's focus-composer PR ships; then remove):
+				-- Slate:
 				-- where ⌘L's hint is laid from.
 				ref = composer_box,
 				on_resize = function(size: { w: number, h: number })
@@ -2186,7 +2186,7 @@ local function Composer(): Node
 				ui.show(function(): boolean
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, composer()),
-				-- Slate (until Zeron's focus-composer PR ships; then remove):
+				-- Slate:
 				-- ⌘L's hint, over the draft's first line.
 				ui.show(function(): boolean
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"

@@ -227,6 +227,8 @@ end
 -- Each tab's find bar and model picker, by its slot, while it's made.
 local finders: { [string]: any } = {}
 local pickers: { [string]: State<number> } = {}
+local focusers: { [string]: State<number> } = {}
+local composing: { [State<number>]: {} } = {}
 
 function M.open_find(tab: any): boolean
 	local find = finders[tab.id]
@@ -242,13 +244,7 @@ function M.open_model(tab: any): boolean
 	return true
 end
 
--- Slate (until Zeron's focus-composer PR ships; then remove): each side
--- chat's composer focus, by its slot, while it's made; the app's ⌘L (Focus
--- composer) gives it the keys through screens/panel. Whether it did: not
--- before its composer's made (a fork under way: else the bump would wait,
--- to take the keys when it's done).
-local focusers: { [string]: State<number> } = {}
-local composing: { [State<number>]: () -> () } = {}
+-- A pending fork has no composer to focus yet.
 function M.focus_composer(tab: any): boolean
 	local focus = focusers[tab.id]
 	if not focus or not composing[focus] then
@@ -313,8 +309,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			notice:set({ tone = tone, text = locale.s(key), dismissable = true })
 		end,
 	}
-	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's.
-	local function made() end
+	local made = {}
 	composing[focus] = made
 	ui.on_cleanup(function()
 		if composing[focus] == made then
@@ -1103,21 +1098,12 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		return true
 	end, `lane-find-{slot}`)
 	finders[slot], pickers[slot] = find, open_model
+	focusers[slot] = if tab.kind == "side_chat" then focus else nil
 	ui.on_cleanup(function()
 		if finders[slot] == find then
-			finders[slot], pickers[slot] = nil, nil
+			finders[slot], pickers[slot], focusers[slot] = nil, nil, nil
 		end
 	end)
-	-- Slate (until Zeron's focus-composer PR ships; then remove): ⌘L's (a
-	-- side chat's: a subagent's tab has no composer).
-	if tab.kind ~= "subagent" then
-		focusers[slot] = focus
-		ui.on_cleanup(function()
-			if focusers[slot] == focus then
-				focusers[slot] = nil
-			end
-		end)
-	end
 	local lane_draft = ui.state(`chat_lane_draft_{chat}`, "")
 	local lane_atoms = ui.state(`chat_lane_atoms_{chat}`, {} :: { ComposerAtoms.AtomEntry })
 	local zone, carrying, carrying_session = Shared.own_drop_zone(`lane.{slot}`, chat, function()

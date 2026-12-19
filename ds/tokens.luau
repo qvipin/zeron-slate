@@ -32,6 +32,7 @@ function M.setup()
 			-- 32, 48, 64), for controls: a thumb's inset in its track, a chip's
 			-- padding and gap, a small button's padding.
 			space = { hair = 2, tight = 6, snug = 10 },
+			dropdown = { chip = { ink = "{text.tertiary}", ink_hover = "{text.secondary}", detail = "{text.disabled}" } },
 			-- Between the items of any list (a menu's rows, a sidebar's pages):
 			-- enough that one row's wash (hover, selected) never touches the
 			-- next's, no more.
@@ -50,13 +51,6 @@ function M.setup()
 			-- Zeron's transcript draws its tools): the text's own ink, faint
 			-- (Zeron's hairline at 12%), so it reads in both themes.
 			tree = "alpha({text.primary}, 0.12)",
-			-- Slate: the sidebar's Activity view. Its cards' lift chosen: none,
-			-- as the list's rows are cut to their own boxes (its fill and ring
-			-- say chosen); and a receding card's title, the text's own ink at
-			-- three quarters (T3 Code's text-foreground/75), not the secondary.
-			sidebar = {
-				card = { lift = "0 0 0 0 #00000000", recede = "alpha({text.primary}, 0.75)" },
-			},
 			-- The open session's title in the window's top strip: the text's
 			-- own ink a little under full (Zeron's at 85%), so it reads as the
 			-- window's, not as the page's heading.
@@ -104,7 +98,7 @@ function M.setup()
 				-- lit row's text fades out under it).
 				launcher = { width = 440, min_width = 320, tab = 24, time = 40, key = 18 },
 				-- (Zeron's frost::MENU_BLUR, as its popovers, palette and dialogs blur.)
-				blur = 16,
+				blur = 30,
 			},
 			-- An island: controls gathered on glass over the page (the title
 			-- bar's at the window's top left as the sidebar goes, the sidebar's
@@ -681,8 +675,23 @@ function M.setup()
 	local palettes = require("@self/palettes")
 	local ok, own = pcall(require, "@app/theme")
 	if ok then
+		local extra = if palettes.template_tokens then palettes.template_tokens(own) else nil
+		-- Declare Slate's own tokens for views that use the base schemes
+		-- directly and for the 0.3.32 host while it updates. The native
+		-- palette layer applies the complete set to each chosen theme.
+		if type(own) == "table" and type(own.tokens) == "table" then
+			local z = own.tokens.zeron or {}
+			ui.theme.tokens {
+				font = { size = if own.tokens.font then own.tokens.font.size else nil },
+				zeron = {
+					menu = z.menu,
+					sidebar = z.sidebar,
+					dropdown = if not palettes.template_tokens then z.dropdown else nil,
+				},
+			}
+		end
 		ui.effect(function()
-			palettes.wear(palettes.slots(own))
+			palettes.wear(palettes.slots(own), extra)
 		end)
 	else
 		palettes.wear(nil)

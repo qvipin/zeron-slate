@@ -217,14 +217,11 @@ local TRIGGER = {
 		-- they stand; a lift set them a point above the chips' icons.)
 		lift = 0,
 		bg = "#00000000",
-		-- Slate: a step brighter all through (secondary, its detail tertiary),
-		-- so the chips read over the frosted tray on a bright wallpaper; the
-		-- pointer lifts them to the primary ink.
-		color = "$text.secondary",
-		hover = { bg = "$hover", color = "$text.primary" },
-		active = { bg = "$pressed", color = "$text.primary" },
+		color = "$zeron.dropdown.chip.ink",
+		hover = { bg = "$hover", color = "$zeron.dropdown.chip.ink_hover" },
+		active = { bg = "$pressed", color = "$zeron.dropdown.chip.ink_hover" },
 		label = nil,
-		detail = "$text.tertiary",
+		detail = "$zeron.dropdown.chip.detail",
 		glyph = 12,
 	},
 }

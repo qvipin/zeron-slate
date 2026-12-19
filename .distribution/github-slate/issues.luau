@@ -106,6 +106,8 @@ return function(zeron: any, pulls: any)
 		return ui.text { text, literal = true, text_size = "$font.size.sm", color = "$text.secondary", w_full = true }
 	end
 
+	-- Keep the disclosure preference across issue tabs and refreshes.
+	local description_open = ui.persist("github_issue_description_open", true)
 	local Viewer = ui.component(function(props: {tab: any}): Node
 		local url = (props.tab.data or {}).url
 		local owner, repo, number = parse(if type(url) == "string" then url else "")
@@ -117,7 +119,6 @@ return function(zeron: any, pulls: any)
 		-- last comment. The scroll viewport shrinks to fit longer threads.
 		local content_height = ui.use_state(240)
 		local tab = ui.use_state("summary")
-		local description_open = ui.persist("github_issue_description_open", true)
 		local error_text = ui.use_state(nil :: string?)
 		local busy = ui.use_state(false)
 		local disposed = false

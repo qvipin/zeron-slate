@@ -419,7 +419,7 @@ local Earlier = require("@self/earlier")
 -- Slate: titles as tall as a row (30), so their highlight has a row's padding.
 local TITLE = 30
 -- A folder uses the same trailing gap as each Activity card.
-local GROUP_HEAD = 32
+local GROUP_HEAD = 28
 -- Slate: the rail down a group on its folder's middle, the loose cards'
 -- tiles' middle (TOP and half a tile in); its chats a step past it, their
 -- tiles under its name.
@@ -5901,11 +5901,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			},
 		}
 	end
-	-- Slate: a chat in one of your groups in Activity's list: its card a
-	-- step in, a hairline rail down from its group's chevron and, at the
-	-- card, a rounded elbow off it to the card's first line, as T3 Code's
-	-- grouped rows hang (SidebarThreadRow's connector: the rail left out
-	-- past the last one).
+	-- Branch to the center of each grouped card. End the rail at the last one.
 	local function on_rail(card: Node, last: () -> boolean, group: () -> string?): Node
 		-- (Whether it's the group's last, kept as a plain value by an effect:
 		-- read in the drawing it would have the list's whole shape worked
@@ -5932,10 +5928,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				pointer_events = "none",
 				aria_hidden = true,
 				draw = function(c, w, h)
-					-- The connector meets the first icon, even with a branch or
-					-- project line below it. Extra lines only extend the trunk.
 					local x, r = GROUP_RAIL, 5
-					local y = FEED_PAD + FEED_LINE / 2
+					-- Only the vertical rail spans the gap below the card.
+					local y = (h - FEED_ROW_GAP) / 2
 					local path = ui.path():move(x, 0):line(x, y - r):quad(x, y, x + r, y):line(w, y)
 					if not is_last:get() then
 						path = path:move(x, y - r):line(x, h)
@@ -8351,7 +8346,6 @@ fn layer(input:LayerInput)->vec4<f32> {
 	end
 	if foot and usage then
 		table.insert(feet, ui.div {
-			hook = false,
 			w_full = true,
 			shrink = 0,
 			opacity = shown_wide,
@@ -8365,7 +8359,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 	end
 	if foot then
 		table.insert(feet, ui.div {
-			hook = false, w_full = true, shrink = 0, overflow = "hidden", opacity = shown_wide,
+			w_full = true, shrink = 0, overflow = "hidden", opacity = shown_wide,
 			foot,
 		})
 	end

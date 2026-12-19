@@ -7,7 +7,7 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | Path | What it is |
 | --- | --- |
 | `zeron-template.json` | The template's manifest: id, name, version, description. |
-| `theme.luau`, `ds/themes/` | The palette, dark and light. |
+| `theme.luau`, `ds/themes/` | Light and dark palettes, system typography and shared design tokens. |
 | `ds/sidebar.luau`, `ds/session_row.luau` | The sidebar: its grid, headings, rows, usage strip and bottom bar. |
 | `ds/context_usage.luau`, `ds/composer.luau`, `ds/model_picker.luau`, `ds/provider_card.luau` | Shared usage display preference, percentages, meters and context counts. |
 | `screens/chat/shared.luau`, `screens/settings/general.luau` | Model account details and the Usage display control in General. |
@@ -25,29 +25,16 @@ Slate is a Zeron template. Each file here replaces the file at the same path in 
 | `screens/shell/related_chats.luau` | Live sidebar menu for side chats and subagents, including panel routing. |
 | `screens/shell/page.luau` | The default wallpaper. |
 | `screens/shell/init.luau` | The new-chat panel's toggle, shortcuts and title-bar placement. |
-| `screens/shell/keys.luau` | Slate’s project picker (⇧⌘O), New group (⌥⌘G), optional composer group picker, and temporary Focus composer shortcut (⌘L). |
+| `screens/shell/keys.luau` | Slate’s project picker (⇧⌘O), New group (⌥⌘G), optional composer group picker, and native Focus composer shortcut (⌘L). |
 | `screens/settings/prefs.luau` | Settings' stored choices; Slate's file viewer shows every file by default. |
 | `screens/files/init.luau` | Zeron's own, its tree's eye wired to Show hidden and ignored files (until Zeron ships it). |
 | `screens/shell/view.luau` | The new-chat page's own panel state. |
 | `screens/panel/home.luau` | The panel's empty page with no session: T3 Code's launcher. |
 | `screens/panel/init.luau` | The panel's tab strip, side-chat tiles and transcript placement. |
-| `screens/panel/browser.luau` | Zeron's own, carried for ⌘L (Focus composer): see below. |
+| `ds/edited_files.luau` | Per-reply file totals, inline patch previews and file navigation. |
 | `assets/slate/` | The wallpaper and its credits. |
 | `preview.png` | The screenshot: the README's, and the template's on Zeron's Templates page. |
 | `scripts/`, `.githooks/`, `.github/` | Checks. Not part of the template. |
-
-## Carried until Zeron ships it
-
-Slate carries ⌘L (Focus composer, as Paseo's) until Zeron's focus-composer pull request ([zeronsh/zeron#1734](https://github.com/zeronsh/zeron/pull/1734)) is in a Zeron release. Every region it adds is marked with a comment starting `Slate (until Zeron's focus-composer PR ships; then remove):`. Once the release Slate moves to has it:
-
-- Keep `screens/shell/keys.luau` for the project and group shortcuts. Update its Focus composer and browser address entries to match Zeron.
-- Remove `screens/panel/browser.luau` and its entries in `.base.json` and the table above if it has no other Slate changes.
-- Remove the marked regions in the files Slate already replaces:
-  - `screens/shell/init.luau`: `runs["shell.focus_composer"]`.
-  - `screens/panel/init.luau`: `focus_composer` in the `LaneModule` type, `focus_address` and `page_has_keyboard` in the `BrowserModule` type, and `M.focus_composer`.
-  - `screens/chat/lane_tab.luau`: `focusers`, `composing` and `M.focus_composer`, where `composer()` sets `composing[focus]`, and where `M.Tab` sets `focusers[slot]`.
-  - `screens/chat/composer.luau`: `draft_focused` and the wrapped dictation focus and blur, `on_escape` back to `store.escape`, `composer_box`, `composer_w` and `focus_hint`, the `ref` and `on_resize` on `#chat-composer`, and the hint's `ui.show` after `composer()`. Keep the `keys` require for the group shortcut in the Work in menu.
-- Then check that Zeron's own versions of these do what the regions did (its own ⌘L, its own hint), and run the checks.
 
 ## Working on it
 
@@ -79,9 +66,13 @@ To check permission prompts, copy `scripts/slate_permission_fixture.luau` to the
 
 To test Issues, copy `.distribution/github-slate` into the test UI as `github_slate`. Copy `scripts/slate_issues_fixture.luau` to the UI root and `scripts/slate_issues.test.luau` into `tests/`. Include the pull request fixtures below for link and draft tests. Run `zgx test <ui-directory> "Slate issues"`. The tests use simulated GitHub responses.
 
-To test pull request links, copy the four `scripts/slate_pr_*.luau` fixture files without `.test.` in their names to the root of the temporary UI. Copy `scripts/slate_pr.test.luau` and `scripts/slate_pr_progress.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "GitHub refs"`, `zgx test <ui-directory> "PR refs"` and `zgx test <ui-directory> "Thread PRs"`. The fixtures simulate GitHub replies, including delayed and missing results.
+To test pull request links, copy all `scripts/slate_pr*.luau` fixture files without `.test.` in their names to the root of the temporary UI. Copy `scripts/slate_pr.test.luau` and `scripts/slate_pr_progress.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "GitHub refs"`, `zgx test <ui-directory> "PR refs"` and `zgx test <ui-directory> "Thread PRs"`. The fixtures simulate GitHub replies, including delayed and missing results.
 
 CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
+
+To test the edit summary, copy `scripts/slate_summary_fixture.luau` into the UI root and `scripts/slate_summary.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "Slate summary"`. The fixture exercises embedded patches and simulates deferred loading, failure and retry.
+
+Zeron 0.3.33 provides browser focus handling. Slate keeps the composer shortcut hint and inherits the browser module from Zeron. Verify panel close and reopen in the shell fixture, where the panel can animate to zero width.
 
 ## Zeron releases
 
@@ -103,4 +94,4 @@ Slate is credited to its people, never an AI agent. Co-author trailers for peopl
 
 1. Bump `version` in `zeron-template.json`.
 2. Run `export_template` for `slate`.
-3. Attach `~/.zeron/template-exports/slate.zeron-template` to the GitHub release.
+3. Follow the [distribution instructions](.distribution) to verify the signed plugin, build and test the installer, then publish both packages, the installer, the standalone script and checksums together.

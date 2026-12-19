@@ -1,24 +1,7 @@
--- Slate: the files a reply edited, under it once it settles (Synara's
--- "Edited N files" card, MessagesTimeline.tsx, EditedFileRow.tsx). Its
--- header says how many and, when the tools said, the lines added and
--- removed; Review opens Git's Changes at its Last turn scope (on the chat's
--- latest reply alone: the only turn Changes can show); its rows list each
--- file, five at most until the rest are asked for, each opening its file in
--- the panel's file viewer, on any reply. (Zeron has no way to undo a turn
--- yet, so no Undo.)
---
---   local edited = EditedFiles.context(messages, session, open_link, folder?)   -- once a transcript
---   EditedFiles.Card(m, now, edited)                         -- in a reply, over its foot
---
--- What it lists comes from the reply's edit and write tools (ds/activity's
--- Tool): each file's path (a tool's `stats`, else its diff's, else its
--- target), first edit first, its counts summed. A file no tool gave counts
--- for shows none (Claude Code and Codex send no diffs yet), nor one whose
--- counts come to nothing. A long settled reply's blocks are the host's
--- (`runs`: src/chat.rs `set_aside` takes its blocks and tools both): asked
--- for once (`chat.reply_blocks`, as ds/transcript's `aside_blocks` asks), its
--- edits kept by its id and runs.
-
+-- Summarize settled edits from the tool results. Opening a path shows the
+-- current file, opening its counts shows recorded patches, and Review
+-- opens the latest turn in Git. Older replies keep their own patches.
+local ToolDetail = require("@self/tool_detail")
 local Icon = require("@self/icon")
 local Button = require("@self/button")
 local FileIcon = require("@self/file_icons")
@@ -33,7 +16,8 @@ local M = {}
 -- N more".
 local MOST = 5
 
-export type File = { path: string, added: number?, removed: number?, exact: boolean? }
+type Patch = { id: string, diff: ToolDetail.Diff?, diff_ref: string? }
+export type File = { path: string, added: number?, removed: number?, exact: boolean?, patches: { Patch }? }
 export type Context = {
 	-- The chat's latest reply (nil once a newer prompt is under way).
 	latest: () -> string?,
@@ -106,42 +90,6 @@ function M.aside(id: string): { any }?
 	return if ok and type(list) == "table" then list else nil
 end
 
--- A long reply's edit and write tools, by its id and its runs (the same
--- runs, the same tools): its blocks asked for once, not as its row is made
--- again.
-local ASIDE: { [string]: { runs: string, tools: { any } } } = {}
-local function aside_tools(m: any): { any }
-	local runs = {}
-	for _, r in m.runs do
-		table.insert(runs, `{r.key}:{r.n}:{r.sum}`)
-	end
-	local said = `{#m.runs}|{table.concat(runs, ",")}`
-	local kept = ASIDE[m.id]
-	if kept and kept.runs == said then
-		return kept.tools
-	end
-	local list = M.aside(m.id)
-	local tools = {}
-	local function walk(blocks: any)
-		for _, b in blocks do
-			for _, t in b.tools or {} do
-				if t.kind == "edit" or t.kind == "write" then
-					table.insert(tools, t)
-				end
-			end
-			if b.blocks then
-				walk(b.blocks)
-			end
-		end
-	end
-	if list then
-		walk(list)
-		-- (Kept only once had: a host that couldn't say is asked again.)
-		ASIDE[m.id] = { runs = said, tools = tools }
-	end
-	return tools
-end
-
 -- The files a reply edited, in the order it first edited them. A file
 -- named by its name alone (a tool's target) is the one full path that ends
 -- in that name, wherever either came; with two such paths, or none, it
@@ -149,12 +97,16 @@ end
 local function files_of(m: any, cwd: string?): { File }
 	-- Each edit's path and counts, in order; then each full path by its name.
 	local edits: { File } = {}
-	local function add(path: any, added: any, removed: any)
+	local function add(path: any, added: any, removed: any, source: any?)
 		if type(path) ~= "string" or path == "" then
 			return
 		end
 		local name, exact = relative(path, cwd)
-		table.insert(edits, { path = name, exact = exact, added = added, removed = removed })
+		local file: File = { path = name, exact = exact, added = added, removed = removed }
+		if source and (type(source.diff) == "table" or (type(source.diff_ref) == "string" and source.diff_ref ~= "")) then
+			file.patches = { { id = source.id, diff = source.diff, diff_ref = source.diff_ref } }
+		end
+		table.insert(edits, file)
 	end
 	local function tool(t: any)
 		-- (A failed edit changed nothing.)
@@ -163,11 +115,12 @@ local function files_of(m: any, cwd: string?): { File }
 		end
 		if type(t.stats) == "table" and #t.stats > 0 then
 			for _, s in t.stats do
-				add(s.path, s.added, s.removed)
+				add(s.path, s.added, s.removed, if #t.stats == 1 then t else nil)
 			end
 		else
 			local d = t.diff
-			add(if type(d) == "table" and type(d.path) == "string" and d.path ~= "" then d.path else t.target, t.added, t.removed)
+			local path = if type(d) == "table" and type(d.path) == "string" and d.path ~= "" then d.path else t.target
+			add(path, t.added or (d and d.added), t.removed or (d and d.removed), t)
 		end
 	end
 	local function blocks(list: any)
@@ -181,9 +134,9 @@ local function files_of(m: any, cwd: string?): { File }
 		end
 	end
 	if m.runs ~= nil then
-		for _, t in aside_tools(m) do
-			tool(t)
-		end
+		-- The host's run checksum omits tool paths, counts and patch references.
+		-- Let the mounted card's computed value cache just its file summaries.
+		blocks(M.aside(m.id) or {})
 	elseif m.blocks ~= nil then
 		blocks(m.blocks)
 	else
@@ -219,6 +172,11 @@ local function files_of(m: any, cwd: string?): { File }
 			table.insert(order, f)
 		end
 		if e.exact then f.exact = true end
+		if e.patches then
+			local patches = f.patches or {}
+			table.insert(patches, e.patches[1])
+			f.patches = patches
+		end
 		if type(e.added) == "number" or type(e.removed) == "number" then
 			f.added = (f.added or 0) + (if type(e.added) == "number" then e.added else 0)
 			f.removed = (f.removed or 0) + (if type(e.removed) == "number" then e.removed else 0)
@@ -244,7 +202,7 @@ local function stat(added: () -> number, removed: () -> number): Node
 		},
 		ui.text {
 			function(): string
-				return `-{removed()}`
+				return `−{removed()}`
 			end,
 			text_size = "$font.size.md", weight = "$font.weight.regular",
 			tabular = true,
@@ -254,7 +212,7 @@ local function stat(added: () -> number, removed: () -> number): Node
 end
 
 local function rule(): Node
-	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$border", aria_hidden = true }
+	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$border.subtle", aria_hidden = true }
 end
 
 -- Whether a file's counts show: given, and not nothing (Synara's).
@@ -484,81 +442,110 @@ function M.Inspect(now: () -> any, reply: Reply?): Node
 	}
 end
 
--- One file: its icon, its path, its counts. On any reply the row opens its
--- file in the panel's file viewer (one outside the chat's folder, or with a
--- `:` in its path, is only a line, as is every row of a transcript that
--- opens no links, or whose chat works in another folder).
--- The row under the pointer (`<message>|<path>`): its path underlined.
-local HOT = ui.state("slate_edited_files_hot", "")
-
-local function file_row(id: string, f: File, first: boolean, live: boolean, on_open: () -> ()): Node
-	local me = `{id}|{f.path}`
-	local inner: { any } = {
-		class = "edited-file",
-		w_full = true,
-		min_w = 0,
-		gap = "$space.2",
-		items = "center",
-		pl = "$space.3",
-		pr = "$space.2",
-		-- (Synara's 6 round the row and 4 round its button.)
-		py = "$zeron.space.snug",
-		ui.div {
-			shrink = 0,
-			opacity = ui.raw(0.7, "Synara's file icon at 70%"),
-			FileIcon { name = base(f.path), size = 16 },
-		},
-		ui.text {
-			f.path,
-			literal = true,
-			truncate = true,
-			shrink = 1,
-			min_w = 0,
-			text_size = "$font.size.md", weight = "$font.weight.regular",
-			color = "$text.primary",
-			tooltip = f.path,
-			-- (Underlined while its row is under the pointer, a pressable one.)
-			underline = if live
-				then function(): boolean
-					return HOT:get() == me
+-- Fetch a deferred patch only when the person expands its row. Never
+-- reconstruct a previous turn from the current contents on disk.
+local function patch_view(patch: Patch, path: string): Node
+	local function render(diff: ToolDetail.Diff): Node
+		return ToolDetail.ToolDetail {
+			embedded = true,
+			tool = function()
+				return { id = patch.id, kind = "edit", target = path, diff = diff }
+			end,
+		}
+	end
+	if patch.diff then return render(patch.diff) end
+	local result = ui.use_state(nil :: any)
+	local function failed()
+		result:set(false)
+	end
+	local function request()
+		result:set(nil)
+		local ok, pending = pcall(ToolDetail.fetch, patch.diff_ref :: string)
+		if ok and pending then
+			pending:after(function(value: any)
+				if type(value) == "table" and value.kind == "diff" then
+					result:set(value)
+				else
+					failed()
 				end
-				else nil,
-			underline_offset = if live then 2 else nil,
-		},
-		ui.div { grow = 1, min_w = 0 },
-		if counted(f)
-			then stat(function(): number
-				return f.added or 0
-			end, function(): number
-				return f.removed or 0
-			end)
-			else nil,
-	}
-	local row: Node
-	if live then
-		inner.label = `Open {f.path}`
-		inner.bg = "#00000000"
-		inner.hover = { bg = "$zeron.secondary.hover" }
-		inner.active = { bg = "$zeron.secondary.active" }
-		inner.focus = control.ring
-		inner.cursor = "pointer"
-		inner.on_click = on_open
-		inner.on_hover = function(inside: boolean)
-			if inside then
-				HOT:set(me)
-			elseif HOT:peek() == me then
-				HOT:set("")
-			end
+			end, failed)
+		else
+			failed()
 		end
-		row = ui.button(inner)
-	else
-		row = ui.row(inner)
 	end
-	-- (A hairline over each row but the first.)
-	if first then
-		return row
+	request()
+	return ui.presence(function(): string
+		local value = result:get()
+		return if value then "ready" elseif value == false then "failed" else "loading"
+	end, function(state: string): Node
+		if state == "ready" then return render(result:peek()) end
+		if state == "failed" then
+			return Button {
+				locale.s("ds.tool_detail.failed_full", { what = "diff" }),
+				class = "edited-file-retry", tone = "ghost", size = "sm", on_click = request,
+			}
+		end
+		return ui.text {
+			locale.s("ds.tool_detail.loading_full", { what = "diff" }), px = "$space.3", py = "$space.2",
+			text_size = "$font.size.sm", color = "$text.secondary",
+		}
+	end, { w_full = true })
+end
+
+local function file_row(f: File, live: boolean, on_open: () -> ()): Node
+	local name = base(f.path)
+	local folder = if #f.path > #name then string.sub(f.path, 1, #f.path - #name - 1) else ""
+	local label: { [any]: any } = {
+		min_w = 0, grow = 1, shrink = 1, h = 32, pl = "$space.3",
+		gap = "$space.2", items = "center", justify = "start", bg = "#00000000", rounded = 0,
+		FileIcon { name = name, size = 16 },
+		ui.text {
+			name, literal = true, tooltip = f.path, truncate = true, min_w = 0, shrink = 1,
+			text_size = "$font.size.md", color = "$text.primary",
+		},
+		if folder ~= "" then ui.text {
+			folder, literal = true, min_w = 0, shrink = 1, max_w = "45%", truncate = true,
+			text_size = "$font.size.sm", color = "$text.secondary",
+		} else nil,
+	}
+	if live then
+		label.label = `Open {f.path}`
+		label.on_click = on_open
+		label.cursor = "pointer"
+		label.focus = control.ring
+		label.hover = { bg = "$hover" }
+		label.active = { bg = "$pressed" }
 	end
-	return ui.column { w_full = true, rule(), row }
+	local expanded = ui.use_state(false)
+	local patches = f.patches
+	local counts = if counted(f) then stat(function() return f.added or 0 end, function() return f.removed or 0 end) else nil
+	local zh = ui.locale.current == "zh-Hans"
+	return ui.column {
+		w_full = true, min_w = 0,
+		ui.row {
+			class = "edited-file", w_full = true, min_w = 0, items = "center",
+			if live then ui.button(label) else ui.row(label),
+			if patches then ui.button {
+				class = "edited-file-diff", h = 32, shrink = 0, bg = "#00000000", rounded = 0,
+				gap = "$space.1", items = "center", pl = "$space.2", pr = "$space.3",
+				label = function()
+					if zh then return if expanded:get() then `收起差异 {f.path}` else `查看差异 {f.path}` end
+					return if expanded:get() then `Hide diff for {f.path}` else `Show diff for {f.path}`
+				end,
+				expanded = expanded, focus = control.ring, cursor = "pointer",
+				color = "$text.secondary", hover = { bg = "$hover", color = "$text.primary" },
+				active = { bg = "$pressed" },
+				on_click = function() expanded:set(not expanded:peek()) end,
+				counts,
+				git.chevron(function() return if expanded:get() then 0 else -90 end, 12),
+			} elseif counts then ui.div { shrink = 0, pr = ui.raw(28, "align with counts before the disclosure"), counts } else nil,
+		},
+		if patches then ui.show(function() return expanded:get() end, function(): Node
+			local items: { any } = { w_full = true }
+			for _, patch in patches do table.insert(items, patch_view(patch, f.path)) end
+			return ui.column(items)
+		end) else nil,
+	}
 end
 
 -- The card, in a reply over its foot: nothing while it's written, or when
@@ -573,7 +560,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 		return files_of(n, if ctx then ctx.cwd() else nil)
 	end)
 	local function is_latest(): boolean
-		return ctx ~= nil and ctx.session ~= nil and ctx.session:get() ~= nil and ctx.latest() == id and git_available()
+		return ctx ~= nil and ctx.here() and ctx.session ~= nil and ctx.session:get() ~= nil and ctx.latest() == id and git_available()
 	end
 	local function folded(): boolean
 		return FOLDED:get()[id] == true
@@ -596,88 +583,45 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 		ui.presence(function(): string?
 			return if any() then "card" else nil
 		end, function(): Node
+			local totals = ui.computed(function()
+				local added, removed = 0, 0
+				for _, f in files:get() do
+					added += f.added or 0
+					removed += f.removed or 0
+				end
+				return { added = added, removed = removed }
+			end)
+			local zh = ui.locale.current == "zh-Hans"
 			local header = ui.row {
 				class = "edited-files-head",
-				w_full = true,
-				relative = true,
-				justify = "between",
-				items = "center",
-				gap = "$space.3",
-				px = "$space.3",
-				py = "$zeron.space.tight",
-				-- The person's bubble's wash at 40% (Synara's head, the user
-				-- message's background mixed 40% with nothing).
-				ui.div {
-					absolute = true,
-					left = 0,
-					right = 0,
-					top = 0,
-					bottom = 0,
-					bg = "$zeron.prose.bubble.bg",
-					opacity = ui.raw(0.4, "Synara's head: the user message's wash at 40%"),
-					pointer_events = "none",
-					aria_hidden = true,
+				w_full = true, items = "center", gap = "$space.2",
+				pl = "$space.3", pr = "$space.2", py = "$space.2",
+				ui.div { shrink = 0, color = "$text.secondary", Icon { name = "file-diff", size = 16 } },
+				ui.text {
+					function(): string
+						local n = #files:get()
+						if zh then return `已编辑 {n} 个文件` end
+						return locale.format("{n, plural, one {Edited 1 file} other {Edited # files}}", { n = n })
+					end,
+					class = "edited-files-count", min_w = 0, shrink = 1, truncate = true,
+					text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary",
 				},
+				ui.show(function(): boolean
+					local t = totals:get()
+					return t.added + t.removed > 0
+				end, ui.row {
+					class = "edited-files-total",
+					stat(function() return totals:get().added end, function() return totals:get().removed end),
+				}),
+				ui.div { grow = 1 },
 				ui.row {
-					min_w = 0,
-					shrink = 1,
-					gap = "$zeron.space.snug",
-					items = "center",
-					ui.div {
-						shrink = 0,
-						color = "$text.tertiary",
-						Icon { name = "file-diff", size = 14 },
-					},
-					ui.column {
-						min_w = 0,
-						shrink = 1,
-						ui.text {
-							function(): string
-								return locale.format("{n, plural, one {Edited 1 file} other {Edited # files}}", { n = #files:get() })
-							end,
-							class = "edited-files-count",
-							truncate = true,
-							text_size = "$font.size.md", weight = "$font.weight.regular",
-							color = "$text.primary",
-						},
-						ui.show(
-							function(): boolean
-								local a, r = 0, 0
-							for _, f in files:get() do
-								a += f.added or 0
-								r += f.removed or 0
-							end
-							return a + r > 0
-							end,
-							ui.row {
-								class = "edited-files-total",
-								stat(function(): number
-									local a = 0
-									for _, f in files:get() do
-										a += f.added or 0
-									end
-									return a
-								end, function(): number
-									local r = 0
-									for _, f in files:get() do
-										r += f.removed or 0
-									end
-									return r
-								end),
-							}
-						),
-					},
-				},
-				ui.row {
-					shrink = 0,
-					gap = "$space.2",
-					items = "center",
+					shrink = 0, gap = "$space.1", items = "center",
 					-- Synara's Review pill: a hairline, no fill.
 					ui.show(
 						is_latest,
 						ui.button {
 							class = "edited-files-review",
-							label = "Review",
+							label = if zh then "审阅" else "Review",
 							px = "$zeron.space.snug",
 							py = "$zeron.space.hair",
 							rounded = "$radius.md",
@@ -690,12 +634,13 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 							focus = control.ring,
 							cursor = "pointer",
 							on_click = on_review,
-							ui.text { "Review", text_size = "$font.size.md", weight = "$font.weight.regular" },
+							ui.text { if zh then "审阅" else "Review", text_size = "$font.size.sm", weight = "$font.weight.regular" },
 						}
 					),
 					ui.button {
 						class = "edited-files-fold",
 						label = function(): string
+							if zh then return if folded() then "展开更改的文件" else "折叠更改的文件" end
 							return if folded() then "Expand changed files" else "Collapse changed files"
 						end,
 						expanded = function(): boolean
@@ -720,6 +665,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 			}
 			-- The footer's words: "Show N more files", or "Show less".
 			local function more_words(): string
+				if zh then return if all() then "收起" else `再显示 {#files:get() - MOST} 个文件` end
 				if all() then
 					return "Show less"
 				end
@@ -742,16 +688,20 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 				ui.presence(function(): string
 					return if ctx ~= nil and ctx.open ~= nil and ctx.here() then "live" else "still"
 				end, function(kind: string): Node
-					return ui.each(shown, function(f: File, i: number): Node
+					return ui.each(shown, function(f: File): Node
 						local live = kind == "live" and not absolute(f.path) and not unlinkable(f.path)
-						return file_row(id, f, i == 1, live, function()
+						return file_row(f, live, function()
 							if ctx then
 								open_file(ctx, id, f.path, f.exact)
 							end
 						end)
 					end, {
 						key = function(f: File): string
-							return `{f.path}|{f.added or ""}|{f.removed or ""}|{f.exact == true}`
+							local key = `{f.path}|{f.added or ""}|{f.removed or ""}|{f.exact == true}`
+							for _, patch in f.patches or {} do
+								key ..= `|{patch.id}:{patch.diff_ref or ""}`
+							end
+							return key
 						end,
 						w_full = true,
 					})
@@ -762,7 +712,6 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 					end,
 					ui.column {
 						w_full = true,
-						rule(),
 						ui.button {
 							class = "edited-files-more",
 							label = more_words,
@@ -772,7 +721,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 							items = "center",
 							justify = "start",
 							px = "$space.3",
-							py = "$space.2",
+							py = "$zeron.space.tight",
 							bg = "#00000000",
 							color = "$text.secondary",
 							hover = { bg = "$zeron.secondary.hover", color = "$text.primary" },
@@ -795,7 +744,7 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 				w_full = true,
 				mt = ui.raw(-4, "Synara's 8 over the card: the reply's block gap less 4"),
 				mb = "$space.1",
-				rounded = ui.raw(10, "Synara's card corner (0.65rem)"),
+				rounded = "$radius.lg",
 				border = 1,
 				border_color = "$border",
 				overflow = "hidden",

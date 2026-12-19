@@ -1,4 +1,5 @@
 """Exercise the launcher without changing a real Zeron installation."""
+import base64
 import hashlib
 import os
 import subprocess
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from installer import install
+import build
 import standalone
 
 SERVER = """
@@ -121,6 +123,8 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(calls, ["list_templates", "list_plugins", "import_template", "install_plugin"])
         self.assertIn("waiting for approval", run.stdout)
+        self.assertIn("runs plugins as trusted code", run.stdout)
+        self.assertNotIn("Review permissions", run.stdout)
 
     def test_online_plan_is_read_only(self):
         run, calls = self.run_script("--check")
@@ -143,6 +147,7 @@ class InstallerTest(unittest.TestCase):
         run, calls = self.run_script("--only", "slate")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(calls, ["list_templates", "import_template"])
+        self.assertNotIn("GitHub (Slate)", run.stdout)
 
     def test_invalid_option_never_runs_zeron(self):
         run, calls = self.run_script("--only", "other")
@@ -154,6 +159,35 @@ class InstallerTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("already installed", run.stderr)
         self.assertIn("install_plugin", calls)
+
+    def test_bundle_rejects_an_export_targeting_another_zeron_version(self):
+        source = self.root / "zeron-template.json"
+        template = {"id": "slate", "version": "1.2.0", "zeron_version": "0.3.33"}
+        source.write_text(json.dumps(template))
+        manifest = dict(template, signature={"sig": "example"})
+        package = {"format": "zeron-template:v1", "manifest": manifest}
+        self.assertEqual(build.check_export(json.dumps(package), source, "template"), "1.2.0")
+        manifest["zeron_version"] = "0.3.32"
+        with self.assertRaisesRegex(ValueError, "Export slate"):
+            build.check_export(json.dumps(package), source, "template")
+
+    def test_bundle_rejects_an_old_plugin_even_if_the_version_matches(self):
+        folder = self.root / "github-slate"
+        folder.mkdir()
+        source = folder / "zeron-plugin.json"
+        manifest = {"id": "github-slate", "version": "0.2.4", "signature": {"sig": "example"}}
+        source.write_text(json.dumps(manifest))
+        watch = folder / "watch.luau"
+        watch.write_bytes(b"zeron.command {}")
+        package = {"format": "zeron-plugin:v1", "manifest": manifest,
+                   "files": {"watch.luau": base64.b64encode(watch.read_bytes()).decode("ascii")}}
+        self.assertEqual(build.check_export(json.dumps(package), source, "plugin"), "0.2.4")
+        watch.write_bytes(b"ui.command {}")
+        with self.assertRaisesRegex(ValueError, "source files"):
+            build.check_export(json.dumps(package), source, "plugin")
+        manifest["signature"]["sig"] = "another"
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            build.check_export(json.dumps(package), source, "plugin")
 
 
 if __name__ == "__main__":

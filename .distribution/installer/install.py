@@ -105,7 +105,8 @@ def submit(exe, root, selected, *, online=False, dry_run=False):
             return
         failed = {}
         if "github-slate" in selected:
-            print("GitHub (Slate) requests GitHub, git and gh access. Review permissions in Zeron.")
+            print("Zeron 0.3.33 runs plugins as trusted code. Check the signer before accepting GitHub (Slate).")
+            print("It uses GitHub, the network, your clipboard, git and gh.")
         for name in selected:
             filename, tool = PACKAGES[name]
             source = {"url": RELEASE} if online else {"path": str(root / filename)}
