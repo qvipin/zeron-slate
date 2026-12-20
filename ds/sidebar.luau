@@ -1214,18 +1214,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	local function feed_branch(s: Session): string?
 		return if details.branch:get() and s.branch ~= nil and s.branch ~= "" then s.branch else nil
 	end
-	-- Slate: whether an Activity card has its third line: only with something
-	-- of its own to say (where it runs, its branch, its pull request, its
-	-- subagents). The harness's mark alone doesn't earn a line, it sits at the
-	-- title's end instead (T3's resolveSidebarRowLines folds its agents onto
-	-- the title line), so a card without a branch isn't a line too tall. Its
-	-- height and its lines both read this, so they can't disagree.
+	-- Only location, branch and PR details need a footer. Otherwise the
+	-- related chats button and harness fit at the end of the title.
 	local function feed_foot(s: Session): boolean
 		return feed_device(s) ~= nil
 			or feed_branch(s) ~= nil
 			or (details.pr:get() and (s.pr ~= nil or s.linked_pr ~= nil))
-			-- (Slate: subagents of both kinds; side chats aren't counted.)
-			or SessionRow.subagents_of(s) > 0
 	end
 	-- A session's height: regular, two lines while it has a second to show.
 	-- (Slate: `feed`, an Activity row's, whatever the density: two lines, or
@@ -2218,6 +2212,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				ui.div { grow = 1 },
 				end_of_line(),
 			}
+			local function has_footer(): boolean
+				return feed_foot(cur())
+			end
+			local function related(): Node
+				local function count(): number
+					return SessionRow.subagents_of(cur())
+				end
+				return if props.related then props.related(s.id, count, hovered, related_open) else subagents_pill(count, true)
+			end
 			-- Compact cards put the same pin and corner on the title line.
 			local head = ui.row {
 				w_full = true,
@@ -2237,16 +2240,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end, tile_now, { shrink = 0 })
 				end),
 				title,
-				-- Slate: the harness's mark, at the title's end while the card has
-				-- no third line to hold it (the title gives way before it), where
-				-- the third line's would stand.
 				ui.show(function(): boolean
-					return details.harness:get() and not feed_foot(cur())
+					return not has_footer()
+				end, related),
+				ui.show(function(): boolean
+					return details.harness:get() and not has_footer()
 				end, ui.div {
 					shrink = 0,
-					-- (On the title's line, centred on it, as T3's is: no
-					-- nudge.)
-					y = 0,
 					agent(s, strong, cur),
 				}),
 				ui.show(function(): boolean
@@ -2283,9 +2283,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				}
 			end
 			local foot = ui.show(
-				function(): boolean
-					return feed_foot(cur())
-				end,
+				has_footer,
 				ui.row {
 					w_full = true,
 					h = FEED_FOOT,
@@ -2379,12 +2377,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						}
 					end),
 					ui.div { grow = 1 },
-					-- (Slate: subagents of both kinds; side chats aren't counted.)
-					if props.related then props.related(s.id, function(): number
-						return SessionRow.subagents_of(cur())
-					end, hovered, related_open) else subagents_pill(function(): number
-						return SessionRow.subagents_of(cur())
-					end, true),
+					ui.show(has_footer, related),
 					-- (Its pull request as it stands now: one opened after the
 					-- row was made shows, as the foot's height already counts it.)
 					ui.show(function(): boolean
