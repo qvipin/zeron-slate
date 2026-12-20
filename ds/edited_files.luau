@@ -1,6 +1,6 @@
 -- Summarize settled edits from the tool results. Opening a path shows the
 -- current file, opening its counts shows recorded patches, and Review
--- opens the latest turn in Git. Older replies keep their own patches.
+-- opens a matching Git comparison or the reply’s recorded edits.
 local ToolDetail = require("@self/tool_detail")
 local Icon = require("@self/icon")
 local Button = require("@self/button")
@@ -16,7 +16,8 @@ local M = {}
 -- N more".
 local MOST = 5
 
-type Patch = { id: string, diff: ToolDetail.Diff?, diff_ref: string? }
+type Comparison = { scope: string, a: string, b: string, path: string, old: string? }
+type Patch = { id: string, diff: ToolDetail.Diff?, diff_ref: string?, comparison: Comparison? }
 export type File = { path: string, added: number?, removed: number?, exact: boolean?, patches: { Patch }? }
 export type Context = {
 	-- The chat's latest reply (nil once a newer prompt is under way).
@@ -272,23 +273,100 @@ local function git_available(): boolean
 	return false
 end
 
--- This opens the entire last turn in Git's Changes panel.
-local function review(ctx: Context)
-	if not git_available() then return end
-	local session = if ctx.session then ctx.session:peek() else nil
-	if not session then
-		return
+-- The edit list comes from tools. Git independently snapshots the checkout
+-- at turn start, and that snapshot can be empty, missing or newer than the edits.
+function M.git_call(session: any, method: string, args: any): any
+	args.cwd = session.cwd
+	return ui.call("plugin.git.service_call", {
+		device = session.device or ui.null, method = method, args = args, timeout = 10,
+	})
+end
+
+-- Only open a whole comparison if the file sets agree. Save individual
+-- matches by tree ID so the fallback can show a subset without unrelated work.
+local function match_files(changes: any, files: { File }, scope: string, matches: { [string]: Comparison }): boolean
+	if type(changes) ~= "table" or changes.scope ~= scope or type(changes.files) ~= "table"
+		or #files == 0 then return false end
+	local paths: { [string]: any } = {}
+	local names: { [string]: string } = {}
+	for _, row in changes.files do
+		if type(row.path) ~= "string" then continue end
+		local path = normal(row.path)
+		paths[path] = row
+		local name = base(path)
+		names[name] = if names[name] then "" else path
 	end
+	local count = 0
+	for _, f in files do
+		local path = f.path
+		if not f.exact and not path:find("/", 1, true) then
+			-- A truncated listing cannot establish that a basename is unique.
+			if changes.total and changes.total > #changes.files then continue end
+			path = names[path] or ""
+		end
+		local row = paths[path]
+		if not row then continue end
+		paths[path] = nil
+		count += 1
+		if not f.patches and not matches[f.path] and not row.binary and changes.a and changes.b then
+			matches[f.path] = { scope = scope, a = changes.a, b = changes.b, path = path, old = row.old }
+		end
+	end
+	return count == #files and (changes.total or #changes.files) == count
+end
+
+local function review(ctx: Context, id: string, files: { File }, busy: State<boolean>)
+	if busy:peek() or not ctx.session or not git_available() then return end
+	local session, shown = ctx.session:peek(), SHOWN:peek()
+	local matches: { [string]: Comparison } = {}
+	if not session or not ctx.here() or ctx.latest() ~= id then return end
 	local ok, Panel = pcall(require, "@app/screens/panel")
-	if ok and type(Panel) == "table" and Panel.open_plugin_tab then
+	if not ok or type(Panel) ~= "table" or not Panel.open_plugin_tab then return end
+	local function current(): boolean
+		local s = SHOWN:peek()
+		return ctx.session ~= nil and ctx.session:peek() == session and ctx.here() and ctx.latest() == id
+			and s ~= nil and s.id == session and s.device == shown.device and s.cwd == shown.cwd
+	end
+	if not shown or not current() then return end
+	local function recorded()
+		busy:set(false)
+		if not current() then return end
 		Panel.open_plugin_tab(session, {
-			plugin = "git",
-			kind = "git-changes",
-			title = "Changes",
-			icon = "file-diff",
-			data = { session = session, scope = "turn", opened = ui.now() },
+			plugin = "slate", kind = "slate-edits", icon = "file-diff",
+			title = if ui.locale.current == "zh-Hans" then "已编辑文件" else "Edited files",
+			data = { session = session, message = id, cwd = shown.cwd, device = shown.device, matches = matches, opened = ui.now() },
 		})
 	end
+	local function check(scope: string)
+		if not current() then busy:set(false) return end
+		local function next_scope()
+			if scope ~= "branch" then
+				for _, f in files do
+					if not f.patches and not matches[f.path] then
+						check(if scope == "turn" then "working" else "branch")
+						return
+					end
+				end
+			end
+			recorded()
+		end
+		local called, request = pcall(M.git_call, shown, "changes", { chat = session, scope = scope })
+		if not called or not request then recorded() return end
+		request:after(function(changes: any)
+			if not current() then busy:set(false) return end
+			if not match_files(changes, files, scope, matches) then next_scope() return end
+			busy:set(false)
+			Panel.open_plugin_tab(session, {
+				plugin = "git", kind = "git-changes", title = "Changes", icon = "file-diff",
+				data = { session = session, scope = scope, opened = ui.now() },
+			})
+		end, function(err: any)
+			local text = if type(err) == "table" then tostring(err.message) else tostring(err)
+			if scope == "turn" and text:find("no_turn", 1, true) then next_scope() else recorded() end
+		end)
+	end
+	busy:set(true)
+	if not shown.cwd or shown.cwd == "" then recorded() else check("turn") end
 end
 
 -- A path outside the chat's folder (any under it is from there by now):
@@ -323,27 +401,23 @@ local FOUND: { [string]: string } = {}
 -- that name at its top, else the first of that name the search finds, else
 -- (nothing found, or the search failed) the guess at its top. An answer that
 -- comes once another chat is shown opens nothing.
-local function open_file(ctx: Context, id: string, path: string, exact: boolean?)
-	local open = ctx.open
-	if not open then
-		return
-	end
+local function resolve_file(id: string, path: string, exact: boolean?, open: (string) -> ())
 	-- An absolute path already resolved to the root must not select
 	-- another file of the same name from a subdirectory.
 	if exact or string.find(path, "/", 1, true) then
-		open(file_link(path))
+		open(path)
 		return
 	end
 	local s = SHOWN:peek()
 	local ok, files = pcall(require, "@app/screens/files/api")
 	if type(s) ~= "table" or not s.id or not ok or type(files) ~= "table" or not files.search then
-		open(file_link(path))
+		open(path)
 		return
 	end
 	local chat = s.id
 	local key = `{chat}|{id}|{path}`
 	if FOUND[key] then
-		open(file_link(FOUND[key]))
+		open(FOUND[key])
 		return
 	end
 	local function still(): boolean
@@ -369,12 +443,19 @@ local function open_file(ctx: Context, id: string, path: string, exact: boolean?
 		if best then
 			FOUND[key] = best
 		end
-		open(file_link(best or path))
+		open(best or path)
 	end, function()
 		if still() then
-			open(file_link(path))
+			open(path)
 		end
 	end)
+end
+
+local function open_file(ctx: Context, id: string, path: string, exact: boolean?)
+	local open = ctx.open
+	if open then
+		resolve_file(id, path, exact, function(resolved: string) open(file_link(resolved)) end)
+	end
 end
 
 export type Reply = { id: string, context: Context, message: () -> any }
@@ -383,6 +464,7 @@ export type Reply = { id: string, context: Context, message: () -> any }
 -- contents and the entire turn are separate from an individual edit.
 function M.Inspect(now: () -> any, reply: Reply?): Node
 	local ctx = if reply then reply.context else nil
+	local busy = ui.use_state(false)
 	local zh = ui.locale.current == "zh-Hans"
 	local function path(): (string, boolean)
 		local t = now()
@@ -432,9 +514,9 @@ function M.Inspect(now: () -> any, reply: Reply?): Node
 					end,
 				}),
 				ui.show(can_review, Button {
-					if zh then "查看上轮更改" else "Review last turn", tone = "secondary", size = "xs",
+					if zh then "查看上轮更改" else "Review last turn", tone = "secondary", size = "xs", busy = busy,
 					on_click = function()
-						if ctx and can_review() then review(ctx) end
+						if ctx and reply and can_review() then review(ctx, reply.id, files_of(reply.message(), ctx.cwd()), busy) end
 					end,
 				}),
 			}),
@@ -460,10 +542,25 @@ local function patch_view(patch: Patch, path: string): Node
 	end
 	local function request()
 		result:set(nil)
-		local ok, pending = pcall(ToolDetail.fetch, patch.diff_ref :: string)
+		local compare = patch.comparison
+		local ok, pending = pcall(function()
+			if compare then
+				return M.git_call(SHOWN:peek(), "diff", {
+					a = compare.a, b = compare.b, path = compare.path, old = compare.old,
+				})
+			end
+			return ToolDetail.fetch(patch.diff_ref :: string)
+		end)
 		if ok and pending then
 			pending:after(function(value: any)
-				if type(value) == "table" and value.kind == "diff" then
+				if compare and type(value) == "table" and type(value.text) == "string" then
+					local hunk = value.text:match("^@@ .*") or value.text:match("\n(@@ .*)")
+					if not hunk then failed() return end
+					local lines = string.split(hunk, "\n")
+					if lines[#lines] == "" then table.remove(lines) end
+					result:set({ kind = "diff", path = compare.path, lines = git.parse(lines, 400),
+						more = math.max(0, #lines - 400), cut = value.cut })
+				elseif type(value) == "table" and value.kind == "diff" then
 					result:set(value)
 				else
 					failed()
@@ -478,7 +575,21 @@ local function patch_view(patch: Patch, path: string): Node
 		local value = result:get()
 		return if value then "ready" elseif value == false then "failed" else "loading"
 	end, function(state: string): Node
-		if state == "ready" then return render(result:peek()) end
+		if state == "ready" then
+			local compare = patch.comparison
+			local value = result:peek()
+			if not compare then return render(value) end
+			local zh = ui.locale.current == "zh-Hans"
+			local label = if compare.scope == "turn" then (if zh then "上一轮" else "Last turn")
+				elseif compare.scope == "working" then (if zh then "工作区" else "Working tree")
+				else (if zh then "分支" else "Branch")
+			if value.cut then label ..= if zh then " · 已截断" else " · Truncated" end
+			return ui.column {
+				w_full = true,
+				ui.text { label, px = "$space.3", text_size = "$font.size.sm", color = "$text.secondary" },
+				render(value),
+			}
+		end
 		if state == "failed" then
 			return Button {
 				locale.s("ds.tool_detail.failed_full", { what = "diff" }),
@@ -492,7 +603,7 @@ local function patch_view(patch: Patch, path: string): Node
 	end, { w_full = true })
 end
 
-local function file_row(f: File, live: boolean, on_open: () -> ()): Node
+local function file_row(f: File, live: boolean, on_open: () -> (), expanded_initially: boolean?): Node
 	local name = base(f.path)
 	local folder = if #f.path > #name then string.sub(f.path, 1, #f.path - #name - 1) else ""
 	local label: { [any]: any } = {
@@ -516,7 +627,7 @@ local function file_row(f: File, live: boolean, on_open: () -> ()): Node
 		label.hover = { bg = "$hover" }
 		label.active = { bg = "$pressed" }
 	end
-	local expanded = ui.use_state(false)
+	local expanded = ui.use_state(expanded_initially == true)
 	local patches = f.patches
 	local counts = if counted(f) then stat(function() return f.added or 0 end, function() return f.removed or 0 end) else nil
 	local zh = ui.locale.current == "zh-Hans"
@@ -548,6 +659,55 @@ local function file_row(f: File, live: boolean, on_open: () -> ()): Node
 	}
 end
 
+-- Keep only the message identity in panel state. Patch data belongs to the
+-- transcript and must never be resolved against a different checkout.
+function M.Review(data: any, open: (string) -> ()): Node
+	local messages = ui.shared("chat.messages", {} :: { any })
+	local zh = ui.locale.current == "zh-Hans"
+	local function reply(): any
+		local s = SHOWN:get()
+		if not s or s.id ~= data.session or s.device ~= data.device or s.cwd ~= data.cwd then return nil end
+		for i = messages:len(), 1, -1 do
+			local m = messages:at(i)
+			if m.id == data.message then return m end
+		end
+		return nil
+	end
+	return ui.presence(function(): string
+		return if reply() then "ready" else "missing"
+	end, function(which: string): Node
+		local m = if which == "ready" then reply() else nil
+		local list = if m then files_of(m, data.cwd) else {}
+		local rows: { any } = { w_full = true, class = "edited-review" }
+		local first = true
+		local missing = 0
+		for _, f in list do
+			local compare = data.matches and data.matches[f.path]
+			if compare and not f.patches then
+				f.patches = { { id = data.message .. ":" .. f.path, comparison = compare } }
+				f.path, f.exact = compare.path, true
+			end
+			local live = not absolute(f.path) and not unlinkable(f.path)
+			table.insert(rows, file_row(f, live, function()
+				if live and reply() then resolve_file(data.message, f.path, f.exact, open) end
+			end, first and f.patches ~= nil))
+			if f.patches then first = false else missing += 1 end
+			table.insert(rows, rule())
+		end
+		local note = if #list == 0 then (if zh then "此回复当前不可用。" else "This reply is unavailable.")
+			elseif missing == #list then (if zh then "暂无匹配的差异。选择文件可查看当前内容。" else "No matching diff available. Select a file to see its current contents.")
+			elseif missing > 0 then (if zh then "带箭头的文件可查看差异。" else "Files with an arrow have a diff.")
+			else nil
+		if note then
+			table.insert(rows, ui.text {
+				note, wrap = true, px = "$space.3", py = "$space.2",
+				text_size = "$font.size.sm", color = "$text.secondary",
+			})
+		end
+		return ui.scroll { grow = 1, min_h = 0, w_full = true, ui.column(rows) }
+	end, { grow = 1, min_h = 0, w_full = true })
+end
+
 -- The card, in a reply over its foot: nothing while it's written, or when
 -- it edited no file.
 function M.Card(m: any, now: () -> any, ctx: Context?): Node
@@ -568,11 +728,6 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 	local function all(): boolean
 		return ALL:get()[id] == true
 	end
-	local function on_review()
-		if ctx then
-			review(ctx)
-		end
-	end
 	local function any(): boolean
 		return #files:get() > 0
 	end
@@ -583,6 +738,12 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 		ui.presence(function(): string?
 			return if any() then "card" else nil
 		end, function(): Node
+			local busy = ui.use_state(false)
+			local function on_review()
+				if ctx and is_latest() then
+					review(ctx, id, files:peek(), busy)
+				end
+			end
 			local totals = ui.computed(function()
 				local added, removed = 0, 0
 				for _, f in files:get() do
@@ -634,7 +795,10 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 							focus = control.ring,
 							cursor = "pointer",
 							on_click = on_review,
-							ui.text { if zh then "审阅" else "Review", text_size = "$font.size.sm", weight = "$font.weight.regular" },
+							ui.text { function(): string
+								if busy:get() then return if zh then "检查中…" else "Checking…" end
+								return if zh then "审阅" else "Review"
+							end, text_size = "$font.size.sm", weight = "$font.weight.regular" },
 						}
 					),
 					ui.button {

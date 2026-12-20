@@ -1702,6 +1702,11 @@ M.Panel = ui.component(function(props: Props): Node
 		if (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then
 			return Lanes.Tab { tab = tab }
 		end
+		if tab.kind == "plugin" and tab.plugin == "slate" and tab.plugin_kind == "slate-edits" then
+			return require("@ds/edited_files").Review(tab.data, function(path: string)
+				M.open_file(tab.data.session, path)
+			end)
+		end
 		if tab.kind == "plugin" then
 			-- What its plugin fills, by selector (`.plugin-tab`): until then,
 			-- or with its plugin off, a quiet word. What's around it gives

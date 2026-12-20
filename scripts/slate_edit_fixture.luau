@@ -16,9 +16,14 @@ local panel = require("@app/screens/panel") :: any
 panel.open_plugin_tab = function(id, spec)
 	tab:set(id .. ":" .. spec.data.scope)
 end
+ui.shared("chat.session", nil :: any):set({id="sample", cwd="/work/app", device="here"})
+local Edits = require("@ds/edited_files")
+Edits.git_call = function(_, _, args)
+	return {after = function(_, done) done({scope=args.scope,files={{path="src/tracker.rs"}}}) end}
+end
 local reply = {
 	id = "reply",
-	message = function() return { streaming = false } end,
+	message = function() return { streaming = false, tools = { { kind = "edit", target = "src/tracker.rs" } } } end,
 	context = {
 		latest = function() return latest:get() end,
 		session = session,
