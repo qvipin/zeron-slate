@@ -9,7 +9,18 @@ M.send_with = ui.persist("settings_send_with", "enter")
 M.dictation = ui.persist("settings_dictation", false)
 M.dictation_input = ui.persist("settings_dictation_input", "system")
 M.dictation_model = ui.persist("settings_dictation_model", "")
+M.dictation_upgrade = ui.persist("settings_dictation_upgrade", "")
+-- Slate can reload while the preceding engine is still running. Only
+-- migrate the model once the new dictation provider is present.
+M.dictation_fields = pcall(require, "@ds/dictation")
+if M.dictation_fields and M.dictation_model:peek() == "cohere-transcribe-q5" then
+	M.dictation_model:set("cohere-transcribe-2-q6")
+	if M.dictation:peek() then
+		M.dictation_upgrade:set("cohere-transcribe-2-q6")
+	end
+end
 M.dictation_keep = ui.persist("settings_dictation_keep", 300)
+M.dictation_clean = ui.persist("settings_dictation_clean", false)
 M.escape_stops = ui.persist("settings_escape_stops", false)
 M.close_panel_with_last_tab = ui.persist("settings_close_panel_with_last_tab", true)
 M.compact_transcript = ui.persist("settings_compact_transcript", false)
