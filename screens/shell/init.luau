@@ -5,6 +5,7 @@ local activity = require("@app/screens/shell/activity")
 local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
 local boundary = require("@app/screens/shell/boundary")
+local KeptWallpaper = require("@app/screens/shell/kept_wallpaper")
 local view = require("@app/screens/shell/view")
 local Links = require("@ds/links")
 local plugin_links = require("@app/screens/shell/plugin_links")
@@ -32,6 +33,8 @@ for _, module in {
 	"@app/screens/chat",
 	"@app/screens/panel",
 	"@app/screens/files",
+	-- Slate: its timer runs as long as the window does.
+	"@app/screens/shell/after_sleep",
 } do
 	boundary.load(module)
 end
@@ -304,6 +307,11 @@ return function(): Node
 		return prefs.open_links:peek() == "zeron"
 			or (route.session:peek() ~= nil and plugin_links.prefers_panel(url))
 	end
+	local on_mac = string.find(ui.shortcut_text("cmd"), "⌘", 1, true) ~= nil
+	local browser_key = if on_mac then ui.modifiers.meta else ui.modifiers.control
+	Links.held = function(): boolean
+		return browser_key:peek()
+	end
 	Links.panel_ready = function(): boolean
 		return route.session:peek() ~= nil or route.page:peek() ~= nil
 	end
@@ -365,6 +373,10 @@ return function(): Node
 			(chat.open_model_picker :: any)()
 		end
 	end
+	runs["shell.refresh_models"] = function()
+		-- On a populated catalog the desktop forces a fresh local discovery.
+		host.invoke("chat.catalog")
+	end
 	runs["shell.focus_composer"] = function()
 		if CommandPalette.type_path() or view.palette:peek() or view.add_project:peek() or picking:peek() or creating_group:peek() then
 			return
@@ -384,6 +396,18 @@ return function(): Node
 			end
 		end
 	end
+	-- Slate: ⌘T, a new tab in the panel (screens/panel `new_tab`). On its empty
+	-- page the keyboard leaves the message box, for the page's letters.
+	local let_go: (() -> ())? = nil
+	runs["shell.new_tab"] = function()
+		if view.palette:peek() or view.add_project:peek() or picking:peek() or creating_group:peek() then
+			return
+		end
+		local panel: any = boundary.load("@app/screens/panel")
+		if panel and panel.new_tab and (panel.new_tab :: any)() == true and let_go then
+			let_go()
+		end
+	end
 	runs["shell.archive"] = function()
 		local id = route.current:peek().session
 		if not id then
@@ -396,6 +420,25 @@ return function(): Node
 					sidebar.archive(id)
 				end
 			end
+		end
+	end
+	-- Slate: ⌘⇧R, as cmux's: the chat in view renamed, or, pressed in the
+	-- panel's browser, its page reloaded. (Chosen from the menu, no key is
+	-- held: always the name.)
+	runs["shell.rename_chat"] = function()
+		if view.palette:peek() or view.add_project:peek() or picking:peek() or creating_group:peek() then
+			return
+		end
+		if browser_key:peek() and keys.shares_reload() then
+			local panel: any = boundary.load("@app/screens/panel")
+			if panel and panel.reload_in_browser and (panel.reload_in_browser :: any)() == true then
+				return
+			end
+		end
+		local id = route.current:peek().session
+		local sidebar: any = boundary.load("@app/screens/shell/sidebar")
+		if id and sidebar then
+			sidebar.ask_name(id)
 		end
 	end
 	for i = 1, 9 do
@@ -493,6 +536,12 @@ return function(): Node
 	end)
 
 	local root = ui.ref()
+	let_go = function()
+		local el = root:peek()
+		if el then
+			el:blur()
+		end
+	end
 	local function window_w(): number
 		return root.width or 1240
 	end
@@ -581,6 +630,12 @@ return function(): Node
 			end
 		end,
 		bg = ui.tween(frosted, { from = "$zeron.window", to = "$background", duration = 320, ease = "outQuad" }),
+		KeptWallpaper {
+			width = window_w,
+			height = function(): number
+				return root.height or 0
+			end,
+		},
 		ui.column {
 			id = "shell-chats",
 			w_full = true,

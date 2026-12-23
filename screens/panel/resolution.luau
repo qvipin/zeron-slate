@@ -8,6 +8,7 @@ local shared = require("@app/screens/chat/shared")
 local store = require("@app/screens/chat/store")
 local route = require("@app/screens/shell/route")
 local view = require("@app/screens/shell/view")
+local fit = require("@app/screens/shell/fit")
 local asks = ui.shared("chat.asks", {} :: { [string]: string })
 local drafts = ui.shared("chat.composer.drafts", {} :: { [string]: any })
 
@@ -99,10 +100,45 @@ local function protected(tab: any): boolean
 		or (live and (live.id ~= tab.chat or live.running or live.ask ~= nil or #(live.queue or {}) > 0))
 end
 
--- A closed parent panel must not silently acknowledge its selected tab.
--- Work from current host data on every sweep, including immediately before close.
-function M.sweep(now: number)
-	if sessions.now:peek().state ~= "ready" then return end
+-- A finished agent's result outlives its chat's rows here: past this many,
+-- those whose parent the account no longer has go.
+local KEEP = 500
+local function prune(all: { [string]: Result }): { [string]: Result }
+	local n = 0
+	for _ in all do n += 1 end
+	if n <= KEEP then return all end
+	local now = sessions.now:peek()
+	local live: { [string]: boolean } = {}
+	for _, list in { now.chats or {}, now.archived or {} } do
+		for _, c in list do live[c.id] = true end
+	end
+	for parent, kids in now.children or {} do
+		live[parent] = true
+		for _, c in kids do live[c.id] = true end
+	end
+	local out: { [string]: Result } = {}
+	for key, r in all do
+		local size, rest = key:match("^(%d+):(.*)$")
+		local parent = if size then rest:sub(1, tonumber(size) :: number) else nil
+		if parent and live[parent] then out[key] = r end
+	end
+	return out
+end
+
+-- (Look again at something in the way (a draft, a question) this often.)
+local HELD = 30
+-- A closed parent panel must not silently acknowledge its selected tab,
+-- nor one the window has no room to show.
+-- Work from current host data on every sweep, including immediately before
+-- close. Answers when there's next something to do, nil with nothing due.
+function M.sweep(now: number): number?
+	if sessions.now:peek().state ~= "ready" then return nil end
+	local due: number? = nil
+	local function at(when: number)
+		due = math.min(due or when, when)
+	end
+	local asked = asks:peek()
+	local panel_shows = view.files:peek() and fit.current:peek().right
 	local old = results:peek()
 	local changed: { [string]: Result }? = nil
 	local still_inactive: { [string]: number } = {}
@@ -114,7 +150,15 @@ function M.sweep(now: number)
 	for parent in parents do
 		local panel_key = `chat:{parent}`
 		local panel = state.sessions:peek()[panel_key]
-		local visible = route.current:peek().session == parent and view.files:peek()
+		local visible = route.current:peek().session == parent and panel_shows
+		-- (Each open agent's tab, by its kind and chat.)
+		local tabs: { [string]: any } = {}
+		for _, t in if panel then panel.tabs else {} do
+			if t.chat and (t.kind == "subagent" or t.kind == "side_chat") then
+				local k = `{t.kind}:{t.chat}`
+				tabs[k] = tabs[k] or t
+			end
+		end
 		each(parent, function(c)
 			local native = c.ref ~= nil
 			local id, stamp = c.ref or c.id, c.at or c.updated or 0
@@ -122,19 +166,13 @@ function M.sweep(now: number)
 			local previous = old[key]
 			local r = previous
 			if r and (r.stamp ~= stamp or (c.status and c.status ~= r.status)) then r = nil end
-			if not native and asks:peek()[id] then
+			if not native and asked[id] then
 				r = nil
 			elseif not r and terminal(c.status) then
 				r = { status = c.status, stamp = stamp, finished = now }
 			end
 			if r then
-				local tab = nil
-				for _, t in if panel then panel.tabs else {} do
-					if t.chat == id and t.kind == (if native then "subagent" else "side_chat") then
-						tab = t
-						break
-					end
-				end
+				local tab = tabs[`{if native then "subagent" else "side_chat"}:{id}`]
 				local selected = tab and panel.active == tab.id
 				if not r.reviewed and selected and visible then
 					r = table.clone(r)
@@ -150,28 +188,43 @@ function M.sweep(now: number)
 					local mode = M.auto:peek()
 					local delay = delays[mode]
 					local since = if mode == "reviewed" then r.reviewed else r.finished
-					if delay and since and now - since >= delay and (native or not pending(id))
-						and (not tab or not protected(tab)) then
-						r = table.clone(r)
-						r.resolved = now
+					if delay and since then
+						if now - since < delay then
+							at(since + delay)
+						elseif (native or not pending(id)) and (not tab or not protected(tab)) then
+							r = table.clone(r)
+							r.resolved = now
+						else
+							at(now + HELD)
+						end
 					end
 				end
 				if r.resolved and not selected then
-					if tab and minutes > 0 and not protected(tab) then
+					if tab and minutes > 0 and protected(tab) then
+						at(now + HELD)
+					elseif tab and minutes > 0 then
 						local since = inactive[tab.id] or now
 						still_inactive[tab.id] = since
-						if now - math.max(since, r.resolved) >= minutes * 60
-							and state.of(panel_key).active ~= tab.id and state.find(panel_key, tab.id) ~= nil then
+						local close = math.max(since, r.resolved) + minutes * 60
+						if now < close then
+							at(close)
+						elseif state.of(panel_key).active ~= tab.id and state.find(panel_key, tab.id) ~= nil then
 							state.close(panel_key, tab.id)
 							lanes.watch(tab.id, nil)
 						end
 					end
 					-- The engine hides archived children from its Archive list.
 					-- This local archive always stays reachable under the parent.
-					if days > 0 and now - r.resolved >= days * 86400 and not r.archived
-						and (native or not pending(id)) and not (tab and protected(tab)) then
-						r = table.clone(r)
-						r.archived = true
+					if days > 0 and not r.archived then
+						local archive = r.resolved + days * 86400
+						if now < archive then
+							at(archive)
+						elseif (native or not pending(id)) and not (tab and protected(tab)) then
+							r = table.clone(r)
+							r.archived = true
+						else
+							at(now + HELD)
+						end
 					end
 				end
 			end
@@ -182,16 +235,39 @@ function M.sweep(now: number)
 		end)
 	end
 	inactive = still_inactive
-	if changed then results:set(changed) end
+	if changed then results:set(prune(changed)) end
+	return due
 end
 
-function M.action(parent: string, mode: string, target: any?)
+-- One wait, for the next thing due: nothing runs while nothing is.
+local waits = 0
+local LONGEST = 3600
+local function look()
+	local now = os.time()
+	local due = M.sweep(now)
+	waits += 1
+	local mine = waits
+	if not due then return end
+	ui.after(math.clamp(due - now, 1, LONGEST) * 1000, function()
+		if mine == waits then look() end
+	end)
+end
+
+-- (`only`: the results as they were when a menu opened, by id: one come in
+-- since isn't marked with them.)
+function M.action(parent: string, mode: string, target: any?, only: { any }?)
+	local wanted: { [string]: boolean }? = nil
+	if only then
+		wanted = {}
+		for _, l in only do (wanted :: any)[l.id] = true end
+	end
 	M.sweep(os.time())
 	local next = table.clone(results:peek())
 	local marked = {}
 	each(parent, function(c)
 		local id = c.ref or c.id
 		local key = identity(parent, id, c.ref ~= nil)
+		if wanted and not wanted[id] then return end
 		if target and (target.ref ~= c.ref or target.id ~= c.id or target.updated ~= c.updated or target.at ~= c.at) then return end
 		local r = M.result(parent, c)
 		if not r then return end
@@ -210,7 +286,7 @@ function M.action(parent: string, mode: string, target: any?)
 	end)
 	results:set(next)
 	if #marked > 0 then seen.mark_all(marked) end
-	M.sweep(os.time())
+	look()
 end
 
 function M.entry(parent: string, c: any): any
@@ -232,16 +308,10 @@ ui.effect(function()
 	state.sessions:get()
 	route.current:get()
 	view.files:get()
+	fit.current:get()
 	M.auto:get()
 	M.close_minutes:get()
 	M.archive_days:get()
-	M.sweep(os.time())
+	look()
 end)
-local function tick()
-	ui.after(5000, function()
-		if next(results:peek()) then M.sweep(os.time()) end
-		tick()
-	end)
-end
-tick()
 return M

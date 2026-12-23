@@ -9,6 +9,10 @@ M.opener = nil :: ((url: string) -> boolean)?
 M.panel = nil :: ((url: string) -> boolean)?
 M.panel_ready = nil :: (() -> boolean)?
 M.in_app = nil :: ((string) -> boolean)?
+-- Slate: ⌘ held (Ctrl elsewhere) as a link is clicked: it opens in the
+-- default browser, wherever a plain click would show it. Only the app says
+-- so; a plugin's links are asked again there.
+M.held = nil :: (() -> boolean)?
 M.can_copy = true
 M.system = true
 
@@ -26,13 +30,18 @@ end
 
 M.last = ui.state("links_last", "")
 
+function M.outside_asked(): boolean
+	local held = M.held
+	return held ~= nil and held()
+end
+
 function M.web(url: string): boolean
 	return string.match(url, "^https?://") ~= nil or string.match(url, "^mailto:") ~= nil
 end
 
 function M.take(url: string): boolean
 	local opener = M.opener
-	if opener and app_first(url) and opener(url) then
+	if opener and not M.outside_asked() and app_first(url) and opener(url) then
 		M.last:set(`app:{url}`)
 		return true
 	end

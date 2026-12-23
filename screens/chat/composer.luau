@@ -17,6 +17,7 @@
 -- it lays itself out.
 
 local ds = require("@ds")
+local VideoViewer = require("@ds/video_viewer")
 local Pulls = require("@app/screens/shell/plugin_links")
 local activity = require("@app/screens/shell/activity")
 local Draft = require("@ds/draft_text")
@@ -26,6 +27,7 @@ local Placement = require("@app/screens/chat/composer_place")
 local T = require("@ds/transcript")
 local prefs = require("@app/screens/settings/prefs")
 local store = require("@app/screens/chat/store")
+local model_refresh = require("@app/screens/chat/model_refresh")
 local lanes = require("@app/screens/chat/lanes")
 local resolution = require("@app/screens/panel/resolution")
 local route = require("@app/screens/shell/route")
@@ -332,7 +334,7 @@ local function Composer(): Node
 		if asked then
 			ui.batch(function()
 				-- Cloud needs a repository. A quick chat can run locally.
-				if route.quick_chat:peek() and device:peek() == Where.CLOUD then
+				if (route.quick_chat:peek() or asked.project == "none") and device:peek() == Where.CLOUD then
 					device:set(sessions.here:peek())
 				end
 				if project:peek() ~= asked.project then
@@ -614,6 +616,7 @@ local function Composer(): Node
 		-- (The request the options were picked for: kept, so a reload keeps
 		-- them.)
 		asked = ui.state("chat_asked_by", nil :: any),
+		messages = store.messages,
 		say = function(tone: string, key: string)
 			own_notice:set { tone = tone, key = key, dismissable = true }
 		end,
@@ -1003,11 +1006,13 @@ local function Composer(): Node
 		end)
 	end)
 
-	local function send(text: string)
-		-- Editing a queued message: Send saves it.
+	-- (False where the field keeps what it holds.)
+	local function send(text: string): boolean?
+		-- Editing a queued message: Send saves it, and the draft set aside for
+		-- it is back in the field.
 		if editing:peek() then
 			end_edit("commit")
-			return
+			return false
 		end
 		-- A draft that is only one of Zeron's own commands runs it (its
 		-- token goes; anything carried stays).
@@ -1022,11 +1027,12 @@ local function Composer(): Node
 		end
 		-- Validate a new destination before taking anything out of its draft.
 		local id = session_id:peek()
-		if not id and where.blocked:peek() then return end
+		if not id and where.blocked:peek() then return false end
 		local raw_quotes = shared.quotes:peek()
 		local typed, carried, raw_draft, raw_atoms = shared.take()
 		local pack = Carried.pack(carried, typed, text)
 		local attachments = pack.attachments
+		VideoViewer.remember(attachments, id)
 		-- (Each command or skill picked: its canonical reference.)
 		-- (And each reference to what it carries, `@` picked: its name, as
 		-- what follows names it.)
@@ -1180,6 +1186,7 @@ local function Composer(): Node
 		-- opens its provisional session before the host confirms creation.
 		local group = route.new_chat_group:peek()
 		local function place_new(id: string)
+			VideoViewer.went(attachments, id)
 			if group then
 				require("@app/screens/shell/sidebar").place_new_chat(group, id, plan.project)
 			end
@@ -1347,6 +1354,7 @@ local function Composer(): Node
 	end)
 	-- (The catalog's device, a new chat's project's host included.)
 	local accounts = shared.model_accounts(run_device)
+	local refresh_models = model_refresh()
 	-- Slate: the device a chat runs on: the open session's, else its row's
 	-- in the chats list (the open session read before it carries one), else
 	-- its project's.
@@ -1379,7 +1387,9 @@ local function Composer(): Node
 		end
 		up_clock:set(os.time())
 		ui.every(15000, function()
-			up_clock:set(os.time())
+			if ui.window.shown:peek() ~= false then
+				up_clock:set(os.time())
+			end
 		end)
 	end)
 	local branch_fixed_state = ui.computed(function(): ds.ComposerFixed?
@@ -1560,6 +1570,7 @@ local function Composer(): Node
 			account_group = accounts.account_group,
 			on_account = accounts.on_account,
 			on_accounts_open = accounts.on_accounts_open,
+			refresh_models = refresh_models,
 			-- What its context holds (the ring shows once a window is
 			-- reported, its card saying the numbers).
 			usage = function(): ds.ComposerUsage?
@@ -1589,6 +1600,7 @@ local function Composer(): Node
 			branch = branch,
 			branches = where.branches,
 			branches_empty = where.branches_empty,
+			branch_waiting = where.branch_waiting,
 			branch_fixed = branch_fixed,
 			-- Slate: the open chat's device and project pickable, another place
 			-- carrying on in a new chat there: its page opened at that place
@@ -1907,7 +1919,7 @@ local function Composer(): Node
 				return false
 			end
 			local combo = keys.combo("shell.focus_composer")
-			return combo ~= "" and shared.text:get() == "" and not draft_focused:get() and (at()) ~= nil
+			return combo ~= "" and shared.text:len() == 0 and not draft_focused:get() and (at()) ~= nil
 		end, ui.text {
 			function(): string
 				return `{ui.shortcut_text(keys.combo("shell.focus_composer"))} to focus`

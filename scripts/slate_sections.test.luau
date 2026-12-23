@@ -212,3 +212,49 @@ test("Slate sections keep the row gap after Working and before the profile", fun
 	expect(gap(ARCHIVED, SIDE .. " >> .account-profile")).to_be(2 + 6)
 	expect(app:error()).to_be(nil)
 end)
+
+test("Slate sections show a chat that needs you as that, whatever works under it", function()
+	local app = open()
+	local function with(status: string?)
+		local state = table.clone(app:state("sessions") :: any)
+		local chats = {}
+		for i, c in state.chats do
+			chats[i] = table.clone(c)
+			if c.id == "a1" then chats[i].status = status end
+		end
+		state.chats = chats
+		state.children = { a1 = { { id = "k9", title = "Look around", child_kind = "subagent", status = "working", device = "mac" } } }
+		app:set_state("sessions", state)
+		app:frames(45)
+	end
+	with(nil)
+	expect(app:tree(JOB)).to_contain("Working")
+	with("failed")
+	expect(app:tree(JOB)).never.to_contain("Working")
+	expect(app:tree(JOB)).to_contain("Failed")
+	with("done")
+	expect(app:tree(JOB)).to_contain("Working")
+	app:set_state("chat.asks", { a1 = "approval" })
+	app:frames(45)
+	expect(app:tree(JOB)).never.to_contain("Working")
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate sections show as many more as they say, the open chat among them", function()
+	local app = open()
+	local state = table.clone(app:state("sessions") :: any)
+	local chats = {}
+	for i = 1, 36 do
+		chats[i] = { id = `e{i}`, title = `Old chat {i}`, project = "atlas", device = "mac", updated = os.time() - 9 * 86400 - i * 60, created = os.time() - 10 * 86400, agent = "claude" }
+	end
+	state.chats, state.archived = chats, {}
+	app:set_state("sessions", state)
+	app:set_state("shell_selected", "e11")
+	app:frames(45)
+	local head = SIDE .. ' >> role:button "Earlier 36"'
+	click(app, head)
+	expect(app:has(SIDE .. ' >> role:button "Show 25 more"')).to_be(true)
+	click(app, SIDE .. ' >> role:button "Show 25 more"')
+	expect(app:tree(SIDE)).never.to_contain("Show 1 more")
+	expect(app:error()).to_be(nil)
+end)

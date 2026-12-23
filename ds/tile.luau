@@ -55,16 +55,22 @@ local function extra_art(props: Props): () -> artwork.Art?
 		if (read(props.src) or "") ~= "" or (read(props.emoji) or "") ~= "" then return nil end
 		return p
 	end
+	-- (Which checkout it is, on its own: its caller's `src` and `project` may
+	-- follow a whole list, and the search's wait would start again with it.)
+	local held: Project? = nil
+	local which = ui.computed(function(): string
+		held = local_project()
+		return if held then `{held.id}\0{held.path}` else ""
+	end)
 	ui.effect(function()
-		local p = local_project()
+		local p = if which:get() ~= "" then held else nil
 		if not p or artwork.searched(p) then return end
 		ui.after(250, function()
-			local now = local_project()
-			if now and now.id == p.id and now.path == p.path then artwork.fetch(now) end
+			artwork.fetch(p)
 		end)
 	end)
 	return function()
-		local p = local_project()
+		local p = if which:get() ~= "" then held else nil
 		return if p then artwork.get(p) else nil
 	end
 end

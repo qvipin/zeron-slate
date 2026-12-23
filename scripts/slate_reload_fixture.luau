@@ -12,7 +12,8 @@ local svg = {
 }
 projects.artwork = function(p, done)
 	local file = mode:peek()
-	local path = if file:find("png") then p.path .. "/public/icon.png" else nil
+	-- (`above`: the repository's, over the project's own folder.)
+	local path = if file:find("above") then "/work/public/icon.png" elseif file:find("png") then p.path .. "/public/icon.png" else nil
 	ui.after(0, function() done(path) end)
 end
 api.search = function(target, query)
@@ -22,13 +23,17 @@ api.search = function(target, query)
 end
 api.read = function(target, path)
 	if path == "public/icon.png" then return answer({checkout="checkout"}) end
+	if path == "/work/public/icon.png" then
+		if not target.chat or mode:peek() == "above_lost" then return { after = function(_, _ok, no) ui.after(0, function() no("no") end) end } end
+		return answer({checkout=""})
+	end
 	if mode:peek() == "slow" then
 		return {after = function(_,ok) pending = function() ok({text=svg.first}) end end}
 	end
 	return answer({text=svg[mode:peek()]})
 end
 api.image = function(target, path, checkout)
-	return answer({src = if mode:peek() == "png1" then "assets/slate/himalaya-night.jpg" else "./assets/slate/himalaya-night.jpg"})
+	return answer({src = if mode:peek():find("1") then "assets/slate/himalaya-night.jpg" else "./assets/slate/himalaya-night.jpg"})
 end
 ui.command {id="finish_old",title="Finish initial search",run=function() if pending then pending() end end}
 return root

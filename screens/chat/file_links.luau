@@ -39,7 +39,9 @@ function M.path_of(link: string): string?
 	return path
 end
 
-export type Resolved = { path: string, line: number?, column: number?, end_line: number?, outside: boolean? }
+-- (`chat`: another chat's folder, read as that chat's.)
+export type ProjectRoot = { id: string, device: string, path: string, name: string, chat: string? }
+export type Resolved = { project: ProjectRoot?, path: string, line: number?, column: number?, end_line: number?, outside: boolean? }
 
 local function decode(raw: string): string?
 	local bad = false
@@ -188,8 +190,8 @@ local function inside(path: string, root: string?): string?
 end
 
 function M.chip(target: string, root: string?): boolean
-	local r = M.resolve(target, root)
-	return r ~= nil and not r.outside
+	-- The same file chip works for both. The click handler checks the location.
+	return M.resolve(target, root) ~= nil
 end
 
 function M.resolve(target: string, root: string?): Resolved?
@@ -258,6 +260,47 @@ function M.resolve(target: string, root: string?): Resolved?
 		return nil
 	end
 	return { path = path, line = line, column = column, end_line = end_line }
+end
+
+-- A chat can run in a separate worktree. Absolute links into its registered
+-- project must read that checkout, even when the worktree has the same path.
+-- A file elsewhere opens from the project it's in, or the folder of another
+-- chat: the innermost that holds it, on the chat's own device.
+function M.for_session(target: string, session: any): Resolved?
+	local r = M.resolve(target, if session then session.cwd else nil)
+	if not r or not r.outside or not session or not session.device then
+		return r
+	end
+	local sessions = require("@account/sessions")
+	local best: string? = nil
+	local root: ProjectRoot? = nil
+	local own = false
+	for _, p in sessions.projects:peek() do
+		if p.device == session.device and not own then
+			local rel = inside(r.path, p.path)
+			own = rel ~= nil and p.id == session.project
+			if rel and (own or not best or #rel < #best) then
+				best, root = rel, { id = p.id, device = p.device, path = p.path, name = p.name }
+			end
+		end
+	end
+	if not own then
+		for _, c in sessions.now:peek().chats or {} do
+			if c.id ~= session.id and c.device == session.device and c.cwd then
+				local rel = inside(r.path, c.cwd) or scratch_relative(r.path, c.cwd)
+				if rel and (not best or #rel < #best) then
+					local path = string.sub(r.path, 1, #r.path - #rel - 1)
+					best, root = rel, { id = c.id, chat = c.id, device = c.device, path = path, name = file_name(path) }
+				end
+			end
+		end
+	end
+	if best and root then
+		r.path = best
+		r.outside = nil
+		r.project = root
+	end
+	return r
 end
 
 return M

@@ -456,9 +456,10 @@ local function project_row(_p: Row, _i: number, p: State<Row>): Node
 					local manual = (style and (style.symbol or style.letters)) or (icon and (icon.emoji or icon.image))
 					look.reload(target, function(result)
 						toast.show {
-							title = if result == "error" then "Couldn’t reload favicon" elseif result == "missing" then "No favicon found" else "Favicon refreshed",
-							body = if manual and result == "found" then "Choose Default to use it. Your custom icon is unchanged." else target.name,
-							tone = if result == "error" then "warning" else "neutral",
+							title = if result == "error" or result == "kept" then "Couldn’t reload favicon" elseif result == "missing" then "No favicon found" else "Favicon refreshed",
+							body = if result == "kept" then "Restart Zeron to update it."
+								elseif manual and result == "found" then "Choose Default to use it. Your custom icon is unchanged." else target.name,
+							tone = if result == "error" or result == "kept" then "warning" else "neutral",
 						}
 					end)
 				end,

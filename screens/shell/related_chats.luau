@@ -186,6 +186,7 @@ local function select_row(id: string, row: Child)
 	ui.after(0, function()
 		if route.current:peek().session ~= id or not parent(id) then return end
 		if row.reveal or key == "panel" then
+			require("@app/screens/panel/kept_tabs").restore(`chat:{id}`)
 			panel.activate(`chat:{id}`, nil)
 			view.set_files(true)
 			require("@app/screens/panel/home").reveal_related(id, row.reveal or "subagents")
@@ -310,7 +311,7 @@ local function content(id: string, open: State<boolean>): Node
 	}
 end
 
-function M.button(id: string, count: () -> number, hovered: State<boolean>, open: State<boolean>): Node
+function M.button(id: string, count: () -> number, hovered: State<boolean>, open: State<boolean>, dim: (() -> number)?): Node
 	return ui.show(function(): boolean
 		if count() > 0 or open:get() then return true end
 		return hovered:get() and (#sessions.children(id) > 0 or (loaded(id) and #lanes.subagents() > 0))
@@ -320,7 +321,7 @@ function M.button(id: string, count: () -> number, hovered: State<boolean>, open
 			placement = { side = "right", align = "start", offset = 44 },
 			w = 300, p = "$space.1",
 			anchor = ui.button {
-				label = LABEL, h = 18, px = "$space.1", shrink = 0,
+				label = LABEL, h = 18, px = "$space.1", shrink = 0, opacity = dim,
 				gap = "$space.1", items = "center", rounded = "$radius.md",
 				bg = function() return if open:get() then "$hover" else "#00000000" end,
 				hover = { bg = "$hover" }, focus = control.ring, color = "$text.secondary",

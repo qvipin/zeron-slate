@@ -44,7 +44,6 @@ local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
 local boundary = require("@app/screens/shell/boundary")
 local store = require("@app/screens/chat/store")
-local Dock = require("@app/screens/chat/dock")
 local api = require("@app/screens/panel/home_api")
 local Previews = require("@app/screens/panel/previews")
 -- Which finished lanes you've seen (their tabs in front).
@@ -181,10 +180,6 @@ export type Props = {
 	open_url: ((session: string, url: string) -> ())?,
 	showing: () -> boolean,
 	keys_on: (() -> boolean)?,
-	-- How far its top stands under the panel's (its tab strip): its block
-	-- lines up with a new chat's composer beside it, which stands by the
-	-- panel's whole height.
-	above: number?,
 }
 
 -- ---------------------------------------------------------------------------
@@ -1556,7 +1551,7 @@ local function lanes(props: Props, sid: string): Node
 				disabled = #waiting == 0,
 				on_select = function()
 					lanes_seen.mark_all(waiting)
-					resolution.action(sid, "review")
+					resolution.action(sid, "review", nil, waiting)
 				end,
 			},
 		}
@@ -1691,7 +1686,9 @@ local function lanes(props: Props, sid: string): Node
 			end, function(l: any): string
 				return locale.s("panel.browser.start.open_preview", { name = l.title })
 			end, function(l: any)
-				if props.open_url and l.url then
+				if l.url and require("@ds/links").outside_asked() then
+					require("@app/screens/panel/browser_api").open_externally(l.url)
+				elseif props.open_url and l.url then
 					props.open_url(sid, l.url)
 				end
 			end, port_menu, function(_l: any): string?
@@ -1818,12 +1815,12 @@ end
 
 -- Slate: what can open, as T3 Code's right panel offers it with nothing
 -- open (apps/web/src/components/RightPanelTabs.tsx, its surface launcher):
--- in the panel's middle, lifted by the top bar's height (`pb` of it), a
+-- in the panel's middle, a
 -- column no wider than 320 (`max-w-xs`) under a centred title (14, medium,
 -- the text's own ink, 12 over the rows); each row 32 tall, 10 in, 8 round,
 -- its icon (16) and its name (14) 10 apart, its key at its end, 2 between
 -- rows, a wash under the pointer only.
-local LAUNCHER_W, LAUNCHER_H, LAUNCHER_GAP, LAUNCHER_LIFT = 320, 32, 2, 38
+local LAUNCHER_W, LAUNCHER_H, LAUNCHER_GAP = 320, 32, 2
 local function launcher_button(id: string, icon: Icon.Name, label: any, key: string, run: () -> ()): Node
 	return ui.row {
 		id = id,
@@ -1960,27 +1957,10 @@ M.Page = ui.component(function(props: Props): Node
 		table.insert(parts, lanes(props, sid))
 	end
 
-	-- Where it stands: in the panel's middle, its rows no wider than a
-	-- list of rows is in ds (`zeron.form.list`: a row's icon, its words and
-	-- the key at its end), each row's whole width still its target; and level with a
-	-- new chat's composer, by the composer's own rule (screens/chat/dock:
-	-- a little over the middle of the room under the title bar, read over
-	-- the panel's whole height). What it's in is at least as tall as the
-	-- scroll's window (measured) and centres it, the lift as room under it,
-	-- never more than the room left: taller than the panel, it starts at the
-	-- top and scrolls, nothing pushed out of reach.
-	local view = ui.ref()
-	local block = ui.ref()
+	-- Center in the space below the tab strip. The column grows with its
+	-- content so an overflowing list still starts at the top and scrolls.
 	local room = ui.use_state(0)
-	-- (Its middle that far over the scroll's: the composer's offset from the
-	-- page's middle, less half the strip over it.)
-	local lift = (props.above or 0) / 2 - Dock.hero_offset()
-	local function under(): number
-		local spare = room:get() - (block.height or 0)
-		return ui.raw(math.clamp(2 * lift, 0, math.max(spare, 0)), "the composer's lift, as room under the block")
-	end
 	return ui.scroll {
-		ref = view,
 		id = "panel-empty",
 		role = "group",
 		label = locale.t("panel.home.label"),
@@ -2007,10 +1987,8 @@ M.Page = ui.component(function(props: Props): Node
 			end,
 			justify = "center",
 			items = "center",
-			pb = if sid then under else ui.raw(LAUNCHER_LIFT, "T3's pb-(--workspace-topbar-height)"),
 			ui.column {
 				id = "panel-home-block",
-				ref = block,
 				w_full = true,
 				max_w = if sid then ui.theme.get("zeron.form.list") :: number? else ui.raw(LAUNCHER_W, "T3's max-w-xs"),
 				px = if sid then "$space.4" else ui.raw(24, "T3's px-6"),

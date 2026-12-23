@@ -29,7 +29,8 @@ export type Context = {
 	cwd: () -> string?,
 	-- The transcript's link opener (a file's opens in the panel's file
 	-- viewer): what a row opens its file with. Without one, rows are lines.
-	open: ((target: string) -> ())?,
+	-- (`direct`: its own path was pressed, not a link's words.)
+	open: ((target: string, direct: boolean?) -> ())?,
 	-- Whether its rows' paths (from the page's chat's folder) are the
 	-- transcript's own: a side chat elsewhere opens none.
 	here: () -> boolean,
@@ -186,6 +187,36 @@ local function files_of(m: any, cwd: string?): { File }
 	return order
 end
 
+-- A long reply's files as last read, by its id: its card, scrolled away and
+-- back, doesn't have the host hand over the whole reply again. (Only their
+-- names, counts and references: none kept that carries a patch itself.)
+local MOST_READ = 64
+local READ: { [string]: { sign: string, files: { File } } } = {}
+local READ_ORDER: { string } = {}
+local function signed(m: any, cwd: string?): string
+	local parts = { cwd or "" }
+	for _, run in m.runs do
+		table.insert(parts, `{run.key}:{run.n}:{run.sum}`)
+	end
+	return table.concat(parts, "|")
+end
+local function keep_read(m: any, cwd: string?, files: { File })
+	for _, f in files do
+		for _, patch in f.patches or {} do
+			if patch.diff then
+				return
+			end
+		end
+	end
+	if not READ[m.id] then
+		table.insert(READ_ORDER, m.id)
+		if #READ_ORDER > MOST_READ then
+			READ[table.remove(READ_ORDER, 1) :: string] = nil
+		end
+	end
+	READ[m.id] = { sign = signed(m, cwd), files = files }
+end
+
 -- Its lines added and removed, Synara's DiffStatLabel: the whole numbers,
 -- tabular, in the diff's colours.
 local function stat(added: () -> number, removed: () -> number): Node
@@ -222,7 +253,7 @@ local function counted(f: File): boolean
 end
 
 -- What a transcript makes once for its replies' cards.
-function M.context(messages: State<{ any }>, session: State<string?>?, open: ((target: string) -> ())?, folder: (() -> string?)?): Context
+function M.context(messages: State<{ any }>, session: State<string?>?, open: ((target: string, direct: boolean?) -> ())?, folder: (() -> string?)?): Context
 	-- (The end alone: reading the whole list would copy every message.)
 	local latest = ui.computed(function(): string?
 		for i = messages:len(), 1, -1 do
@@ -369,31 +400,40 @@ local function review(ctx: Context, id: string, files: { File }, busy: State<boo
 	if not shown.cwd or shown.cwd == "" then recorded() else check("turn") end
 end
 
--- A path outside the chat's folder (any under it is from there by now):
--- the file viewer shows only the folder's files.
+-- A path outside the chat's folder (any under it is from there by now).
 local function absolute(path: string): boolean
 	return string.sub(path, 1, 1) == "/" or string.match(path, "^%a:/") ~= nil
 end
 
--- Offer a button only for a file the chat-relative link can open.
+-- Offer a button only for a file a link can open.
 local function unlinkable(path: string): boolean
-	local padded = "/" .. path .. "/"
+	local padded = (if path:sub(1, 1) == "/" then "" else "/") .. path .. "/"
 	return path == "" or path:sub(1, 2) == "~/" or path:find("[:%c]") ~= nil
 		or padded:find("//", 1, true) ~= nil or padded:find("/./", 1, true) ~= nil
 		or padded:find("/../", 1, true) ~= nil
 end
 
--- A path as a `zeron-file:` link (screens/chat/file_links' own encoding):
--- opened as it is, whatever its name (a Makefile, say).
-local function file_link(path: string): string
-	return "zeron-file:" .. (string.gsub(path, "[^%w%-%._~/]", function(c: string): string
+-- Whether a row opens its file. One of a side chat with a folder of its own
+-- (`here`) isn't from the page's folder: only its whole path says where it is.
+local function can_open(ctx: Context?, path: string): boolean
+	return ctx ~= nil and ctx.open ~= nil and not unlinkable(path) and path:find("[\\?]") == nil
+		and (absolute(path) or ctx.here())
+end
+
+-- A path as a link (screens/chat/file_links' own encoding): a
+-- `zeron-file:` one from the chat's folder, a `file:` one from the disk's
+-- root. Opened as it is, whatever its name (a Makefile, say).
+function M.link(path: string): string
+	return (if absolute(path) then "file://" else "zeron-file:") .. (string.gsub(path, "[^%w%-%._~/]", function(c: string): string
 		return string.format("%%%02X", string.byte(c))
 	end))
 end
 
 -- A file named alone, as found, by `<chat>|<message>|<name>`: a second
 -- press opens it without looking again.
+-- (The last few hundred.)
 local FOUND: { [string]: string } = {}
+local found_n = 0
 
 -- A row's file in the panel's file viewer, through the transcript's link
 -- opener. A file named by its name alone (Claude Code's and Codex's tools
@@ -441,6 +481,11 @@ local function resolve_file(id: string, path: string, exact: boolean?, open: (st
 			end
 		end
 		if best then
+			found_n += 1
+			if found_n > 256 then
+				table.clear(FOUND)
+				found_n = 1
+			end
 			FOUND[key] = best
 		end
 		open(best or path)
@@ -454,7 +499,7 @@ end
 local function open_file(ctx: Context, id: string, path: string, exact: boolean?)
 	local open = ctx.open
 	if open then
-		resolve_file(id, path, exact, function(resolved: string) open(file_link(resolved)) end)
+		resolve_file(id, path, exact, function(resolved: string) open(M.link(resolved), true) end)
 	end
 end
 
@@ -473,10 +518,8 @@ function M.Inspect(now: () -> any, reply: Reply?): Node
 		if type(name) ~= "string" or name == "" then return "", false end
 		return relative(name, if ctx then ctx.cwd() else nil)
 	end
-	local function can_open(): boolean
-		local p = path()
-		return ctx ~= nil and ctx.open ~= nil and ctx.here()
-			and not absolute(p) and not unlinkable(p)
+	local function openable(): boolean
+		return can_open(ctx, (path()))
 	end
 	local function can_review(): boolean
 		local t = now()
@@ -502,12 +545,12 @@ function M.Inspect(now: () -> any, reply: Reply?): Node
 				return #path() > 24 and not (t.stats and #t.stats > 0) and not t.call
 			end, ui.text { function() return (path()) end, literal = true, wrap = true, font = "$font.mono", text_size = "$font.size.sm", color = "$text.primary" }),
 			ui.text { info, literal = true, wrap = true, text_size = "$font.size.sm", color = "$text.secondary" },
-			ui.show(function(): boolean return can_open() or can_review() end, ui.row {
+			ui.show(function(): boolean return openable() or can_review() end, ui.row {
 				w_full = true, flex_wrap = true, gap = "$space.2", mt = "$space.1",
-				ui.show(can_open, Button {
+				ui.show(openable, Button {
 					if zh then "打开文件" else "Open file", tone = "secondary", size = "xs",
 					on_click = function()
-						if reply and ctx and can_open() then
+						if reply and ctx and openable() then
 							local name, exact = path()
 							open_file(ctx, reply.id, name, exact)
 						end
@@ -603,6 +646,20 @@ local function patch_view(patch: Patch, path: string): Node
 	end, { w_full = true })
 end
 
+-- A file edited over and over: its first patches are made as it opens, each
+-- of the rest only once it's scrolled to.
+local AT_ONCE = 4
+local function later(patch: Patch, path: string): Node
+	local seen = ui.use_state(false)
+	return ui.show(function(): boolean
+		return seen:get()
+	end, function(): Node
+		return patch_view(patch, path)
+	end, ui.div { w_full = true, h = 64, visible_margin = 300, on_visible = function(shows: boolean)
+		if shows then seen:set(true) end
+	end })
+end
+
 local function file_row(f: File, live: boolean, on_open: () -> (), expanded_initially: boolean?): Node
 	local name = base(f.path)
 	local folder = if #f.path > #name then string.sub(f.path, 1, #f.path - #name - 1) else ""
@@ -653,7 +710,9 @@ local function file_row(f: File, live: boolean, on_open: () -> (), expanded_init
 		},
 		if patches then ui.show(function() return expanded:get() end, function(): Node
 			local items: { any } = { w_full = true }
-			for _, patch in patches do table.insert(items, patch_view(patch, f.path)) end
+			for i, patch in patches do
+				table.insert(items, if i <= AT_ONCE then patch_view(patch, f.path) else later(patch, f.path))
+			end
 			return ui.column(items)
 		end) else nil,
 	}
@@ -661,15 +720,26 @@ end
 
 -- Keep only the message identity in panel state. Patch data belongs to the
 -- transcript and must never be resolved against a different checkout.
+-- (`open` is given a path from the chat's folder, or a whole one.)
 function M.Review(data: any, open: (string) -> ()): Node
 	local messages = ui.shared("chat.messages", {} :: { any })
 	local zh = ui.locale.current == "zh-Hans"
+	local at: number? = nil
 	local function reply(): any
 		local s = SHOWN:get()
 		if not s or s.id ~= data.session or s.device ~= data.device or s.cwd ~= data.cwd then return nil end
-		for i = messages:len(), 1, -1 do
-			local m = messages:at(i)
-			if m.id == data.message then return m end
+		-- (Where it was last: the messages after it aren't gone through again
+		-- with each word of a reply being written.)
+		local n = messages:len()
+		local m = if at and at <= n then messages:at(at) else nil
+		if m and m.id == data.message then return m end
+		at = nil
+		for i = n, 1, -1 do
+			m = messages:at(i)
+			if m.id == data.message then
+				at = i
+				return m
+			end
 		end
 		return nil
 	end
@@ -687,7 +757,7 @@ function M.Review(data: any, open: (string) -> ()): Node
 				f.patches = { { id = data.message .. ":" .. f.path, comparison = compare } }
 				f.path, f.exact = compare.path, true
 			end
-			local live = not absolute(f.path) and not unlinkable(f.path)
+			local live = not unlinkable(f.path)
 			table.insert(rows, file_row(f, live, function()
 				if live and reply() then resolve_file(data.message, f.path, f.exact, open) end
 			end, first and f.patches ~= nil))
@@ -712,12 +782,26 @@ end
 -- it edited no file.
 function M.Card(m: any, now: () -> any, ctx: Context?): Node
 	local id = m.id
+	local fresh = true
 	local files = ui.computed(function(): { File }
 		local n = now()
 		if n.streaming then
 			return {}
 		end
-		return files_of(n, if ctx then ctx.cwd() else nil)
+		local cwd = if ctx then ctx.cwd() else nil
+		if n.runs == nil then
+			return files_of(n, cwd)
+		end
+		-- (As it's made, what was read before stands; a change since it was
+		-- made is always read.)
+		local was = if fresh then READ[n.id] else nil
+		fresh = false
+		if was and was.sign == signed(n, cwd) then
+			return was.files
+		end
+		local list = files_of(n, cwd)
+		keep_read(n, cwd, list)
+		return list
 	end)
 	local function is_latest(): boolean
 		return ctx ~= nil and ctx.here() and ctx.session ~= nil and ctx.session:get() ~= nil and ctx.latest() == id and git_available()
@@ -847,13 +931,13 @@ function M.Card(m: any, now: () -> any, ctx: Context?): Node
 				class = "edited-files-rows",
 				w_full = true,
 				rule(),
-				-- (Pressable only where its paths are the transcript's own:
-				-- built again as that changes.)
+				-- (Pressable where it can be opened from: built again as that
+				-- changes.)
 				ui.presence(function(): string
-					return if ctx ~= nil and ctx.open ~= nil and ctx.here() then "live" else "still"
-				end, function(kind: string): Node
+					return if ctx ~= nil and ctx.here() then "here" else "away"
+				end, function(_kind: string): Node
 					return ui.each(shown, function(f: File): Node
-						local live = kind == "live" and not absolute(f.path) and not unlinkable(f.path)
+						local live = can_open(ctx, f.path)
 						return file_row(f, live, function()
 							if ctx then
 								open_file(ctx, id, f.path, f.exact)

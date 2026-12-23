@@ -132,6 +132,7 @@ ui.effect(function()
 	local now = sessions.now:get()
 	if now.state ~= "ready" then return end
 	local next_sleeping: { [string]: Sleep } = {}
+	local wakes: { string } = {}
 	for _, c in now.chats do
 		if not c.sleep_until then continue end
 		local id = c.id
@@ -150,10 +151,7 @@ ui.effect(function()
 			local reply = settled and c.turn_fresh ~= false and (finished or (sleep.working and c.status == "done"))
 			if sleep.sent or reply then
 				sleep.sent = nil
-				local finished_sleep = sleep
-				ui.after(0, function()
-					if sleeping[id] == finished_sleep and not requested[id] then M.wake(id) end
-				end)
+				table.insert(wakes, id)
 			end
 			sleep.turn = c.turn or sleep.turn
 			sleep.working = busy
@@ -161,6 +159,12 @@ ui.effect(function()
 		next_sleeping[id] = sleep
 	end
 	sleeping = next_sleeping
+	-- (Now, not a frame on: this effect running again by then, for whatever
+	-- else the account said, would take the wait with it and the chat would
+	-- sleep on.)
+	for _, id in wakes do
+		if not requested[id] then M.wake(id) end
+	end
 end)
 
 function M.wakes_in(until_at: number): string

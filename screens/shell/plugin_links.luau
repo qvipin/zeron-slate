@@ -211,9 +211,7 @@ local function read(id: string, track: boolean): Record
 end
 
 local function save(id: string, row: Record)
-	local all = table.clone(linked:peek())
-	all[id] = row
-	linked:set(all)
+	linked:set_key(id, row)
 end
 
 local function find(list: { Pull }, url: string): number?
@@ -532,13 +530,16 @@ local function search<Q, R>(
 	local pending = ui.use_state(false)
 	local generation = 0
 	local last: string? = nil
+	-- (Its wait goes with the effect's run: an edit that asks for the same
+	-- thing (a space after it) while it waits starts the wait again.)
+	local waiting = false
 	ui.effect(function()
 		local query, session, project = read()
 		local key = if query then `{session or ""}|{project or ""}|{identify(query)}` else nil
-		if key == last then
+		if key == last and not waiting then
 			return
 		end
-		last = key
+		last, waiting = key, false
 		generation += 1
 		local mine = generation
 		result:set(nil)
@@ -546,10 +547,12 @@ local function search<Q, R>(
 		if not query then
 			return
 		end
+		waiting = true
 		ui.after(180, function()
 			if mine ~= generation then
 				return
 			end
+			waiting = false
 			resolve(query, session, project, function(found: R?)
 				if mine == generation then
 					pending:set(false)
@@ -575,40 +578,174 @@ function M.search_number(read: () -> (NumberQuery?, string?, string?)): () -> (M
 	return search(read, function(q: NumberQuery): string return `{q.repo}#{q.number}` end, lookup_number)
 end
 
+-- Many pull requests in one question: each `gh` is a program of its own, so
+-- a sidebar's worth of links asked one by one is a sidebar's worth of them.
+-- Answers by each one's link (`key`); nil, none came back at all.
+local FIELDS = "number title url state isDraft headRefName baseRefName"
+function M.fetch_many(prs: { Pull }, done: ({ [string]: any }?) -> ())
+	local heads, parts, variables = {}, {}, {}
+	for i, pr in prs do
+		local user, name = repository(pr):match("^([%w%-]+)/([%w%._%-]+)$")
+		if user then
+			table.insert(heads, `$o{i}: String!, $r{i}: String!, $n{i}: Int!`)
+			table.insert(parts, `p{i}: repository(owner: $o{i}, name: $r{i}) \{ pullRequest(number: $n{i}) \{ {FIELDS} } }`)
+			variables[`o{i}`], variables[`r{i}`], variables[`n{i}`] = user, name, pr.number
+		end
+	end
+	if #parts == 0 then
+		done({})
+		return
+	end
+	local ok, request = pcall(ui.call, "plugin.github-slate.run", {
+		program = "gh",
+		args = { "api", "graphql", "--hostname", "github.com", "--input", "-" },
+		stdin = ui.json.encode({ query = `query SlatePulls({table.concat(heads, ", ")}) \{ {table.concat(parts, " ")} }`, variables = variables }),
+		timeout = 20,
+	})
+	if not ok or not request then
+		done(nil)
+		return
+	end
+	request:after(function(result: any)
+		-- (One repository out of reach and `gh` says it failed, the others'
+		-- answers beside it.)
+		local decoded, response = pcall(ui.json.decode, if type(result) == "table" and type(result.stdout) == "string" then result.stdout else "")
+		local data = if decoded and type(response) == "table" then response.data else nil
+		if type(data) ~= "table" then
+			done(nil)
+			return
+		end
+		local out: { [string]: any } = {}
+		for i, pr in prs do
+			local found = data[`p{i}`]
+			found = if type(found) == "table" then found.pullRequest else nil
+			if type(found) == "table" and found.number == pr.number and type(found.url) == "string" then
+				-- (A repository renamed since answers under its new name: the
+				-- same pull request still.)
+				local d = table.clone(found)
+				if M.pull_request(d.url) then
+					d.url = pr.url
+				end
+				out[key(pr)] = d
+			end
+		end
+		done(out)
+	end, function() done(nil) end)
+end
+
+local EVERY, LONGEST, AT_ONCE, ONE_BY_ONE = 300, 3600, 20, 3
 local checked: { [string]: number } = {}
 local pending: { [string]: number } = {}
+-- (When each was last asked for on purpose, by `ui.now`; and how many times
+-- running one hasn't been readable: asked for less and less.)
+local forced: { [string]: number } = {}
+local missed: { [string]: number } = {}
+local function due(k: string): boolean
+	return os.time() - (checked[k] or 0) >= math.min(LONGEST, EVERY * 2 ^ (missed[k] or 0))
+end
+
+type Question = { id: string, pr: Pull, version: number, force: boolean }
+local function answer(q: Question, d: any)
+	local id, pr = q.id, q.pr
+	local k = identity(id, pr)
+	if pending[k] == q.version then
+		pending[k] = nil
+	end
+	if revision[k] ~= q.version then
+		return
+	end
+	local found = summary(pr, d)
+	missed[k] = if found then nil else math.min(4, (missed[k] or 0) + 1)
+	local row = read(id, false)
+	local at = find(row.items, pr.url)
+	if not found or not at then
+		return
+	end
+	local old = row.items[at]
+	if old.title == found.title and old.state == found.state and old.head == found.head and old.base == found.base then
+		return
+	end
+	found.order, found.source = old.order, old.source
+	found.changed = if old.state == found.state then old.changed else stamp()
+	local items = table.clone(row.items)
+	items[at] = found
+	save(id, { items = items, hidden = row.hidden })
+end
+
+local questions: { Question } = {}
+local function ask()
+	local all = questions
+	questions = {}
+	-- (Zeron's own GitHub plugin takes one at a time, on the chat's device; so
+	-- does Slate's where `gh` here has no answer.)
+	local function singly(list: { Question })
+		for i, q in list do
+			if i > ONE_BY_ONE and not q.force then
+				answer(q, nil)
+			else
+				M.fetch(q.pr, q.id, nil, function(d: any)
+					answer(q, d)
+				end, q.force)
+			end
+		end
+	end
+	if owner(true) ~= "github-slate" then
+		singly(all)
+		return
+	end
+	while #all > 0 do
+		-- (One question for a pull request two chats link.)
+		local part: { Question } = {}
+		local prs: { Pull } = {}
+		local asked: { [string]: boolean } = {}
+		local rest: { Question } = {}
+		for _, q in all do
+			local k = key(q.pr)
+			if asked[k] or #prs < AT_ONCE then
+				if not asked[k] then
+					asked[k] = true
+					table.insert(prs, q.pr)
+				end
+				table.insert(part, q)
+			else
+				table.insert(rest, q)
+			end
+		end
+		all = rest
+		M.fetch_many(prs, function(found: { [string]: any }?)
+			local left: { Question } = {}
+			for _, q in part do
+				local d = if found then found[key(q.pr)] else nil
+				if d then
+					answer(q, d)
+				else
+					table.insert(left, q)
+				end
+			end
+			singly(left)
+		end)
+	end
+end
+
 local function update(id: string, pr: Pull, force: boolean)
 	local k = identity(id, pr)
-	local now = os.time()
-	if not force and (pending[k] or now - (checked[k] or 0) < 300) then
+	-- (Both the sidebar and the chat's own page say a turn has ended: one
+	-- question for the two.)
+	if force and pending[k] and ui.now() - (forced[k] or 0) < 2000 then
+		return
+	elseif not force and not due(k) then
 		return
 	end
 	invalidate(id, pr)
 	local version = revision[k]
-	pending[k], checked[k] = version, now
-	M.fetch(pr, id, nil, function(d: any)
-		if pending[k] == version then
-			pending[k] = nil
-		end
-		if revision[k] ~= version then
-			return
-		end
-		local found = summary(pr, d)
-		local row = read(id, false)
-		local at = find(row.items, pr.url)
-		if not found or not at then
-			return
-		end
-		local old = row.items[at]
-		if old.title == found.title and old.state == found.state and old.head == found.head and old.base == found.base then
-			return
-		end
-		found.order, found.source = old.order, old.source
-		found.changed = if old.state == found.state then old.changed else stamp()
-		local items = table.clone(row.items)
-		items[at] = found
-		save(id, { items = items, hidden = row.hidden })
-	end, force)
+	pending[k], checked[k] = version, os.time()
+	if force then
+		forced[k] = ui.now()
+	end
+	if #questions == 0 then
+		ui.after(0, ask)
+	end
+	table.insert(questions, { id = id, pr = pr, version = version, force = force })
 end
 
 function M.refresh(id: string, force: boolean?)
@@ -697,6 +834,12 @@ function M.open(id: string, wanted: Pull?, expected_host: string?)
 	if not pr then
 		return
 	end
+	-- ⌘ held: on GitHub, the chat in view left where it is.
+	local Links = require("@ds/links")
+	if Links.outside_asked() then
+		Links.outside(pr.url)
+		return
+	end
 	local route = require("@app/screens/shell/route")
 	local host = panel_host(id)
 	if not host or (expected_host and expected_host ~= host) then return end
@@ -730,18 +873,39 @@ end
 -- the branch summaries already watched by the GitHub plugin. Do not attach
 -- a historical branch PR just because the sidebar mounted.
 function M.follow(sessions: any)
-	local prior: { [string]: any } = {}
+	type Last = { running: boolean, branch: string?, open: string?, saw: { any } }
+	local prior: { [string]: Last } = {}
 	local function sync()
 		local all = sessions:get()
 		if all.state ~= "ready" then
 			return
 		end
-		local next_state = {}
+		local watched: { any } = {}
+		for i, plugin in PLUGINS do
+			watched[i] = watches[plugin]:get() or {}
+		end
+		local next_state: { [string]: Last } = {}
+		-- (Only a chat whose turn, branch or watched pull request is another
+		-- is looked into.)
+		local changed: { any } = {}
 		expected = {}
 		for _, chat in all.chats do
-			expected[chat.id] = chat.source_branch or chat.branch
+			local id = chat.id
+			local name = chat.source_branch or chat.branch
+			expected[id] = name
+			local running = chat.status == "working" or chat.status == "waiting" or chat.status == "connecting"
+			local last = prior[id]
+			local same = last ~= nil and last.running == running and last.branch == name
+			for i, watch in watched do
+				same = same and (last :: Last).saw[i] == watch[id]
+			end
+			if same then
+				next_state[id] = last
+			else
+				table.insert(changed, chat)
+			end
 		end
-		for _, chat in all.chats do
+		for _, chat in changed do
 			local id = chat.id
 			local b = branch(id)
 			local running = chat.status == "working" or chat.status == "waiting" or chat.status == "connecting"
@@ -749,7 +913,11 @@ function M.follow(sessions: any)
 			local name = expected[id]
 			local fresh = b and active(b) and b.head and b.head == name
 			local current = if fresh and b then key(b) else nil
-			next_state[id] = { running = running, branch = name, open = current }
+			local saw = {}
+			for i, watch in watched do
+				saw[i] = watch[id]
+			end
+			next_state[id] = { running = running, branch = name, open = current, saw = saw }
 			if last then
 				local ended = last.running and not running
 				local row = read(id, false)
@@ -765,24 +933,28 @@ function M.follow(sessions: any)
 		prior = next_state
 	end
 	ui.effect(sync)
-	-- Limit background work even with a large collection of old chats.
+	-- Look again at the open ones now and then, those longest unasked first,
+	-- while there's a window to show them in.
 	ui.every(60000, function()
 		local now = sessions:peek()
-		if now.state ~= "ready" then
+		if now.state ~= "ready" or ui.window.shown:peek() == false then
 			return
 		end
-		local budget = 3
+		local list: { { id: string, pr: Pull, at: number } } = {}
+		local rows = linked:peek()
 		for _, chat in now.chats do
-			for _, pr in read(chat.id, false).items do
-				local k = identity(chat.id, pr)
-				if active(pr) and not pending[k] and os.time() - (checked[k] or 0) >= 300 then
-					update(chat.id, pr, false)
-					budget -= 1
-					if budget == 0 then
-						return
+			if rows[chat.id] then
+				for _, pr in read(chat.id, false).items do
+					local k = identity(chat.id, pr)
+					if active(pr) and due(k) then
+						table.insert(list, { id = chat.id, pr = pr, at = checked[k] or 0 })
 					end
 				end
 			end
+		end
+		table.sort(list, function(a, b) return a.at < b.at end)
+		for i = 1, math.min(#list, if owner(true) == "github-slate" then AT_ONCE else ONE_BY_ONE) do
+			update(list[i].id, list[i].pr, false)
 		end
 	end)
 end

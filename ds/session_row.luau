@@ -77,6 +77,8 @@ export type Session = {
 	device: string?,
 	branch: string?,
 	subagents: number?,
+	-- Slate: how many subagents work under it (`subagents_of`).
+	at_work: number?,
 	pr: { number: number, state: string?, title: string? }?,
 	-- Slate: its turn's start, where the row knows it itself (a native
 	-- subagent's, from its transcript: unix seconds), for its clock.
@@ -232,6 +234,19 @@ end
 -- and nothing is kept for a chat no longer there.
 local work_began: { [string]: number } = {}
 local turn_from: { [string]: number } = {}
+-- (The account's list, once it's there: a `require` as a row draws looks on
+-- the disk each time, loaded or not.)
+local account: any = nil
+local function account_now(): any
+	if account == nil then
+		local ok, sessions = pcall(require, "@account/sessions")
+		if not ok then
+			return nil
+		end
+		account = sessions
+	end
+	return account.now
+end
 -- (The open chat's, meanwhile, as its transcript's working line counts
 -- it: its streaming reply's turn, or its newest message's while it waits
 -- on its reply.)
@@ -244,8 +259,9 @@ local function open_turn(id: string): number?
 	if not s or s.id ~= id then
 		return nil
 	end
-	local list = store.messages:peek()
-	local m = list[#list] :: any
+	-- (Its newest message alone: the whole transcript isn't read for it.)
+	local n = store.messages:len()
+	local m = (if n > 0 then store.messages:at(n) else nil) :: any
 	if not m then
 		return nil
 	elseif m.role == "assistant" and m.streaming then
@@ -260,14 +276,13 @@ end
 -- subagents at work (working, waiting or asking). Side chats aren't
 -- subagents: they don't count (the shell's `subagents` adds its working
 -- side chats; this is read in its place). One pass over the account's
--- chats and children, kept until the account's list is another (kept by
--- hand: a computed made as the module loads didn't follow the app's
--- account); a chat the account doesn't list keeps the count it was handed.
+-- chats and children, kept until the account's list is another. The shell
+-- puts each row's on the row (`at_work`), so a row follows its own count
+-- and not the whole account; a chat the account doesn't list keeps the
+-- count it was handed.
 local counted_from: any = nil
 local counted: { [string]: number } = {}
-local function at_work_under(): { [string]: number }
-	local ok, sessions = pcall(require, "@account/sessions")
-	local now = if ok then (sessions.now:get() :: any) else nil
+function M.at_work(now: any): { [string]: number }
 	if now == counted_from then
 		return counted
 	end
@@ -287,11 +302,25 @@ local function at_work_under(): { [string]: number }
 	return out
 end
 function M.subagents_of(c: any): number
-	local n = at_work_under()[c.id]
+	if c.at_work ~= nil then
+		return c.at_work
+	end
+	local now = account_now()
+	local n = M.at_work(if now then now:get() else nil)[c.id]
 	if n ~= nil then
 		return n
 	end
 	return c.subagents or c.running_subagents or 0
+end
+-- Slate: the state a row shows: its own, but its turn done with subagents
+-- still at work, still at work (T3's activity runs on while its background
+-- work does). One that needs you, or failed, says so whatever runs under it.
+local HOLDS: { [string]: boolean } = { input = true, approval = true, failed = true, working = true }
+function M.shows(c: any): string?
+	if not HOLDS[c.status or ""] and M.subagents_of(c) > 0 then
+		return "working"
+	end
+	return c.status
 end
 -- Slate: whether its turn's clock still runs: at work, asking, or its
 -- turn done with subagents still at work (T3's activity runs on while its
@@ -300,9 +329,35 @@ local function busy(c: any): boolean
 	return c.status == "working" or c.status == "input"
 		or M.subagents_of(c) > 0
 end
+-- (Each chat's turn's start off the account, read again only once its list
+-- is another.)
+local turns_of: any = nil
+local function turns(): { [string]: number }
+	local state = account_now()
+	local now = if state then state:peek() else nil
+	if now == turns_of then
+		return turn_from
+	end
+	turns_of = now
+	table.clear(turn_from)
+	local function note(c: any, at: any)
+		if type(at) == "number" and (c.status == "working" or c.status == "input") then
+			turn_from[c.id] = at
+		end
+	end
+	for _, c in (if now then now.chats else nil) or {} do
+		note(c, c.working_since)
+	end
+	for _, kids in (if now then now.children else nil) or {} do
+		for _, c in kids do
+			note(c, c.working_since or c.since)
+		end
+	end
+	return turn_from
+end
 local function began(c: Session): number
 	local now = os.time()
-	local from = turn_from[c.id] or c.turn_start or open_turn(c.id)
+	local from = turns()[c.id] or c.turn_start or open_turn(c.id)
 	if type(from) == "number" then
 		local at = math.min(from, now)
 		-- (Kept, so the clock runs on from it once the turn's start is gone:
@@ -322,72 +377,41 @@ local function began(c: Session): number
 	end
 	return at
 end
--- Slate: stamp listed working chats, and read each working chat's turn
--- start off the account. Keep a hidden chat's stamp while the account still
--- has it working.
+-- Slate: stamp listed working chats, and let go the stamp of one whose turn
+-- is over. Keep a hidden chat's while the account still has it working.
 function M.settle(by_id: { [string]: Session })
-	local all = by_id
-	local ok, sessions = pcall(require, "@account/sessions")
-	local now = if ok then (sessions.now:peek() :: any) else nil
-	table.clear(turn_from)
-	if now then
-		local function note(c: any, at: any)
-			if type(at) == "number" and (c.status == "working" or c.status == "input") then
-				turn_from[c.id] = at
+	local state = account_now()
+	local now = if state then state:get() :: any else nil
+	-- (A stamp the account knows nothing of (a native subagent's row's) is
+	-- kept, its row letting it go as its turn ends (`standing`); without an
+	-- account, the list's own rows say. Asking keeps its turn's stamp: an
+	-- approval doesn't start it again.)
+	if next(work_began) ~= nil then
+		local function look(c: any)
+			if work_began[c.id] ~= nil and not busy(c) then
+				work_began[c.id] = nil
 			end
 		end
-		for _, c in now.chats or {} do
-			note(c, c.working_since)
-		end
-		for _, kids in now.children or {} do
-			for _, c in kids do
-				note(c, c.working_since or c.since)
-			end
-		end
-		if next(work_began) ~= nil then
-			all = {}
+		if now then
 			for _, c in now.chats or {} do
-				if work_began[c.id] ~= nil then
-					all[c.id] = c
-				end
+				look(c)
 			end
-			-- Slate: and its child chats', as their own records.
 			for _, kids in now.children or {} do
 				for _, c in kids do
-					if work_began[c.id] ~= nil then
-						all[c.id] = c
-					end
+					look(c)
 				end
 			end
-		end
-	end
-	-- Slate: the account's chats and children only are its to let go: a
-	-- stamp it knows nothing of (a native subagent's row's) is kept, its row
-	-- letting it go as its turn ends (`standing`).
-	local owned: { [string]: boolean }? = nil
-	if now then
-		owned = {}
-		for _, c in now.chats or {} do
-			owned[c.id] = true
-		end
-		for _, kids in now.children or {} do
-			for _, c in kids do
-				owned[c.id] = true
+		else
+			for id in work_began do
+				local c = by_id[id]
+				if not c or not busy(c) then
+					work_began[id] = nil
+				end
 			end
-		end
-	end
-	-- (Asking keeps its turn's stamp: an approval doesn't start it again.)
-	for id in work_began do
-		local c = all[id]
-		if owned and not owned[id] then
-			continue
-		end
-		if not c or not busy(c) then
-			work_began[id] = nil
 		end
 	end
 	for _, c in by_id do
-		if c.status == "working" or busy(c) then
+		if busy(c) then
 			began(c)
 		end
 	end
@@ -395,23 +419,26 @@ end
 -- One tick for every clock showing (a second, on the wall's), so they all
 -- turn over in the same frame; it runs only while one shows. (Its timer is
 -- the effect's run's: the run that turns it off, or the next, stops it.)
--- zgx's timers wait their period after each run, so it looks four times a
--- second, and moves only as the wall's second does: never a second missed.
+-- Each look waits for the wall's next second, so there's one a second and
+-- never a second missed; none while the window is hidden or covered.
 local clock_tick = ui.state("slate_session_row_clock", os.time())
 local clocks_shown = 0
 local clock_on = ui.state("slate_session_row_clock_on", false)
+local clock_run = 0
 ui.effect(function()
-	if not clock_on:get() then
+	clock_run += 1
+	if not clock_on:get() or ui.window.shown:get() == false then
 		return
 	end
+	local run = clock_run
 	local function look()
-		local now = os.time()
-		if clock_tick:peek() ~= now then
-			clock_tick:set(now)
+		if run ~= clock_run then
+			return
 		end
+		clock_tick:set(os.time())
+		ui.after(1000 - ui.now() % 1000 + 5, look)
 	end
 	look()
-	ui.every(250, look)
 end)
 -- T3's clock's words: seconds under a minute, minutes under an hour, then
 -- hours and minutes.
@@ -471,12 +498,7 @@ function M.standing(cur: () -> Session, ink: string?, glyph_y: number?, size: st
 		if not busy(c) then
 			work_began[c.id] = nil
 		end
-		-- (Slate: its turn done with subagents still at work, still at work:
-		-- its glyph and clock run on, as T3's activity does.)
-		if c.status ~= "input" and c.status ~= "working" and M.subagents_of(c) > 0 then
-			return "working"
-		end
-		return c.status or "time"
+		return M.shows(c) or "time"
 	end, function(kind: string): Node
 		if kind == "time" then
 			return M.hint(function(): string
@@ -529,6 +551,9 @@ export type CornerProps = {
 	-- working, how long this turn has run after its glyph (T3's).
 	size: string?,
 	clock: boolean?,
+	-- Slate: how far what's at rest stands back (a card at work's), its
+	-- action and its jump's keys as they are.
+	opacity: (() -> number)?,
 }
 
 -- The corner as a row wears it: its state (or time) at rest; under the
@@ -562,6 +587,7 @@ function M.Corner(props: CornerProps): Node
 				return (action ~= nil and hovered:get()) or jump() ~= nil
 			end,
 			pointer_events = "none",
+			opacity = props.opacity,
 			M.standing(props.cur, props.ink, props.glyph_y, props.size, props.clock),
 		},
 		ui.show(

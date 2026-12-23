@@ -288,18 +288,21 @@ end
 
 -- Slate: a command past 32 KB (a long heredoc) isn't parsed: it shows as it
 -- is, and its line is cut early. What's parsed is remembered by its words,
--- a few hundred at most, as a row reads it many times while it streams.
+-- a few hundred at most, and a megabyte's worth, as a row reads it many
+-- times while it streams.
 local PARSE_MOST = 32 * 1024
 local LINE_MOST = 1024
 local REMEMBERED_MOST = 512
+local REMEMBERED_BYTES = 1024 * 1024
 local function remembered(): (t: { [string]: string }, k: string, value: string) -> ()
-	local n = 0
+	local n, bytes = 0, 0
 	return function(t: { [string]: string }, k: string, value: string)
 		if t[k] == nil then
 			n += 1
-			if n > REMEMBERED_MOST then
+			bytes += #k + #value
+			if n > REMEMBERED_MOST or bytes > REMEMBERED_BYTES then
 				table.clear(t)
-				n = 1
+				n, bytes = 1, #k + #value
 			end
 		end
 		t[k] = value
@@ -639,9 +642,11 @@ local function tool_inspector(now: () -> Tool, detail: State<Tool>): Node
 				return not args:get() and not ToolDetail.has(t :: any) and not (t.pictures and #t.pictures > 0)
 			end, ui.text {
 				function(): string
-					if now().failed then return if zh then "调用失败，未保存输出。" else "Call failed. No output was saved." end
+					-- (Its name is all the transcript has: Zeron leaves the rest
+					-- out of it, though the agent's own log may have it.)
+					if now().failed then return if zh then "调用失败。Zeron 不在聊天中保留其详细信息。" else "Call failed. Zeron keeps its details out of the chat." end
 					if now().live then return if zh then "正在运行…" else "Running…" end
-					return if zh then "未保存参数和输出。" else "Arguments and output weren’t saved."
+					return if zh then "Zeron 不在聊天中保留此调用的详细信息。" else "Zeron keeps this call’s details out of the chat."
 				end,
 				wrap = true, text_size = "$font.size.sm", color = "$text.secondary",
 			}),

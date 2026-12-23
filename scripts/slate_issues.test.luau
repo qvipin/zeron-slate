@@ -191,3 +191,27 @@ test("Slate issues share PR header and section alignment while Code stays on PRs
 	end
 	expect(measure("default","issue")).to_equal(measure("pr","pr"))
 end)
+
+test("Slate pull request and issue pages come back on the page they were left on, for each chat",function()
+	for _, page in {{variant="default", bar="#github-issue-tabs", tab="Timeline", id="#github-issue-activity"},{variant="pr", bar="#github-pr-tabs", tab="Code", id="#github-pr-code"}} do
+		local app=open()
+		app:set_state("issue_variant",page.variant)
+		local function visit(chat)
+			app:command("issue_leave")
+			app:frames(20)
+			app:set_state("issue_chat",chat)
+			app:command("issue_choose")
+			app:frames(45)
+		end
+		visit("chat:a1")
+		expect(app:has(page.id)).to_be(false)
+		app:click(`{page.bar} >> "{page.tab}"`)
+		app:frames(30)
+		expect(app:has(page.id)).to_be(true)
+		visit("chat:a2")
+		expect(app:has(page.id)).to_be(false)
+		visit("chat:a1")
+		expect(app:has(page.id)).to_be(true)
+		expect(app:error()).to_be_nil()
+	end
+end)

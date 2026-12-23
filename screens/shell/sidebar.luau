@@ -18,9 +18,11 @@ local boundary = require("@app/screens/shell/boundary")
 local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
+local take_keyboard = require("@ds/take_keyboard")
 local activity = require("@app/screens/shell/activity")
 local Pulls = require("@app/screens/shell/plugin_links")
 local Related = require("@app/screens/shell/related_chats")
+local keep_awake = require("@app/screens/shell/keep_awake")
 Pulls.follow(sessions.now)
 
 export type Props = {
@@ -276,9 +278,12 @@ ui.effect(function()
 	end
 end)
 
+-- (The rows of the last build and of this one: a chat gone from the list
+-- goes from here with it.)
+local last_rows: { [string]: { [string]: any } } = {}
 local made_rows: { [string]: { [string]: any } } = {}
 local function kept(row: { [string]: any }): { [string]: any }
-	local was = made_rows[row.id]
+	local was = last_rows[row.id]
 	if was then
 		local same = true
 		for k, v in row do
@@ -296,6 +301,7 @@ local function kept(row: { [string]: any }): { [string]: any }
 			end
 		end
 		if same then
+			made_rows[row.id] = was
 			return was
 		end
 	end
@@ -433,6 +439,8 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			group.unused = true
 		end
 	end
+	last_rows, made_rows = made_rows, {}
+	local at_work = ds_session_row.at_work(now)
 	for _, c in now.chats do
 		if just and not (just_group and c.project and by[c.project] == just_group) then
 			continue
@@ -466,6 +474,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
 			branch = c.branch,
 			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
+			at_work = at_work[c.id] or 0,
 		}) :: any)
 	end
 	-- (Slate: scoped to a project, the list is that project's alone: the
@@ -1350,10 +1359,12 @@ local function menu_of(wanted: { string }): { any }?
 		end
 	end
 	local pinned = all_in(ids, shared.places:peek().pinned)
+	local rename_key = require("@app/screens/shell/keys").combo("shell.rename_chat")
 	local all: { any } = {
 		one ~= nil and {
 			label = locale.s("common.rename"),
 			icon = "pen",
+			shortcut = if rename_key ~= "" then rename_key else nil,
 			on_select = function()
 				M.rename(ids[1])
 			end,
@@ -1729,6 +1740,20 @@ local function rename_dialog(): Node
 			sessions.rename(id, string.sub(title, 1, 200))
 		end
 	end
+	-- (Slate: its name has the keyboard each time it opens; once it has, Tab
+	-- goes on from it.)
+	local field = ui.ref()
+	local has = false
+	ui.effect(function()
+		if rename_open:get() then
+			has = false
+			take_keyboard(function(): any
+				return field:peek()
+			end, function(): boolean
+				return rename_open:peek() and not has
+			end)
+		end
+	end)
 	return ds.Dialog {
 		open = rename_open,
 		title = ui.t("shell.sidebar.session.rename_title") :: any,
@@ -1736,7 +1761,9 @@ local function rename_dialog(): Node
 		confirm = { label = ui.t("common.rename") :: any, on_click = done },
 		ds.TextField { value = new_title, label = ui.t("shell.sidebar.session.name"), placeholder = function(): string
 			return locale.s("shell.sidebar.session.name_placeholder")
-		end, select_on_focus = true, w_full = true },
+		end, select_on_focus = true, w_full = true, input_ref = field, on_focus_change = function(on: boolean)
+			has = has or on
+		end },
 	}
 end
 
@@ -1816,6 +1843,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 			return groups:get().list
 		end :: any,
 		activity = activity.on,
+		awake = keep_awake,
 		on_activity_settings = function()
 			route.settings("activity")
 		end,
@@ -1913,8 +1941,12 @@ function M.rename(id: string)
 		renaming_row:set(id)
 		return
 	end
+	M.ask_name(id)
+end
+-- (Slate: in a box of its own, whether or not its row is in sight: ⌘⇧R.)
+function M.ask_name(id: string)
 	local c = chat(id)
-	if c then
+	if c and not rename_open:peek() then
 		new_title:set(c.title)
 		renaming:set(id)
 		rename_open:set(true)

@@ -36,7 +36,7 @@
 --                                 panel (a file tab's tree or editor, a
 --                                 terminal), closes its active tab, asking
 --                                 first as a click on × does: true; else false
---   Panel.open_file(session, path, project?, at?)  a file mentioned in a chat or the
+--   Panel.open_file(session, path, project?, at?, root?)  a file mentioned in a chat or the
 --                                 composer, opened in the session's panel:
 --                                 its tab if open already (never twice)
 --   Panel.open_url(session, url)   a web link from a chat, in a browser tab
@@ -78,6 +78,17 @@ do
 	end)
 	if ok then
 		shell_view = found
+	end
+end
+
+-- The shell's shortcuts, the same way (what "+" says its key is).
+local shell_keys: any = nil
+do
+	local ok, found = pcall(function()
+		return (require :: any)("@app/screens/shell/keys")
+	end)
+	if ok then
+		shell_keys = found
 	end
 end
 
@@ -195,6 +206,15 @@ local close_gen: { [string]: number } = {}
 local finish_hold: ((k: string) -> ())? = nil
 local held_id: ((k: string) -> string?)? = nil
 local shown_key: (() -> string?)? = nil
+-- Slate: before a chat's tabs are read or changed, any closing one let go, and
+-- those kept from the last launch back (screens/panel/kept_tabs).
+local kept = require("@app/screens/panel/kept_tabs")
+local function ready(k: string)
+	kept.restore(k)
+	if finish_hold then
+		finish_hold(k)
+	end
+end
 local is_shown: (() -> boolean)? = nil
 
 local function active_tab(k: string): Tab?
@@ -330,9 +350,7 @@ local function toggle_kind(kind: state.Kind): boolean
 	if kind == "files" and k == state.NO_PROJECT then
 		return false
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
+	ready(k)
 	local active = active_tab(k)
 	if panel_open() and active and active.kind == kind then
 		if is_shown == nil or is_shown() then
@@ -392,9 +410,7 @@ function M.show_terminal(): boolean
 	if not k then
 		return false
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
+	ready(k)
 	state.open(k, "terminal")
 	set_panel(true)
 	return true
@@ -406,6 +422,35 @@ end
 
 function M.toggle_terminal(): boolean
 	return toggle_kind("terminal")
+end
+
+-- Slate, ⌘T: a new tab whatever the panel shows, opening it if it's closed.
+-- Its empty page, as "+" does; but another browser tab from a browser tab, and
+-- another terminal from one with the keyboard (Synara's ⌘T there). Whether it
+-- shows the empty page, which hears its letters once no field has the keyboard.
+function M.new_tab(): boolean
+	local route = shell_route()
+	if route and route.current and route.current:peek().name == "settings" then
+		return false
+	end
+	local k = route_key() or (if shown_key then shown_key() else nil)
+	if not k then
+		return false
+	end
+	local typing = terminal_focused(k)
+	ready(k)
+	local open = panel_open() and (is_shown == nil or is_shown())
+	local tab = if open then active_tab(k) else nil
+	if tab and tab.kind == "browser" then
+		state.open(k, "browser")
+	elseif tab and tab.kind == "terminal" and typing then
+		state.open(k, "terminal")
+	else
+		state.activate(k, nil)
+	end
+	set_panel(true)
+	focus_in = k
+	return state.of(k).active == nil
 end
 
 local function visible_key(): string?
@@ -427,9 +472,7 @@ function M.step_tab(by: number): boolean
 	if n == 0 then
 		return false
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
+	ready(k)
 	local active = state.of(k).active
 	local at = 0
 	for i, t in tabs do
@@ -505,6 +548,25 @@ function M.address_in_browser(): boolean
 	return Browser.focus_address(tab)
 end
 
+-- The app's ⌘⇧R, in a browser tab with the keyboard: its page loaded again:
+-- true; else false, and the shell renames the chat.
+function M.reload_in_browser(): boolean
+	local k = visible_key()
+	local tab = if k then active_tab(k) else nil
+	if not tab or tab.kind ~= "browser" or not Browser or not Browser.page_has_keyboard then
+		return false
+	end
+	if focus_in ~= k and not Browser.page_has_keyboard(tab) then
+		return false
+	end
+	local web = require("@app/screens/panel/browser_api").web(`panel-browser-{tab.id}`)
+	local url = web.url
+	if type(url) == "string" and url ~= "" and url ~= "about:blank" then
+		web:reload()
+	end
+	return true
+end
+
 function M.focus_in_lane(): boolean
 	local k = visible_key()
 	if not k or not Lanes or focus_in ~= k then
@@ -566,13 +628,35 @@ local CONTROL = ds.island.metrics().control
 local read = control.value :: (v: any) -> any
 local base_name = require("@app/screens/files/paths").base_name
 
--- A tab's title and whether it has unsaved changes (tracked).
--- The file tab of session `key` showing `path` (but `except`), if any: no
--- file is open twice in a chat's panel. (A tab not shown yet shows the file
--- it was made with.)
-function M.tab_with_file(key: string, path: string, except: string?): string?
+-- File tabs normally follow the chat. An explicit project-root link keeps
+-- its own checkout through tab switches and subsequent navigation.
+-- (`chat`: a side chat's own checkout, where it isn't the chat's: read as
+-- that chat's folder.)
+type ProjectRoot = { id: string, device: string, path: string, name: string, chat: string? }
+local function file_project(tab: Tab): ProjectRoot?
+	return if tab.data then tab.data.file_project else nil
+end
+
+local function same_root(tab: Tab, root: ProjectRoot?): boolean
+	local other = file_project(tab)
+	if not other or not root then return other == root end
+	return other.id == root.id and other.device == root.device and other.path == root.path and other.chat == root.chat
+end
+
+local function new_file_tab(key: string, path: string, root: ProjectRoot?): string
+	if not root then return state.open(key, "files", { path = path }) end
+	local id = ""
+	ui.batch(function()
+		id = state.open(key, "files", { path = path })
+		local tabs = state.sessions:peek()[key].tabs
+		state.sessions:set_key({ key, "tabs", #tabs, "data" }, { file_project = root })
+	end)
+	return id
+end
+
+function M.tab_with_file(key: string, path: string, except: string?, root: ProjectRoot?): string?
 	for _, t in state.of(key).tabs do
-		if t.kind == "files" and t.id ~= except then
+		if t.kind == "files" and t.id ~= except and same_root(t, root) then
 			local shown = Files.tab_file(t.id)
 			if (shown or t.path) == path then
 				return t.id
@@ -586,26 +670,24 @@ end
 -- composer's): its tab if it's open already; else the file tab showing, by
 -- its rules (a clean file replaced, one with unsaved edits kept and this one
 -- in a tab of its own); else a new file tab. The panel opens for the session
--- showing. `path` is relative to the session's folder, as the tree's are.
-function M.open_file(session: any, path: string, project: any?, at: any?)
+-- showing. Paths are relative to the session folder unless a project root is supplied.
+function M.open_file(session: any, path: string, project: any?, at: any?, root: ProjectRoot?)
 	local k = state.key(session, project)
 	if not k then
 		return
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
-	local other = M.tab_with_file(k, path)
+	ready(k)
+	local other = M.tab_with_file(k, path, nil, root)
 	local active = active_tab(k)
 	local shown: string
 	if other then
 		state.activate(k, other)
 		shown = other
-	elseif active and active.kind == "files" and Files.show_in_tab(active.id, path) then
+	elseif active and active.kind == "files" and same_root(active, root) and Files.show_in_tab(active.id, path) then
 		-- (Its own rules decide: see screens/files.)
 		shown = active.id
 	else
-		shown = state.open(k, "files", { path = path })
+		shown = new_file_tab(k, path, root)
 	end
 	-- At a line (`path:12`): its editor goes there once it shows (a number,
 	-- or `{ line, column?, end_line? }`).
@@ -627,9 +709,7 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	if not k then
 		return false
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
+	ready(k)
 	local found: string? = nil
 	if url then
 		for _, t in state.of(k).tabs do
@@ -662,9 +742,7 @@ function M.open_plugin_tab(session: any, tab: { [string]: any }, draft: boolean?
 	if not k then
 		return
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
+	ready(k)
 	-- The one already there: by `data.key` when the plugin gives one (a
 	-- commit, whose subject two may share), else by its title.
 	local key = if type(tab.data) == "table" then tab.data.key else nil
@@ -733,9 +811,7 @@ function M.open_lane_tab(session: string, lane: { kind: string, id: string, titl
 	if not k then
 		return
 	end
-	if finish_hold then
-		finish_hold(k)
-	end
+	ready(k)
 	local found: string? = nil
 	for _, t in state.of(k).tabs do
 		if t.kind == lane.kind and t.chat == lane.id then
@@ -754,6 +830,7 @@ end
 if lanes_card then
 	lanes_card.opener = M.open_lane_tab
 end
+kept.start(lanes_card)
 
 -- What a tab's menu has after Close and its kin: a side chat's, the
 -- sidebar's menu for its chat (rename, copy, archive, delete), once it's
@@ -783,6 +860,7 @@ local function title_of(tab: Tab): (string, boolean)
 	end
 	if tab.kind == "files" then
 		local path, dirty = Files.tab_file(tab.id)
+		path = path or kept.path(tab.id)
 		return if path then base_name(path) else ui.t("panel.tab.files"):get(), dirty
 	end
 	-- (A run action's: its name, as the shipping app titles it.)
@@ -832,6 +910,13 @@ M.Panel = ui.component(function(props: Props): Node
 			return k
 		end
 		return if not route or (route.chat and route.chat:get().name == "home") then state.NO_PROJECT else nil
+	end)
+	-- (Slate: this chat's tabs from the last launch, before anything reads them.)
+	ui.effect(function()
+		local k = key:get()
+		if k then
+			kept.restore(k)
+		end
 	end)
 	-- The last tab closed, closing the panel with it: still shown, its
 	-- chip and its view, until the panel has eased shut (or opens again,
@@ -1070,6 +1155,12 @@ M.Panel = ui.component(function(props: Props): Node
 			local t = title_of(tab)
 			return t
 		end
+		local function file_hint(): string
+			local root = file_project(tab)
+			local source = if root then FilePaths.target_of(root, nil) else FilePaths.target_of(project, session)
+			local path = Files.tab_file(id) or tab.path or ""
+			return if source and source.root then `{source.root}/{path}` else path
+		end
 		local function pr_hint(): string
 			local repo = url:match("^https://github%.com/([^/]+/[^/]+)/") or ""
 			local ref = repo .. (short or "")
@@ -1232,7 +1323,9 @@ M.Panel = ui.component(function(props: Props): Node
 					else { panel = id },
 				role = "tab",
 				label = title,
-				tooltip = if pr then pr_hint() elseif lane then ui.text { title, literal = true, text_size = "$font.size.sm" } else nil,
+				tooltip = if pr then pr_hint()
+					elseif tab.kind == "files" then ui.text { file_hint, literal = true, text_size = "$font.size.sm" }
+					elseif lane then ui.text { title, literal = true, text_size = "$font.size.sm" } else nil,
 				selected = is_active,
 				h = CHIP_H,
 				shrink = 0,
@@ -1295,7 +1388,8 @@ M.Panel = ui.component(function(props: Props): Node
 					if tab.kind == "files" then
 						local path = Files.tab_file(id) or tab.path
 						if path then
-							local target = FilePaths.target_of(project, session)
+							local root = file_project(tab)
+							local target = if root then FilePaths.target_of(root, nil) else FilePaths.target_of(project, session)
 							payload.paths = { path }
 							payload.root = if target then target.root else nil
 						end
@@ -1443,8 +1537,9 @@ M.Panel = ui.component(function(props: Props): Node
 		if not a or view <= 0 then
 			return
 		end
+		chips_mounted:get()
 		for _, t in list do
-			local r = chip_ref(t.id)
+			local r = chip_refs[t.id]
 			if not r or (r.width or 0) <= 0 then
 				return
 			end
@@ -1464,7 +1559,7 @@ M.Panel = ui.component(function(props: Props): Node
 		-- (The tabs' own gap, the strip's hair.)
 		local gap = (ui.theme.get("zeron.space.hair") :: number?) or 2
 		for i, t in list do
-			local r = chip_ref(t.id)
+			local r = chip_refs[t.id]
 			local w = if r then r.width or 0 else 0
 			if t.id ~= a then
 				left += w + gap
@@ -1488,6 +1583,12 @@ M.Panel = ui.component(function(props: Props): Node
 	local function new_tab_button(): Node
 		return IconButton {
 			label = ui.t("panel.strip.new_tab"),
+			-- (Its key after it, as a tab's ✕ says ⌘W.)
+			tooltip = function(): string
+				local name = ui.t("panel.strip.new_tab"):get()
+				local combo = if shell_keys then shell_keys.combo("shell.new_tab") else ""
+				return if combo ~= "" then `{name}  {ui.shortcut_text(combo)}` else name
+			end,
 			tooltip_side = "bottom",
 			size = "sm",
 			tone = "quiet",
@@ -1703,7 +1804,19 @@ M.Panel = ui.component(function(props: Props): Node
 			return Lanes.Tab { tab = tab }
 		end
 		if tab.kind == "plugin" and tab.plugin == "slate" and tab.plugin_kind == "slate-edits" then
-			return require("@ds/edited_files").Review(tab.data, function(path: string)
+			local Edited = require("@ds/edited_files")
+			return Edited.Review(tab.data, function(path: string)
+				-- (A whole path: a file outside the chat's folder.)
+				if string.sub(path, 1, 1) == "/" then
+					local s = require("@app/screens/chat/store").session:peek()
+					local r = require("@app/screens/chat/file_links").for_session(Edited.link(path), s)
+					if r and r.outside then
+						require("@app/screens/chat/external_file").open(s, r.path)
+					elseif r then
+						M.open_file(tab.data.session, r.path, nil, nil, r.project)
+					end
+					return
+				end
 				M.open_file(tab.data.session, path)
 			end)
 		end
@@ -1716,7 +1829,8 @@ M.Panel = ui.component(function(props: Props): Node
 			return ui.column {
 				grow = 1,
 				w_full = true,
-				provide = { tab = { kind = tab.plugin_kind, title = tab.title, data = tab.data } },
+				-- (Slate: `place`, whose panel: what a page is on is kept for each.)
+				provide = { tab = { kind = tab.plugin_kind, title = tab.title, data = tab.data, place = k } },
 				ui.column {
 					class = `plugin-tab plugin-{plugin}`,
 					grow = if issue then 0 else 1,
@@ -1758,9 +1872,12 @@ M.Panel = ui.component(function(props: Props): Node
 			}
 		end
 		if tab.kind == "files" then
+			local root = file_project(tab)
 			return Files.Tab {
-				project = project,
-				session = session,
+				project = root or project,
+				session = if not root then session
+					elseif root.chat then { id = root.chat, device = root.device, cwd = root.path }
+					else nil,
 				view = tab.id,
 				initial = tab.path,
 				-- (Said with the code: Tab indents there.)
@@ -1772,7 +1889,7 @@ M.Panel = ui.component(function(props: Props): Node
 					if h and h.id == tab.id then
 						return true
 					end
-					local other = M.tab_with_file(k, path, tab.id)
+					local other = M.tab_with_file(k, path, tab.id, root)
 					if other then
 						state.activate(k, other)
 						return true
@@ -1786,11 +1903,11 @@ M.Panel = ui.component(function(props: Props): Node
 					if h and h.id == tab.id then
 						return
 					end
-					local other = M.tab_with_file(k, path, if h then h.id else nil)
+					local other = M.tab_with_file(k, path, if h then h.id else nil, root)
 					if other then
 						state.activate(k, other)
 					else
-						state.open(k, "files", { path = path })
+						new_file_tab(k, path, root)
 					end
 				end,
 			}
@@ -1851,12 +1968,16 @@ M.Panel = ui.component(function(props: Props): Node
 			return "none"
 		end
 		local a = active()
-		if a then
+		-- (Slate: one kept from the last launch is built as the panel opens.)
+		if a and not (kept.asleep(a) and closed()) then
 			-- Slate: a plugin's tab given a new `data.opened` (open_plugin_tab,
 			-- above) is built again, so its plugin reads what it was asked
 			-- even while it's the tab showing.
 			local t = state.find(k, a)
-			local opened = if t and t.kind == "plugin" and type(t.data) == "table" then t.data.opened else nil
+			-- (And a pull request asked for from another of the chat's side
+			-- chats, `data.session`: what its page does is for that one.)
+			local data = if t and t.kind == "plugin" and type(t.data) == "table" then t.data else nil
+			local opened = if data then data.opened or (if t and t.plugin_kind == "github-pr" then data.session else nil) else nil
 			return if opened ~= nil then `{k}\0{a}\0{opened}` else `{k}\0{a}`
 		end
 		-- The home (no tab) is made only while the panel shows: shut, each
@@ -1888,6 +2009,7 @@ M.Panel = ui.component(function(props: Props): Node
 		if not tab then
 			return empty_page(k, showing)
 		end
+		kept.wake(tab.id)
 		local ok, built = pcall(body, k, tab)
 		if ok then
 			return built
