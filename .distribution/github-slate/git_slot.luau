@@ -47,9 +47,12 @@ return function(zeron: any, watch: any)
 		end
 		local pr = watch.pr(session)
 		local panel = zeron.context("panel")
-		local function open_pr()
+		local function open_pr(e: any?)
 			local now = pr()
-			if now and panel then
+			-- (⌘ held, or Ctrl elsewhere: on GitHub, in the default browser.)
+			if now and e and e.cmd then
+				zeron.open_url(now.url)
+			elseif now and panel then
 				panel.open_tab {
 					kind = "github-pr",
 					title = if now.title and now.title ~= "" then now.title else `#{now.number}`,

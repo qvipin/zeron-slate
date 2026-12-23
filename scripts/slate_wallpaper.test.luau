@@ -56,3 +56,43 @@ test("Slate wallpapers preserve a custom image and its framing",function()
 	expect(app:state("shell_wallpaper")).to_be("image")
 	expect(app:state("shell_wallpaper_image").x).to_be(0.3)
 end)
+
+test("Slate wallpapers stay ready through a long chat, there on a new chat's first frame", function()
+	local app = start()
+	expect(app:has("#slate-wall-coast")).to_be(true)
+	app:click('#shell-sidebar >> role:button "Fix the build"')
+	app:frames(1500)
+	expect(app:has("#slate-wall-coast")).to_be(true)
+	app:command("shell.new_chat")
+	app:frames(1)
+	expect(app:has("#slate-wall-coast")).to_be(true)
+	expect(app:error()).to_be_nil()
+end)
+
+-- Zeron throws a picture away that nothing in the window shows, once the
+-- window is still. (That itself no test sees: it's the renderer's.)
+test("Slate keeps the wallpaper's picture in reach in a chat and in Settings, a point of it at the window's edge", function()
+	local app = start()
+	local kept = "#slate-kept-wallpaper"
+	local function place(): string
+		return string.match(app:tree(kept), "(%-?%d+,%-?%d+ %d+x%d+)") or ""
+	end
+	local w, h = string.match(app:tree("#shell"), "%-?%d+,%-?%d+ (%d+)x(%d+)")
+	local at = `{(tonumber(w) :: number) - 1},0 {w}x{h}`
+	expect(place()).to_be(at)
+	app:click('#shell-sidebar >> role:button "Fix the build"')
+	app:frames(30)
+	expect(place()).to_be(at)
+	app:command("shell.settings")
+	app:frames(30)
+	expect(app:has("#shell-settings")).to_be(true)
+	expect(place()).to_be(at)
+	expect(string.find(app:tree(kept), "hidden", 1, true)).to_be_nil()
+	app:key("Escape")
+	app:frames(30)
+	choose(app, "None")
+	expect(app:has(kept)).to_be(false)
+	choose(app, "Himalaya")
+	expect(place()).to_be(at)
+	expect(app:error()).to_be_nil()
+end)

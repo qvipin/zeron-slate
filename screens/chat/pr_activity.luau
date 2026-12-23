@@ -89,9 +89,14 @@ end
 local shells = { sh = true, bash = true, zsh = true, dash = true, ksh = true }
 local changes = { merge = true, close = true, reopen = true, ready = true, edit = true }
 
+-- (`gh` as a word: most commands with those letters are paths and names.)
+local function runs_gh(command: string): boolean
+	return command:find("%f[%w]gh%f[%W]") ~= nil
+end
+
 function M.events(input: string, output: string): ({ Candidate }, boolean)
 	local created, refresh = {}, false
-	if #input > 65536 or (not input:find("gh", 1, true) and not input:find("push", 1, true)) then
+	if #input > 65536 or not runs_gh(input) then
 		return created, refresh
 	end
 	local parts = commands(input)
@@ -106,9 +111,6 @@ function M.events(input: string, output: string): ({ Candidate }, boolean)
 	for _, words in parts do
 		local name, i = program(words)
 		local first, second = words[i + 1], words[i + 2]
-		if name == "git" and table.find(words, "push") then
-			refresh = true
-		end
 		if name == "gh" and first == "pr" and second == "create" and not table.find(words, "--dry-run") then
 			count += 1
 		else
@@ -148,7 +150,9 @@ function M.events(input: string, output: string): ({ Candidate }, boolean)
 	return created, refresh
 end
 
-local function received(id: string, command: string, output: string): boolean
+-- What a command's output did: whether a pull request's state may have
+-- changed, and whether it made one.
+local function received(id: string, command: string, output: string): (boolean, boolean)
 	local created, refresh = M.events(command, output)
 	for _, pr in created do
 		local Pulls = require("@app/screens/shell/plugin_links")
@@ -157,13 +161,13 @@ local function received(id: string, command: string, output: string): boolean
 			Pulls.resolve(id, canonical, false)
 		end
 	end
-	return refresh
+	return refresh, #created > 0
 end
 
-local function inspect(id: string, tool: any): boolean
+local function inspect(id: string, tool: any): (boolean, boolean)
 	local command = tool.copy_command or tool.call_raw or tool.call or tool.target or ""
-	if not command:find("gh", 1, true) and not command:find("push", 1, true) then
-		return false
+	if not runs_gh(command) then
+		return false, false
 	end
 	if tool.output_ref and not tool.output and command:find("pr%s+create") then
 		local ok, request = pcall(ui.call, "chat.tool_blob", { ref = tool.output_ref })
@@ -174,9 +178,30 @@ local function inspect(id: string, tool: any): boolean
 				end
 			end, function() end)
 		end
+		return (received(id, command, "")), true
 	end
 	return received(id, command, tool.output or "")
 end
+
+-- The settled replies already read, by their ids: coming back to a chat
+-- doesn't read its commands again. (Not one that made a pull request, whose
+-- lookup may have failed: it's asked for again.)
+local KEEP = 512
+local read_before: { [string]: boolean } = {}
+local read_order: { string } = {}
+local function remember(message: string)
+	if read_before[message] then
+		return
+	end
+	read_before[message] = true
+	table.insert(read_order, message)
+	if #read_order > KEEP then
+		read_before[table.remove(read_order, 1) :: string] = nil
+	end
+end
+
+-- How many of a chat's newest messages are looked at as it opens.
+local RECENT = 12
 
 -- Bind separately to the main transcript and each mounted lane. Keep the
 -- observed id with the command: navigating while GitHub replies cannot move
@@ -184,22 +209,41 @@ end
 function M.observe(session: () -> any, messages: any)
 	local Pulls = require("@app/screens/shell/plugin_links")
 	local previous, running, loaded = nil, false, 0
-	local seen, read_runs = {}, {}
-	local function scan(id: string, message: string, tools: { any }?, streaming: boolean): boolean
+	-- What's been read here: each message's tools by id, how far down its
+	-- list they're all done with, and its runs.
+	type Seen = { tools: { [string]: boolean }, upto: number, last: string?, runs: { [string]: boolean }, made: boolean, failed: boolean }
+	local seen: { [string]: Seen } = {}
+	local function scan(id: string, was: Seen, tools: { any }?, streaming: boolean, whole: boolean): boolean
 		local changed = false
-		for _, tool in tools or {} do
-			if tool.kind ~= "exec" or tool.verb ~= "Ran" or not tool.id or tool.live or tool.failed then
-				continue
+		if not tools then
+			return false
+		end
+		-- (A reply at work gains a tool at a time: those done with before
+		-- aren't looked at again.)
+		local from = 1
+		local at = if whole and was.upto > 0 then tools[was.upto] else nil
+		if at and at.id == was.last then
+			from = was.upto + 1
+		end
+		local settled = true
+		for i = from, #tools do
+			local tool = tools[i]
+			local command = tool.kind == "exec" and tool.verb == "Ran" and tool.id ~= nil
+			if command and not tool.failed and not was.tools[tool.id] and (tool.exit_code == nil or tool.exit_code == 0) then
+				if tool.live or (streaming and tool.exit_code == nil and (not tool.output or tool.output == "") and not tool.output_ref) then
+					settled = false
+					continue
+				end
+				was.tools[tool.id] = true
+				local again, made = inspect(id, tool)
+				changed = again or changed
+				was.made = made or was.made
+			elseif tool.live then
+				settled = false
 			end
-			local key = `{message}:{tool.id}`
-			if seen[key] or (tool.exit_code ~= nil and tool.exit_code ~= 0) then
-				continue
+			if settled and whole and tool.id then
+				was.upto, was.last = i, tool.id
 			end
-			if streaming and tool.exit_code == nil and (not tool.output or tool.output == "") and not tool.output_ref then
-				continue
-			end
-			seen[key] = true
-			changed = inspect(id, tool) or changed
 		end
 		return changed
 	end
@@ -212,46 +256,59 @@ function M.observe(session: () -> any, messages: any)
 		local id, n = s.id, messages:len()
 		local opened = previous ~= id
 		if opened then
-			seen, read_runs, loaded = {}, {}, 0
+			seen, loaded = {}, 0
 		end
 		local ended = not opened and running and not s.running
 		previous, running = id, s.running == true
 		local changed = false
-		local start = if loaded == 0 then math.max(1, n - 11) else math.max(1, math.min(loaded, n) - 1)
+		-- (Its history comes in after its newest messages, before them: the
+		-- newest few are all that's looked at either way.)
+		local caught_up = opened or n - loaded > 2
+		local start = math.max(1, n - RECENT + 1, if caught_up then 1 else math.min(loaded, n) - 1)
 		loaded = n
 		for i = start, n do
 			local msg = messages:at(i)
-			if not msg or msg.role ~= "assistant" then
+			if not msg or msg.role ~= "assistant" or (caught_up and read_before[msg.id]) then
 				continue
 			end
+			local streaming = msg.streaming == true
+			local was = seen[msg.id]
+			if not was then
+				was = { tools = {}, upto = 0, last = nil, runs = {}, made = false, failed = false }
+				seen[msg.id] = was
+			end
 			if msg.tools and #msg.tools > 0 then
-				changed = scan(id, msg.id, msg.tools, msg.streaming == true) or changed
+				changed = scan(id, was, msg.tools, streaming, true) or changed
 			else
 				-- Zeron pages long settled replies, leaving tool rows in runs.
 				for _, run in msg.runs or {} do
-					local k = `{msg.id}:{run.key}`
-					if not read_runs[k] then
-						read_runs[k] = true
+					if not was.runs[run.key] then
+						was.runs[run.key] = true
 						local ok, blocks = pcall(ui.call_sync, "chat.reply_run", { id = msg.id, key = run.key })
 						if ok and type(blocks) == "table" then
 							for _, block in blocks do
-								changed = scan(id, msg.id, block.tools, false) or changed
+								changed = scan(id, was, block.tools, false, false) or changed
 							end
+						else
+							was.failed = true
 						end
 					end
 				end
 				for _, block in msg.blocks or {} do
-					changed = scan(id, msg.id, block.tools, msg.streaming == true) or changed
+					changed = scan(id, was, block.tools, streaming, false) or changed
 				end
+			end
+			if not streaming and not was.made and not was.failed then
+				remember(msg.id)
 			end
 		end
 		if opened or ended or changed then
-			Pulls.refresh(id, ended or (changed and not opened))
+			Pulls.refresh(id, ended or (changed and not caught_up))
 		end
 	end)
 	local stop = ui.every(60000, function()
 		local s = session()
-		if s and s.state == "ready" then
+		if s and s.state == "ready" and ui.window.shown:peek() ~= false then
 			Pulls.refresh(s.id)
 		end
 	end)

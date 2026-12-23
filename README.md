@@ -8,7 +8,7 @@ New chats open on **Black Sand** by default. In **Settings → Appearance → Ne
 
 ## Install
 
-Open Zeron 0.3.33 first. On macOS or Linux with Python 3.8+ and the Zeron CLI, run
+Open Zeron 0.3.39 first. On macOS or Linux with Python 3.8+ and the Zeron CLI, run
 
 ```sh
 curl -fsSL https://github.com/qvipin/zeron-slate/releases/latest/download/install.sh | sh
@@ -16,11 +16,11 @@ curl -fsSL https://github.com/qvipin/zeron-slate/releases/latest/download/instal
 
 The [standalone script](https://github.com/qvipin/zeron-slate/releases/latest/download/install.sh) asks Zeron to fetch the latest signed template and GitHub (Slate) plugin. It skips existing and pending installs. For a preview, replace `| sh` with `| sh -s -- --check`. To install one component, use `| sh -s -- --only slate` or `| sh -s -- --only github-slate`.
 
-Review the requests in Zeron and select **Keep** on the Slate preview. In **Settings → Plugins**, turn off the built-in GitHub plugin before enabling **GitHub (Slate)**. Zeron 0.3.33 runs plugins as trusted code. Check the publisher before enabling a plugin. GitHub (Slate) uses the network, clipboard, `gh` and `git`.
+Review the requests in Zeron and select **Keep** on the Slate preview. In **Settings → Plugins**, turn off the built-in GitHub plugin before enabling **GitHub (Slate)**. Zeron 0.3.39 runs plugins as trusted code. Check the publisher before enabling a plugin. GitHub (Slate) uses the network, clipboard, `gh` and `git`.
 
 **[Download the ZIP](https://github.com/qvipin/zeron-slate/releases/latest/download/Slate-Installer.zip)** for Windows or offline setup. Extract the folder, open Zeron and run `Install Slate.cmd` on Windows, `Install Slate.command` on macOS or `python3 install.py` on Linux.
 
-With GitHub (Slate) 0.2.4, open **Issues** in the sidebar to search, filter, and read GitHub discussions. Select a project to look up an exact issue number like `#42`. Across repositories, Open and Closed show issues involving you. **Work on issue** opens an unsent draft with the issue link in the matching project, or without a project if there’s no matching checkout. Finish an existing new chat draft first. Issue actions are read-only on GitHub.
+With GitHub (Slate), open **Issues** in the sidebar to search, filter, and read GitHub discussions. Select a project to look up an exact issue number like `#42`. Across repositories, Open and Closed show issues involving you. **Work on issue** opens an unsent draft with the issue link in the matching project, or without a project if there’s no matching checkout. Finish an existing new chat draft first. Issue actions are read-only on GitHub.
 
 **Manual install** works without Python. In **Settings → Templates → Install**, paste this repository's link or select [slate.zeron-template](https://github.com/qvipin/zeron-slate/releases/latest/download/slate.zeron-template). For the optional GitHub plugin, use **Settings → Plugins → Install** with [github-slate.zeron-plugin](https://github.com/qvipin/zeron-slate/releases/latest/download/github-slate.zeron-plugin).
 
@@ -37,6 +37,18 @@ Click a filename to open its current contents. Click the chevron beside the line
 The summary lists five files at first. Choose **Show more** for the rest. If a tool reports only a filename or counts, the row still appears without a diff control. Some Codex changes spanning multiple files or hunks have no recorded patch.
 
 On macOS, **Settings → Appearance → Heavier text** changes text weight immediately. Slate uses the system font and starts with thin text. Press **⌘L** to focus the composer. When the browser page has keyboard focus, the shortcut selects its address bar.
+
+## Keys and links
+
+- **⌘⇧R** (Ctrl+Shift+R elsewhere) renames the chat in view. The name is ready to type over. When a browser tab has keyboard focus, the same keys reload its page. **⌘T** opens a new tab in the panel, whatever it shows. Change either in **Settings → Shortcuts**.
+- Hold **⌘** (Ctrl elsewhere) and click a web link, pull request or local preview to open it in your default browser. A plain click still opens it in Zeron.
+- Click a file link outside the chat’s project to see its full path before it opens. Scripts are shown in their folder and never run.
+
+## When a chat stops
+
+If a reply is cut off, the transcript says so and offers **Continue**. Chats that were working when the computer went to sleep are checked once it wakes. Any that ended are asked to go on, up to three times in a row. A closed lid still puts the computer to sleep.
+
+The panel remembers its tabs for each chat and reopens on the one you left, including after a restart. Terminals aren’t kept.
 
 ## Sidebar and chat groups
 

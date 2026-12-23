@@ -2,7 +2,7 @@
 
 The [GitHub (Slate) plugin](github-slate) adapts Zeron's MIT-licensed GitHub plugin for Slate. Its Issues page uses the same GitHub CLI access as pull requests. The [root license](../LICENSE) covers both. The source lives outside the template overlay so the plugin can be reviewed, enabled and removed independently.
 
-Zeron 0.3.33 runs plugins as trusted code and removes the desktop network guard. Check the signer and review the source before enabling a plugin. GitHub (Slate) uses GitHub, the network, your clipboard, `git` and `gh`. Its manifest retains the command and permission declarations used by Zeron's engine. Choose `--only slate` to install the template alone.
+Zeron 0.3.39 runs plugins as trusted code and removes the desktop network guard. Check the signer and review the source before enabling a plugin. GitHub (Slate) uses GitHub, the network, your clipboard, `git` and `gh`. Its manifest retains the command and permission declarations used by Zeron's engine. Choose `--only slate` to install the template alone.
 
 The [installer](installer) uses Python's standard library and the public Zeron MCP tools over standard input and output. It checks the bundle before submitting either package. Zeron verifies the signatures and handles consent. No shell profile edits, plugin toggles or template folder writes are needed.
 

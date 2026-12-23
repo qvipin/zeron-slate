@@ -72,7 +72,7 @@ CI (`.github/workflows/ci.yml`) runs all three on every push and pull request.
 
 To test the edit summary, copy `scripts/slate_summary_fixture.luau` into the UI root and `scripts/slate_summary.test.luau` into its `tests/` directory. Run `zgx test <ui-directory> "Slate summary"`. The fixture exercises embedded patches and simulates deferred loading, failure and retry.
 
-Zeron 0.3.33 provides browser focus handling. Slate keeps the composer shortcut hint and inherits the browser module from Zeron. Verify panel close and reopen in the shell fixture, where the panel can animate to zero width.
+Zeron provides browser focus handling. Slate keeps the composer shortcut hint and inherits the browser module from Zeron. Verify panel close and reopen in the shell fixture, where the panel can animate to zero width.
 
 ## Zeron releases
 

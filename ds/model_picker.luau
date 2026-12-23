@@ -13,6 +13,7 @@ local Tooltip = require("@self/tooltip")
 local PrivateText = require("@self/private_text")
 local context_usage = require("@self/context_usage")
 local locale = require("@self/locale")
+local motion = require("@self/motion")
 
 export type Harness = { id: string, label: string, mark: Mark.Name, icon: string?, auto: boolean? }
 export type Choice = { id: string, label: string }
@@ -61,7 +62,11 @@ export type Props = {
 	open_with: State<number>?,
 	showing: State<boolean>?,
 	fold: (() -> number)?,
+	-- Slate: look for models again, from the panel itself (`shown` where
+	-- that can be asked for, `busy` until the agents have all answered).
+	refresh: Refresh?,
 }
+export type Refresh = { run: () -> (), busy: () -> boolean, shown: () -> boolean }
 
 local LEAD = "lead"
 local CHOICES_W = 232
@@ -81,6 +86,9 @@ local function ordered(m: Model): { Option }
 	return out
 end
 local STARRED = "*starred"
+-- A tab's box. The refresh beside them is as wide as sets its glyph on the
+-- column of the chevrons below it (a row's inset and half a chevron).
+local TAB, REFRESH = 32, 30
 
 local FAVORITES = ui.persist("model_favorites", {} :: { [string]: boolean })
 
@@ -255,24 +263,6 @@ return ui.component(function(props: Props): Node
 		return if said and said ~= "" then said else nil
 	end
 	local bottom_up = props.bottom_up == true
-	local function chosen(opt: Option): Choice
-		local picks = if props.options then props.options:get() else {}
-		local id = picks[opt.id] or opt.default
-		for _, c in opt.choices do
-			if c.id == id then
-				return c
-			end
-		end
-		return opt.choices[1] or { id = opt.default, label = "" }
-	end
-	local function pick(opt: Option, choice: string)
-		if not props.options then
-			return
-		end
-		local now = table.clone(props.options:peek())
-		now[opt.id] = if choice == opt.default then nil else choice
-		props.options:set(now)
-	end
 	local favorites: State<{ [string]: boolean }> = props.favorites or FAVORITES
 	local function starred(value: string): boolean
 		return favorites:get()[value] == true
@@ -295,6 +285,60 @@ return ui.component(function(props: Props): Node
 		end
 		local first = harness_list()[1]
 		return if first then first.id else STARRED
+	end
+	-- The chip and the chat still belong to the selected model. Preview
+	-- the tab's default (or first model) while browsing another agent.
+	-- Starred mixes agents, so it has no default of its own.
+	local panel = ui.computed(function(): Model?
+		local id = tab:get()
+		local selected = current()
+		if not id or id == STARRED or (selected and selected.harness == id) then
+			return selected
+		end
+		local first: Model? = nil
+		for _, m in model_list:get() do
+			if m.harness == id then
+				if m.default then
+					return m
+				end
+				first = first or m
+			end
+		end
+		return first
+	end)
+	-- Edits to a preview belong to that model only. Escape or switching
+	-- tabs must never edit the selected model's options.
+	type Preview = { model: string, options: { [string]: string } }
+	local preview = ui.use_state(nil :: Preview?)
+	local function picks(): { [string]: string }
+		local m = panel:get()
+		if m and m.value ~= shown_id() then
+			local edits = preview:get()
+			return if edits and edits.model == m.value then edits.options else {}
+		end
+		return if props.options then props.options:get() else {}
+	end
+	local function chosen(opt: Option): Choice
+		local id = picks()[opt.id] or opt.default
+		for _, c in opt.choices do
+			if c.id == id then
+				return c
+			end
+		end
+		return opt.choices[1] or { id = opt.default, label = "" }
+	end
+	local function pick(opt: Option, choice: string)
+		local m = panel:get()
+		if not m or not props.options then
+			return
+		end
+		local now = table.clone(picks())
+		now[opt.id] = if choice == opt.default then nil else choice
+		if m.value == shown_id() then
+			props.options:set(now)
+		else
+			preview:set({ model = m.value, options = now })
+		end
 	end
 	local function levels(): { EffortSlider.Level }
 		local m = current()
@@ -342,9 +386,8 @@ return ui.component(function(props: Props): Node
 			label = label,
 			role = "tab",
 			shrink = 0,
-			w = 32,
-			h = 32,
-			relative = true,
+			w = TAB,
+			h = TAB,
 			items = "center",
 			justify = "center",
 			rounded = "$zeron.icon_button.radius",
@@ -355,23 +398,125 @@ return ui.component(function(props: Props): Node
 			hover = { bg = "$hover", color = "$text.primary" },
 			active = { bg = "$pressed" },
 			on_click = function()
+				if viewed() ~= id then
+					preview:set(nil)
+				end
 				tab:set(id)
 			end,
 			glyph,
-			ui.show(
-				shown,
-				ui.div {
-					absolute = true,
-					left = 8,
-					right = 8,
-					top = if bottom_up then -4 else nil,
-					bottom = if bottom_up then nil else -4,
-					h = 2,
-					rounded = "$radius.full",
-					bg = "$accent",
-				}
-			),
 		}
+	end
+	-- Slate: the page shown, by its tab's place (Starred first, then each
+	-- agent as listed; -1 while its agent isn't among them).
+	local page = ui.computed(function(): number
+		local id = viewed()
+		if id == STARRED then
+			return 0
+		end
+		for i, h in harness_list() do
+			if h.id == id then
+				return i
+			end
+		end
+		return -1
+	end)
+	-- One line under the tabs, gliding to the one shown (T3's, Zeron's own
+	-- `Tabs`), not one under each that comes and goes.
+	local function underline(): { Node }
+		local across = TAB + ((ui.theme.get("zeron.space.hair") :: number?) or 2)
+		local at = ui.computed(function(): number
+			return math.max(0, page:get()) * across
+		end)
+		local function line(x: any): Node
+			return ui.div {
+				id = "model-picker-underline",
+				absolute = true,
+				left = 8,
+				w = TAB - 16,
+				top = if bottom_up then 0 else nil,
+				bottom = if bottom_up then nil else 0,
+				h = 2,
+				rounded = "$radius.full",
+				bg = "$accent",
+				pointer_events = "none",
+				x = x,
+			}
+		end
+		-- (Two of them: the setting can change while the composer stands.)
+		return {
+			ui.show(function(): boolean
+				return page:get() >= 0 and not motion.reduced()
+			end, line(ui.spring(at, { stiffness = 380, damping = 34 }))),
+			ui.show(function(): boolean
+				return page:get() >= 0 and motion.reduced()
+			end, line(at)),
+		}
+	end
+	-- Its arrows turn while the agents are asked, and come round to rest.
+	local function refresh_button(): Node?
+		local refresh = props.refresh
+		if not refresh then
+			return nil
+		end
+		local el: Element? = nil
+		local run: any = nil
+		local function spin(on: boolean)
+			if not el or motion.reduced_now() then
+				return
+			end
+			if on and not run then
+				run = anime.animate(el, { rotate = { 0, 360 }, duration = 900, ease = "linear", loop = true })
+			elseif not on and run then
+				run:cancel()
+				run = nil
+				anime.animate(el, { rotate = 360, duration = 240, ease = "outCubic" })
+			end
+		end
+		ui.effect(function()
+			spin(refresh.busy())
+		end)
+		ui.on_cleanup(function()
+			if run then
+				run:cancel()
+			end
+		end)
+		local function says(): string
+			return if refresh.busy() then "Refreshing models…" else "Refresh models"
+		end
+		return ui.show(refresh.shown, ui.div {
+			h = TAB,
+			shrink = 0,
+			items = "center",
+			justify = "center",
+			IconButton {
+				id = "model-picker-refresh",
+				label = says,
+				tooltip = says,
+				tone = "quiet",
+				color = function(): string
+					return if refresh.busy() then "$text.primary" else "$text.tertiary"
+				end,
+				w = REFRESH,
+				h = REFRESH,
+				on_click = function()
+					if not refresh.busy() then
+						refresh.run()
+					end
+				end,
+				ui.div {
+					on_mount = function(node: Element)
+						-- (Opened again mid-way: these arrows, not the last ones.)
+						if run then
+							run:cancel()
+							run = nil
+						end
+						el = node
+						spin(refresh.busy())
+					end,
+					Icon { name = "refresh", size = 14 },
+				},
+			},
+		})
 	end
 	local starred_tab = tab_of(
 		STARRED,
@@ -499,20 +644,27 @@ return ui.component(function(props: Props): Node
 	local function provider_of(m: Model?): string?
 		return if m and m.provider then m.provider.id else nil
 	end
-	local function accounts(): { Account }
-		local m = current()
+	local function accounts_for(m: Model?): { Account }
 		return (if m and props.accounts then props.accounts(m.harness, m.value, provider_of(m)) else nil) or {}
 	end
-	local function group(): AccountGroup?
-		local m = current()
+	local function accounts(): { Account }
+		return accounts_for(panel:get())
+	end
+	local function group_for(m: Model?): AccountGroup?
 		return if m and props.account_group then props.account_group(m.harness, provider_of(m)) else nil
 	end
-	local function has_account_row(): boolean
-		if #accounts() > 0 then
+	local function group(): AccountGroup?
+		return group_for(panel:get())
+	end
+	local function has_account(m: Model?): boolean
+		if #accounts_for(m) > 0 then
 			return true
 		end
-		local g = group()
+		local g = group_for(m)
 		return g ~= nil and g.add ~= nil
+	end
+	local function has_account_row(): boolean
+		return has_account(panel:get())
 	end
 	local function account_label(): string
 		local g = group()
@@ -526,16 +678,96 @@ return ui.component(function(props: Props): Node
 		end
 		return nil
 	end
-	local function in_use(): Account?
-		for _, a in accounts() do
+	local function active(list: { Account }): Account?
+		for _, a in list do
 			if a.active then
 				return a
 			end
 		end
 		return nil
 	end
+	local function in_use(): Account?
+		return active(accounts())
+	end
 	local function used(a: Account?): number
 		return if a and a.used then a.used else 0
+	end
+
+	-- What a menu's row says of an account under its address.
+	local function account_words(a: Account?): string
+		local plan, detail = if a then a.plan or "" else "", if a then a.detail or "" else ""
+		return if plan ~= "" and detail ~= "" then `{plan} · {detail}` else plan .. detail
+	end
+
+	local function account_email(reveal: boolean, most: number): Node
+		return PrivateText {
+			function(): string
+				local a = in_use()
+				return if a then a.email else ""
+			end,
+			reveal = reveal,
+			truncate = true,
+			text_size = "$font.size.md",
+			color = "$text.tertiary",
+			max_w = most,
+			shrink = 1,
+		}
+	end
+
+	local function account_left(tooltip: Node?): Node
+		return ui.show(function(): boolean
+			local a = in_use()
+			return a ~= nil and a.used ~= nil
+		end, ui.text {
+			function(): string
+				return context_usage.summary(used(in_use()))
+			end,
+			tooltip = tooltip,
+			tabular = true,
+			shrink = 0,
+			text_size = "$font.size.md",
+			color = function(): string
+				local f = used(in_use())
+				return if f >= 0.8 then context_usage.usage_ink(f) else "$text.tertiary"
+			end,
+		})
+	end
+
+	-- Slate: one account, in use, and none to add from here: nothing to pick,
+	-- so its row is a line to read, with no menu (nor its chevron) to open.
+	local function lone_account(): boolean
+		local list, g = accounts(), group()
+		if #list == 0 or (g and g.add and g.on_add) then
+			return false
+		end
+		for _, a in list do
+			if a.id ~= list[1].id then
+				return false
+			end
+		end
+		return list[1].active == true
+	end
+
+	local function account_line(): Node
+		local function words(): string
+			return account_words(in_use())
+		end
+		local row: ContainerProps = {
+			id = "model-picker-account",
+			pr = ui.raw(12.5, "with no chevron of its own, the line ends where the chevrons' ink does, not their box"),
+			cursor = "default",
+			hover = {},
+			active = {},
+			ui.text { account_label, text_size = "$font.size.md", color = "$text.primary", grow = 1, min_w = 0, truncate = true },
+			account_email(true, 144),
+			account_left(Tooltip { words }),
+			ui.show(function(): boolean
+				local a = in_use()
+				return a ~= nil and a.used == nil and (a.detail or "") ~= ""
+			end, ui.div { id = "model-picker-account-trouble", shrink = 0, color = "$text.tertiary", tooltip = Tooltip { words }, Icon { name = "danger-triangle", size = 14 } }),
+		}
+		Menu.look(row)
+		return ui.row(row)
 	end
 
 	local function account_row(): Node
@@ -553,15 +785,12 @@ return ui.component(function(props: Props): Node
 				for _, a in accounts() do
 					if type(a) == "table" and a.id ~= nil and not seen[a.id] then
 						seen[a.id] = true
-						local words = { a.plan or "", a.detail or "" }
 						table.insert(out, {
 							value = a.id,
 							label = a.email,
 							private = true,
 							disabled = not a.active and not a.can_switch,
-							description = if words[1] ~= "" and words[2] ~= ""
-								then `{words[1]} · {words[2]}`
-								else words[1] .. words[2],
+							description = account_words(a),
 						})
 					end
 				end
@@ -607,7 +836,7 @@ return ui.component(function(props: Props): Node
 				})
 			end,
 			on_choose = function(id: string)
-				local m = current()
+				local m = panel:get()
 				if m and props.on_account then
 					props.on_account(m.harness, id)
 				end
@@ -624,33 +853,8 @@ return ui.component(function(props: Props): Node
 					ui.show(function(): boolean
 						return in_use() == nil
 					end, ui.text { locale.t("ds.model_picker.no_account"), shrink = 0, text_size = "$font.size.md", color = "$text.tertiary" }),
-					PrivateText {
-						function(): string
-							local a = in_use()
-							return if a then a.email else ""
-						end,
-						reveal = false,
-						truncate = true,
-						text_size = "$font.size.md",
-						color = "$text.tertiary",
-						max_w = 128,
-						shrink = 1,
-					},
-					ui.show(function(): boolean
-						local a = in_use()
-						return a ~= nil and a.used ~= nil
-					end, ui.text {
-						function(): string
-							return context_usage.summary(used(in_use()))
-						end,
-						tabular = true,
-						shrink = 0,
-						text_size = "$font.size.md",
-						color = function(): string
-							local f = used(in_use())
-							return if f >= 0.8 then context_usage.usage_ink(f) else "$text.tertiary"
-						end,
-					}),
+					account_email(false, 128),
+					account_left(),
 					Menu.chevron(),
 				}
 				Menu.look(row)
@@ -660,8 +864,11 @@ return ui.component(function(props: Props): Node
 	end
 
 	local function usage_ring(): Node
+		local function selected_account(): Account?
+			return active(accounts_for(current()))
+		end
 		return ui.show(function(): boolean
-			local a = in_use()
+			local a = selected_account()
 			return a ~= nil and a.used ~= nil and (props.fold == nil or props.fold() < 2)
 		end, ui.div {
 			id = "model-picker-usage",
@@ -669,14 +876,14 @@ return ui.component(function(props: Props): Node
 			shrink = 0,
 			tooltip = Tooltip {
 				function(): string
-					local a = in_use()
+					local a = selected_account()
 					return if a then a.detail else ""
 				end,
 			},
 			context_usage.Ring {
 				ink = context_usage.usage_ink,
 				fraction = function(): number
-					return used(in_use())
+					return used(selected_account())
 				end,
 			},
 		})
@@ -716,30 +923,107 @@ return ui.component(function(props: Props): Node
 	local accessory = bolt()
 	type Owned = { model: Model, option: Option }
 	local owned = ui.computed(function(): { Owned }
-		local m = current()
+		local m = panel:get()
 		local out: { Owned } = {}
 		for _, o in if m then ordered(m) else {} do
 			table.insert(out, { model = m :: Model, option = o })
 		end
 		return out
 	end)
+	-- Slate: a tab's own rows (its account, its models' options) come and go
+	-- under the tabs, and the panel keeps its size: the list gives what they
+	-- gain and takes back what they lose, on one spring. (Its window is the
+	-- system's, resized whole: easing that a frame at a time stutters.)
+	local function token(name: string, default: number): number
+		return (ui.theme.get(name) :: number?) or default
+	end
+	local function has_steady(): boolean
+		local m = current()
+		return m ~= nil and ((m.efforts ~= nil and #m.efforts > 0) or (m.fast == true and fast ~= nil))
+	end
+	local function tall(m: Model?): number
+		local n = (if has_account(m) then 1 else 0) + (if m and m.options then #m.options else 0)
+		return if n == 0 then 0 else n * token("zeron.menu.row", 28) + (n - 1) * token("zeron.list.gap", 2)
+	end
+	-- What sets the rows off from what they stand by: a gap over the
+	-- reasoning, or the foot's own rule and padding with nothing under them.
+	local function set_off(): number
+		return if has_steady() then token("zeron.list.gap", 2) else 1 + token("space.1", 4) * 2
+	end
+	local base = ui.computed(function(): number
+		return tall(current())
+	end)
+	local spare_to = ui.computed(function(): number
+		local now = tall(panel:get())
+		return base:get() - now - (if base:get() == 0 and now > 0 then set_off() else 0)
+	end)
+	local spare = ui.use_state(spare_to:peek())
+	local function spared(): number
+		-- On whole pixels: what the list gives is just what the rows take.
+		return math.round(spare:get() * 2) / 2
+	end
+	local function own_shown(): boolean
+		return base:get() > 0 or spared() < -set_off()
+	end
+	local stop: (() -> number)? = nil
+	local aimed, was_base = spare_to:peek(), base:peek()
+	ui.effect(function()
+		local to, under = spare_to:get(), base:get()
+		local out = expanded:get() or current() == nil
+		local stays, there = under == was_base, to == aimed
+		aimed, was_base = to, under
+		if out and stays and there then
+			return
+		end
+		if stop then
+			stop()
+			stop = nil
+		end
+		if out and stays and not motion.reduced_now() then
+			stop = ui.spring_to(spare, to, { response = 0.28, bounce = 0, most = 320 })
+		else
+			spare:set(to)
+		end
+	end)
 	local foot: { Node } = {
-		ui.show(has_account_row, account_row()),
 		ui.show(
-			function(): boolean
-				return #owned:get() > 0
-			end,
-			ui.column {
+			own_shown,
+			ui.div {
+				id = "model-picker-own",
 				w_full = true,
-				ui.each(owned, function(it: Owned): Node
-					return option_row(it.option)
-				end, {
-					key = function(it: Owned): string
-						return `{it.model.value}/{it.option.id}`
-					end,
+				shrink = 0,
+				overflow = "hidden",
+				h = function(): number
+					return math.max(0, base:get() - spared() - (if base:get() == 0 then set_off() else 0))
+				end,
+				ui.column {
 					w_full = true,
+					shrink = 0,
 					gap = "$zeron.list.gap",
-				}),
+					ui.show(function(): boolean
+						return has_account_row() and lone_account()
+					end, account_line()),
+					ui.show(function(): boolean
+						return has_account_row() and not lone_account()
+					end, account_row()),
+					ui.show(
+						function(): boolean
+							return #owned:get() > 0
+						end,
+						ui.column {
+							w_full = true,
+							ui.each(owned, function(it: Owned): Node
+								return option_row(it.option)
+							end, {
+								key = function(it: Owned): string
+									return `{it.model.value}/{it.option.id}`
+								end,
+								w_full = true,
+								gap = "$zeron.list.gap",
+							}),
+						}
+					),
+				},
 			}
 		),
 		ui.show(
@@ -833,6 +1117,7 @@ return ui.component(function(props: Props): Node
 			return { title = locale.s("ds.model_picker.not_found"), hint = locale.s("ds.model_picker.not_found_hint", { where = where, q = q }) }
 		end,
 		on_open = function()
+			preview:set(nil)
 			tab:set(nil)
 			expanded:set(false)
 			if props.on_accounts_open then
@@ -847,13 +1132,19 @@ return ui.component(function(props: Props): Node
 		end,
 		keep_open = true,
 		on_choose = function(v: string)
+			local edits = preview:peek()
 			props.model:set(v)
+			if edits and edits.model == v and props.options then
+				props.options:set(edits.options)
+			end
+			preview:set(nil)
 			expanded:set(false)
 			tab:set(nil)
 		end,
 		on_escape = function(): boolean
 			if expanded:peek() then
 				ui.batch(function()
+					preview:set(nil)
 					expanded:set(false)
 					tab:set(nil)
 				end)
@@ -864,22 +1155,36 @@ return ui.component(function(props: Props): Node
 		width = 300,
 		open_with = props.open_with,
 		showing = props.showing,
-		head = ui.scroll_x {
+		page = function(): number
+			return page:get()
+		end,
+		spare = { now = spared, to = spare_to },
+		head = ui.row {
 			theme = { zeron = { icon_button = { radius = corner } } },
 			w_full = true,
 			h = 36,
 			mt = if bottom_up then ui.raw(-4, "the tab bar meets the rule") else nil,
 			mb = if bottom_up then nil else ui.raw(-4, "the tab bar meets the rule"),
-			fade_x = { 20, 20 },
-			fade_overflow = true,
-			wheel_across = true,
-			ui.row {
+			gap = "$space.1",
+			items = if bottom_up then "end" else "start",
+			ui.scroll_x {
+				grow = 1,
+				min_w = 0,
 				h = 36,
-				gap = "$zeron.space.hair",
-				items = if bottom_up then "end" else "start",
-				starred_tab,
-				agent_tabs,
+				fade_x = { 20, 20 },
+				fade_overflow = true,
+				wheel_across = true,
+				ui.row {
+					h = 36,
+					relative = true,
+					gap = "$zeron.space.hair",
+					items = if bottom_up then "end" else "start",
+					starred_tab,
+					agent_tabs,
+					table.unpack(underline()),
+				},
 			},
+			refresh_button(),
 		},
 		extra = ui.column {
 			w_full = true,
@@ -888,9 +1193,7 @@ return ui.component(function(props: Props): Node
 			table.unpack(foot),
 		},
 		extra_when = function(): boolean
-			local m = current()
-			return m ~= nil
-				and ((m.efforts ~= nil and #m.efforts > 0) or (m.fast == true and fast ~= nil) or #ordered(m) > 0 or has_account_row())
+			return own_shown() or has_steady()
 		end,
 		placement = props.placement,
 		bottom_up = bottom_up,

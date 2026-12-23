@@ -13,9 +13,11 @@ local ds = require("@ds")
 local Pulls = require("@app/screens/shell/plugin_links")
 local Dictation = require("@app/screens/chat/dictation")
 local T = require("@ds/transcript")
+local VideoViewer = require("@ds/video_viewer")
 local lanes = require("@app/screens/chat/lanes")
 local TurnGlue = require("@app/screens/chat/turn_glue")
 local store = require("@app/screens/chat/store")
+local model_refresh = require("@app/screens/chat/model_refresh")
 local prefs = require("@app/screens/settings/prefs")
 local locale = require("@ds/locale")
 local sessions = require("@account/sessions")
@@ -25,6 +27,8 @@ local Dock = require("@app/screens/chat/dock")
 local CloudTray = require("@app/screens/chat/cloud_tray")
 local LinkNotice = require("@app/screens/chat/link_notice")
 local ReplyImages = require("@app/screens/chat/reply_images")
+local CarryOn = require("@app/screens/chat/carry_on")
+local ExternalFile = require("@app/screens/chat/external_file")
 local FileLinks = require("@app/screens/chat/file_links")
 local LinkChips = require("@app/screens/chat/link_chips")
 local LinkMenu = require("@app/screens/chat/link_menu")
@@ -69,7 +73,20 @@ local M = {}
 
 -- These buffers belong to this module. A background close must check
 -- the same states the composer uses, including an edit's saved draft.
+-- (Asked of every finished agent: only those a composer was made for have
+-- any, and asking doesn't make them.)
+local composed = ui.state("chat_lanes_composed", {} :: { [string]: boolean })
+local function compose(chat: string)
+	ui.on_mount(function()
+		if not composed:peek()[chat] then
+			composed:set_key(chat, true)
+		end
+	end)
+end
 function M.has_draft(chat: string): boolean
+	if not composed:peek()[chat] then
+		return false
+	end
 	return ui.state(`chat_lane_draft_{chat}`, ""):peek() ~= ""
 		or next(ui.state(`chat_lane_atoms_{chat}`, {}):peek()) ~= nil
 		or ui.state(`chat_lane_editing_{chat}`, nil :: any):peek() ~= nil
@@ -272,6 +289,9 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	-- (Its draft kept by the chat, as its picks: a switch of tabs or a
 	-- reload finds it as it was; a passage quoted from its transcript lands
 	-- in it.)
+	if not own_draft then
+		compose(chat)
+	end
 	local draft = own_draft or ui.state(`chat_lane_draft_{chat}`, "")
 	local atoms = own_atoms or ui.state(`chat_lane_atoms_{chat}`, {} :: { ComposerAtoms.AtomEntry })
 	-- Its draft's chips: one draft's per chat (screens/chat/shared), wherever
@@ -303,6 +323,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		end,
 		chosen = ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean }),
 		asked = ui.state(`chat_split_asked_{chat}`, nil :: any),
+		messages = view.messages,
 		-- (A steer glides in its own transcript, as its sends do.)
 		name = name,
 		say = function(tone: string, key: string)
@@ -779,6 +800,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		account_group = accounts.account_group,
 		on_account = accounts.on_account,
 		on_accounts_open = accounts.on_accounts_open,
+		refresh_models = model_refresh(),
 		-- What its context holds: the chat page's ring and card, from the
 		-- side chat's own numbers (once it has run and they're reported).
 		usage = function(): any
@@ -796,6 +818,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		branch = branch,
 		branches = where.branches,
 		branches_empty = where.branches_empty,
+		branch_waiting = where.branch_waiting,
 		branch_fixed = branch_fixed,
 		-- (Work in's "New project": the shell's New project palette.)
 		on_new_project = function()
@@ -804,11 +827,13 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 				add.open()
 			end
 		end,
-		on_send = function(text: string)
-			-- Editing a queued message: Send saves it.
+		-- (False where the field keeps what it holds.)
+		on_send = function(text: string): boolean?
+			-- Editing a queued message: Send saves it, and the draft set aside
+			-- for it is back in the field.
 			if editing:peek() then
 				edits.finish("commit")
-				return
+				return false
 			end
 			-- A draft that is only one of Zeron's own commands runs it.
 			local command = completions.command_of(draft:peek())
@@ -833,7 +858,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			local is_unsent = lanes.unsent:peek()[chat] ~= nil
 			if is_unsent and where.blocked:peek() then
 				notice:set({ tone = "danger", text = where.blocked:peek(), dismissable = true })
-				return
+				return false
 			end
 			ui.batch(function()
 				draft:set("")
@@ -844,6 +869,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			-- What it carries goes with it, as the chat page's does.
 			local chips = Shared.take_cargo_of(chat)
 			local pack = Carried.pack(chips, words, words)
+			VideoViewer.remember(pack.attachments, chat)
 			-- (Each command or skill picked: its canonical reference.)
 			-- (And each reference to what it carries, `@` picked: its name.)
 			local typed = Carried.settle(Invocations.encode(pack.typed), chips)
@@ -1104,6 +1130,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 			finders[slot], pickers[slot], focusers[slot] = nil, nil, nil
 		end
 	end)
+	compose(chat)
 	local lane_draft = ui.state(`chat_lane_draft_{chat}`, "")
 	local lane_atoms = ui.state(`chat_lane_atoms_{chat}`, {} :: { ComposerAtoms.AtomEntry })
 	local zone, carrying, carrying_session = Shared.own_drop_zone(`lane.{slot}`, chat, function()
@@ -1167,18 +1194,32 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		local s = route.session:peek()
 		return if s then s.id else nil
 	end
-	local function open_link(target: string)
+	local open_external, external_dialog = ExternalFile.controller(function() return view.session:peek() end)
+	-- (`direct`: a file whose own path was pressed.)
+	local function open_link(target: string, direct: boolean?)
 		local other = string.match(target, "^zeron%-chat:([%w%-_]+)$")
 		if other then
 			route.open_session(other)
 			return
 		end
 		local s = view.session:peek()
-		local r = FileLinks.resolve(target, if s then s.cwd else nil)
+		local r = FileLinks.for_session(target, s)
+		if r and r.outside then
+			if direct then ExternalFile.open(s, r.path) else open_external(r.path) end
+			return
+		end
 		local panel: any = boundary.load("@app/screens/panel")
 		local home = home_session()
-		if r and not r.outside and panel and panel.open_file and home then
-			(panel.open_file :: any)(home, r.path, route.project:peek(), { line = r.line, column = r.column, end_line = r.end_line })
+		if r and panel and panel.open_file and home then
+			-- (At work in a checkout of its own, its files are that one's, not
+			-- the copies of the chat it's beside.)
+			local root: any = r.project
+			local whole: any = route.session:peek()
+			if not root and s and whole and type(s.cwd) == "string" and type(whole.cwd) == "string"
+				and (s.cwd ~= whole.cwd or (s.device and whole.device and s.device ~= whole.device)) then
+				root = { id = s.id, chat = s.id, device = s.device or whole.device, path = s.cwd, name = string.match(s.cwd, "([^/\\]+)[/\\]*$") or s.cwd }
+			end
+			(panel.open_file :: any)(home, r.path, route.project:peek(), { line = r.line, column = r.column, end_line = r.end_line }, root)
 		end
 	end
 	-- A passage quoted (its menu's Mention, or Attach): into its own draft.
@@ -1226,11 +1267,15 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		turn_state = if tab.kind == "subagent" then nil else TurnGlue.of(function(): any
 			return view.session:get()
 		end),
+		cut = if tab.kind == "subagent" then nil else CarryOn.of(view.session),
 		on_retry = function(message: string)
 			store.retry(chat, message)
 		end,
 		pictures = pictures,
 		sent_pictures = sent_pictures,
+		video_of = function(name: string): string?
+			return VideoViewer.find(name, chat)
+		end,
 		on_open_subagent = function(sub: any)
 			local home = home_session()
 			if home then
@@ -1285,7 +1330,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 					h_full = true,
 					min_h = 0,
 					pb = Dock.page_pad(),
-					ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
+					ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar(), external_dialog },
 				},
 				Dock.Dock { height = dock_h, composer = locked_composer(view, data.parent, dock_target), id = `lane-subagent-composer-{slot}` },
 			},
@@ -1317,7 +1362,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 					h_full = true,
 					min_h = 0,
 					pb = Dock.page_pad(),
-					ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
+					ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar(), external_dialog },
 				},
 				Dock.Dock { height = dock_h, composer = composer(chat, view, `lane.{slot}`, focus, open_model, lane_draft, lane_atoms, dock_target), id = `lane-composer-{slot}` },
 			}

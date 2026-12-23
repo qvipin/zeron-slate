@@ -46,6 +46,7 @@ local Icon = require("@self/icon")
 local Markdown = require("@self/markdown")
 local UserMessage = require("@self/user_message")
 local Lightbox = require("@self/lightbox")
+local VideoViewer = require("@self/video_viewer")
 local ReplyPicture = require("@self/reply_picture")
 local Visual = require("@self/visual")
 local Activity = require("@self/activity")
@@ -63,6 +64,8 @@ local motion = require("@self/motion")
 local locale = require("@self/locale")
 -- Slate: a settled reply's "Edited N files" card (Synara's).
 local EditedFiles = require("@self/edited_files")
+-- Slate: a turn Zeron cut off, and what goes on from there.
+local Interrupted = require("@self/interrupted")
 
 export type Tool = Activity.Tool
 export type Message = {
@@ -143,6 +146,8 @@ export type Props = {
 	-- caller's, for a message (nil: the working word). `sending`: a prompt
 	-- whose reply hasn't begun.
 	turn_state: ((m: Message, sending: boolean) -> TurnLine?)?,
+	-- Slate: its chat, for a turn that was cut off (ds/interrupted).
+	cut: Interrupted.Chat?,
 	-- "Jump to latest" pressed. (It has the keys, and leaves as the view
 	-- arrives: this says where they go instead of the next control's, which
 	-- may be another chat's.)
@@ -196,10 +201,13 @@ export type Props = {
 	-- another device reads them from there: screens/chat/reply_images'
 	-- `for_attachments`); without it, each path as it is.
 	sent_pictures: ReplyPicture.Pictures?,
+	-- Slate: where a video sent with its messages is, by its name.
+	video_of: ((name: string) -> string?)?,
 	-- A link in the conversation that isn't the web's (a file a reply
 	-- names, a prompt's file mention): what opens it. Without it, it's
 	-- styled only.
-	open_link: ((target: string) -> ())?,
+	-- (`direct`: a file whose own path was pressed, not a link's words.)
+	open_link: ((target: string, direct: boolean?) -> ())?,
 	-- Slate: the folder of the chat it shows, when that isn't the page's
 	-- (a side chat's): its edited files' rows open only while it's the
 	-- page's chat's folder, the one their paths are from (ds/edited_files).
@@ -377,6 +385,13 @@ local function strip(m: Message, row: State<Message>, hovered: () -> boolean): N
 		items = "center",
 		justify = if mine then "end" else "start",
 		selectable = false,
+		-- (Slate: empty over the working line while a reply is written, whose
+		-- own Continue takes the press: ds/interrupted.)
+		pointer_events = if row:peek().streaming == true
+			then function(): string
+				return if row:get().streaming == true then "none" else "auto"
+			end
+			else nil,
 		ui.presence(function(): string?
 			-- (Never while a reply is written. A settled message shows it
 			-- with or without its time: a time missing, as on a platform
@@ -800,6 +815,9 @@ type View = {
 	find: ((key: string) -> any)?,
 	-- Slate: what its edited files' card needs (ds/edited_files).
 	edited: EditedFiles.Context?,
+	-- Slate: the messages and the chat, for a turn cut off (ds/interrupted).
+	messages: State<{ Message }>?,
+	cut: Interrupted.Chat?,
 }
 
 -- A reply's thought being written, for its row (ds/activity's `thought`): the
@@ -923,8 +941,7 @@ end
 -- are asked for as it's built (`chat.reply_run`), so opening it hands this
 -- script its end's blocks alone, not its thousands.
 local function run_blocks(id: string, key: string): { Block }
-	local ok, list = pcall(ui.call_sync, "chat.reply_run", { id = id, key = key })
-	return if ok and type(list) == "table" then list else {}
+	return Interrupted.run(id, key)
 end
 local function aside_blocks(id: string): { Block }
 	local ok, list = pcall(ui.call_sync, "chat.reply_blocks", id)
@@ -935,6 +952,21 @@ end
 -- `sub_key`: a run's own blocks, windowed in turn, keyed under the run
 -- (Zeron 0.3.30).)
 local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?, sub_key: string?): Node
+	-- Slate: one interruption is one notice (ds/interrupted); a run's may
+	-- have begun in the run before it, or go on in the next.
+	local all_blocks = list
+	list = function(): { Block }
+		return Interrupted.fold(all_blocks(), if sub_key then function(by: number): { Block }
+			local runs = now().runs or {}
+			for i, r in runs do
+				if r.key == sub_key then
+					local other = runs[i + by]
+					return if other then run_blocks(m.id, other.key) else {}
+				end
+			end
+			return {}
+		end else nil)
+	end
 	local function block(b: Block, brow: State<Block>): Node
 		if b.kind == "tools" or b.kind == "work" then
 			return Activity {
@@ -1017,6 +1049,10 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 				reason = ReplyPicture.plain(b.text),
 			}
 		end
+		local cut = if b.kind == "text" and view and view.messages then Interrupted.read(b.text) else nil
+		if cut and view and view.messages then
+			return Interrupted.Notice(m, cut, view.messages :: any, view.cut, b.id)
+		end
 		-- Its words: the draft's while this is the text being written.
 		local function words(): string
 			local n = now()
@@ -1064,7 +1100,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 	if aside and not view then
 		list = function(): { Block }
 			local _ = now().runs
-			return aside_blocks(m.id)
+			return Interrupted.fold(aside_blocks(m.id))
 		end
 	end
 	if not view or (not aside and not sub_key and #(m.blocks or {}) <= LONG_REPLY and not m.streaming) then
@@ -1490,6 +1526,10 @@ local function reply(
 				end
 				-- (No turn to speak of: why, in the working word's place.)
 				local said = view and view.turn_state and view.turn_state(now(), false)
+				-- (Slate: its notice says so already.)
+				if said and said.text == ui.t("chat.turn_state.interrupted"):get() and Interrupted.last(now()) then
+					return nil
+				end
 				return if said then "said" else "working"
 			end, function(kind: string)
 				if kind == "said" then
@@ -1504,12 +1544,21 @@ local function reply(
 					-- (Where it stood as a slot of its own: the block gap less
 					-- the 4 its own line height already gives.)
 					mt = ui.raw(8, "the block gap less the indicator's own line spacing"),
-					Working {
-						since = function(): number
-							local m = now()
-							return m.turn_from or m.started or ui.now() / 1000
-						end,
-						seed = seed_of(m.id),
+					ui.row {
+						w_full = true, min_w = 0, gap = "$space.3", items = "center",
+						ui.div {
+							shrink = 0,
+							Working {
+								since = function(): number
+									local m = now()
+									return m.turn_from or m.started or ui.now() / 1000
+								end,
+								seed = seed_of(m.id),
+							},
+						},
+						if view and view.cut then Interrupted.Quiet { chat = view.cut, sign = function(): string
+							return Interrupted.sign(row:peek(), if draft then draft:peek() else nil)
+						end } else nil,
 					},
 				}
 			end, { exit = { opacity = 0, duration = 160 } }),
@@ -2832,13 +2881,14 @@ local function Transcript(props: Props): Node
 							open = props.open_link,
 							link_menu = props.link_menu,
 							pictures = props.sent_pictures,
+							video_of = props.video_of,
 							find = if find_for then find_for(`{m.id}:u`) else nil,
 						},
 						strip(m, state, hovered),
 						waiting_line(state, props.on_retry, props.turn_state),
 					}
 					-- (Slate: with `edited`, for its edited files' card.)
-					else reply(m, state, props.draft, hovered, props.compact, { turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for, edited = edited }),
+					else reply(m, state, props.draft, hovered, props.compact, { turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for, edited = edited, messages = messages, cut = props.cut }),
 			},
 		}
 	end
@@ -3045,6 +3095,7 @@ local function Transcript(props: Props): Node
 		h_full = true,
 		-- The lightbox a message's pictures open in (one a window draws).
 		Lightbox.Host(),
+		VideoViewer.Host(),
 		on_hover = function(inside: boolean)
 			if not inside then
 				hover:set("")

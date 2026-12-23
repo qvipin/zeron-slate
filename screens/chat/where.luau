@@ -53,6 +53,10 @@ end
 
 type Refs = { key: string, state: "idle" | "loading" | "ready" | "error" | "away", list: { store.Ref } }
 
+-- (Slate: the branch each project was on when last looked up, for its chip
+-- till it's looked up again: `branch_waiting`.)
+local current_branch: { [string]: string } = {}
+
 function M.bind(c: Choices)
 	local clock = ui.state("chat_where_clock", ui.now() / 1000)
 	ui.effect(function()
@@ -412,6 +416,11 @@ function M.bind(c: Choices)
 		if not c.active() or r.state ~= "ready" or #r.list == 0 then
 			return
 		end
+		for _, ref in r.list do
+			if ref.current then
+				current_branch[r.key] = ref.name
+			end
+		end
 		local chosen = c.branch:peek()
 		for _, ref in r.list do
 			if ref.name == chosen then
@@ -463,6 +472,17 @@ function M.bind(c: Choices)
 		return { title = ui.t("chat.where.branches_empty.none"), hint = ui.t("chat.where.branches_empty.none_hint") }
 	end
 
+	-- (Slate: a project's branches still being looked up: the one it was on
+	-- when last seen, or nothing yet, never "No ref", which rolled over into
+	-- its name a moment later.)
+	local function branch_waiting(): string?
+		local r = refs:get()
+		if r.state ~= "loading" then
+			return nil
+		end
+		return current_branch[r.key] or ""
+	end
+
 	local blocked = ui.computed(function(): string?
 		if not c.active() then
 			return nil
@@ -504,6 +524,7 @@ function M.bind(c: Choices)
 		projects = projects,
 		branches = branches,
 		branches_empty = branches_empty,
+		branch_waiting = branch_waiting,
 		blocked = blocked,
 		plan = plan,
 		refs = refs,

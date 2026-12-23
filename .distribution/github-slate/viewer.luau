@@ -746,16 +746,19 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 	end
 	local checks_open = ui.persist("github_checks_open", false)
 	local me_login = ui.persist("github_me", "")
+	local places = require("./places")()
 
 	return ui.component(function(props: { tab: any }): Node
 		local data = props.tab.data or {}
 		local url = data.url
+		local place = places.key(props.tab, url)
+		local left = places.of(place)
 		local gh = pulls
 		local detail = ui.use_state(nil :: Detail?)
 		local failed = ui.use_state(nil :: string?)
 		local loading = ui.use_state(true)
 		local version = ui.use_state(0)
-		local tab = ui.use_state("summary")
+		local tab = ui.use_state(left.tab or "summary")
 		local width = ui.use_state(0)
 		local scroll = ui.use_state(0)
 		local page_ref = ui.ref()
@@ -765,7 +768,8 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		local diffs = ui.use_state(nil :: { [string]: any }?)
 		local diff_failed = ui.use_state(nil :: string?)
 		local asked_diff = false
-		local chosen = ui.use_state("")
+		local chosen = ui.use_state(left.file or "")
+		local code_shown = false
 		local open = ui.use_state({} :: { [string]: boolean })
 		local folded = ui.use_state({} :: { [string]: boolean })
 		local filter = ui.use_state("")
@@ -938,6 +942,10 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			if tab:get() == "code" and detail:get() then
 				load_diff()
 			end
+		end)
+		ui.effect(function()
+			local file = chosen:get()
+			places.keep(place, tab:get(), if file ~= "" then file else nil)
 		end)
 
 		local function files_of(d: Detail): { Changes.File }
@@ -1177,10 +1185,17 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			if #files == 0 then
 				return EmptyState { title = T.s("viewer.code.no_files_title"), size = "sm" }
 			end
-			if chosen:peek() == "" then
+			local there = false
+			for _, f in files do
+				there = there or f.path == chosen:peek()
+			end
+			if not there then
 				chosen:set(files[1].path)
+			end
+			if not code_shown then
+				code_shown = true
 				if not split then
-					open:set({ [files[1].path] = true })
+					open:set({ [chosen:peek()] = true })
 				end
 			end
 			local after = blocks_under

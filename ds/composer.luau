@@ -14,6 +14,8 @@ local material = require("@self/material")
 local DropOverlay = require("@self/drop_overlay")
 local cargo = require("@self/composer_cargo")
 local Lightbox = require("@self/lightbox")
+local VideoViewer = require("@self/video_viewer")
+local VideoFrame = require("@self/video_frame")
 local dock = require("@self/composer_dock")
 local ask = require("@self/composer_ask")
 local mentions = require("@self/composer_mentions")
@@ -27,6 +29,47 @@ local Layout = require("@self/composer_layout")
 local ComposerMotion = require("@self/composer_motion")
 local EditorMenu = require("@self/editor_menu")
 local ComposerAtoms = require("@self/composer_atoms")
+
+-- Slate: a video's chip is a picture's, one of its frames in it; a file's,
+-- as Zeron's, where it has none to give.
+do
+	local chip = cargo.Chip
+	local MARK = 20
+	cargo.Chip = function(item: cargo.Item, row: State<cargo.Item>, props: cargo.Props): Node
+		local at: any = item
+		local path = at.path
+		if item.kind ~= "file" or at.on_host or type(path) ~= "string" or string.sub(path, 1, 1) ~= "/" or not VideoViewer.is_video(path) then
+			return chip(item, row, props)
+		end
+		local picture: any = table.clone(item)
+		picture.kind = "image"
+		picture.src = function(): any
+			return VideoFrame.of(path)
+		end
+		-- (The lightbox's: a video opens in its own viewer.)
+		local own: any = table.clone(props)
+		own.source = nil
+		return ui.show(function(): boolean
+			return VideoFrame.shows(path)
+		end, function(): Node
+			return ui.overlay {
+				relative = true,
+				shrink = 0,
+				chip(picture, row, own),
+				VideoFrame.Over {
+					path = path,
+					mark = MARK,
+					quiet = function(): boolean
+						local now = row:get()
+						return now.failed ~= nil or (now.progress ~= nil and now.progress < 1)
+					end,
+				},
+			}
+		end, function(): Node
+			return chip(item, row, props)
+		end)
+	end
+end
 
 type ViewGeometry = {
 	height: number, header_height: number, tray_inset: number,
@@ -91,6 +134,8 @@ export type Props = {
 	account_group: ((harness: string, provider: string?) -> ModelPicker.AccountGroup?)?,
 	on_account: ((harness: string, id: string) -> ())?,
 	on_accounts_open: (() -> ())?,
+	-- Slate: the model picker's own refresh.
+	refresh_models: ModelPicker.Refresh?,
 	context: (number | () -> number)?,
 	usage: (() -> Usage?)?,
 	over_art: (() -> boolean)?,
@@ -100,13 +145,16 @@ export type Props = {
 	branch: State<string?>?,
 	branches: ({ Dropdown.Item } | State<{ Dropdown.Item }> | () -> { Dropdown.Item })?,
 	branches_empty: ((query: string) -> Dropdown.Empty)?,
+	-- Slate: what the chip says while a project's branches are looked up.
+	branch_waiting: (() -> string?)?,
 	branch_fixed: (() -> Fixed?)?,
 	on_reach: ((reach: string) -> ())?,
 	-- Slate: where an open chat could go on to (see Move).
 	branch_move: Move?,
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
-	on_send: ((text: string) -> ())?,
+	-- (Slate: false where nothing was sent: the field keeps what it holds.)
+	on_send: ((text: string) -> boolean?)?,
 	on_stop: (() -> ())?,
 	on_escape: (() -> boolean)?,
 	on_attach: (() -> ())?,
@@ -1152,8 +1200,8 @@ return ui.component(function(props: Props): Node
 		if access_blocked() then
 			return
 		end
-		if props.on_send then
-			props.on_send(text)
+		if props.on_send and props.on_send(text) == false then
+			return
 		end
 		value:set("")
 	end
@@ -1521,6 +1569,7 @@ return ui.component(function(props: Props): Node
 			account_group = props.account_group,
 			on_account = props.on_account,
 			on_accounts_open = props.on_accounts_open,
+			refresh = props.refresh_models,
 			placement = { side = at, align = "end", offset = 6 },
 			open_with = props.open_model,
 			showing = props.model_open,
@@ -1791,6 +1840,14 @@ return ui.component(function(props: Props): Node
 			local g = `composer{lightboxes}`
 			group = g
 			open_image = function(id: string)
+				-- Slate: a video plays over the window, as a picture opens there.
+				for _, c in items:peek() do
+					local path = (c :: any).path
+					if c.id == id and c.kind == "file" and type(path) == "string" and VideoViewer.is_video(path) then
+						VideoViewer.open { path = path, name = c.name }
+						return
+					end
+				end
 				local images: { Lightbox.Item } = {}
 				local at = nil
 				for _, c in items:peek() do
@@ -2373,7 +2430,8 @@ return ui.component(function(props: Props): Node
 						return item.label
 					end
 				end
-				return v or locale.s("ds.composer.branch.no_ref")
+				local waiting = if v == nil and props.branch_waiting then props.branch_waiting() else nil
+				return v or waiting or locale.s("ds.composer.branch.no_ref")
 			end)
 			local function branch_name(): string
 				return branch_name_state:get()
@@ -2650,6 +2708,10 @@ return ui.component(function(props: Props): Node
 			open = props.tray,
 			narrow = narrow,
 			aside = props.aside,
+			room = function(): number
+				local w = pill_w:get()
+				return if w > 0 then w else 1000
+			end,
 			alerts = alerts,
 			on_alert_action = function(id: string)
 				if id == NOTICE then
@@ -2708,8 +2770,9 @@ return ui.component(function(props: Props): Node
 			bottom = 0,
 			h = tray_h,
 			pointer_events = "none",
-			enter = { opacity = { 0, 1 }, duration = 220, ease = "out(3)" },
-			exit = { opacity = 0, duration = 160 },
+			-- (Slate: there from the first frame and gone with it, as the
+			-- composer and its wallpaper are: a fade here lit the footer and
+			-- the pill's foot on every way into a new chat.)
 		}),
 		ui.column {
 			w_full = true,
@@ -2797,5 +2860,6 @@ return ui.component(function(props: Props): Node
 		gap = 0,
 		body,
 		if cargo_lightbox then Lightbox.Host() else nil,
+		if cargo_lightbox then VideoViewer.Host() else nil,
 	}
 end)

@@ -466,6 +466,7 @@ local function automatic(): Node
 		if state == "loading" then return "Looking for artwork…" end
 		if state == "error" then return "Couldn’t reload. Try again." end
 		if state == "found" then return "Favicon refreshed" end
+		if state == "kept" then return "Restart Zeron to update it" end
 		if state == "missing" then return "No favicon found" end
 		local p = project()
 		if p and (look.artwork(p) or artwork.get(p)) then return "Repository artwork" end

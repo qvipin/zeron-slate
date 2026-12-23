@@ -81,6 +81,8 @@ function z.s(k,args)
 	return strings[k] or k
 end
 function z.t(k) return function() return z.s(k) end end
+-- (Whose panel a page is in.)
+local chat = ui.state("issue_chat", "chat:a1")
 -- Exercise the real PR viewer at the same width with a matching title.
 local function pull_request()
 	function api.pr()
@@ -97,12 +99,13 @@ local function pull_request()
 	end
 	function api.diff() return task(function(ok) ok("") end) end
 	local Viewer = require("./github_slate/viewer")(z,api)
-	return Viewer {tab={data={url="https://github.com/acme/atlas/pull/42"}}}
+	return Viewer {tab={data={url="https://github.com/acme/atlas/pull/42"},place=chat:peek()}}
 end
 local issues = require("./github_slate/issues")(z,api)
 local Board = require("./github_slate/board")(z,issues,true)
 local function select(tab) picked:set(tab) end
-ui.command {id="issue_choose",title="Choose",run=function() select({data={url="https://github.com/acme/atlas/issues/42"}}) end}
+ui.command {id="issue_choose",title="Choose",run=function() select({data={url="https://github.com/acme/atlas/issues/42"},place=chat:peek()}) end}
+ui.command {id="issue_leave",title="Leave",run=function() picked:set(nil) end}
 return ui.row {
 	w_full=true,h_full=true,bg="$zeron.window",
 	ui.div { grow=1,min_w=0,h_full=true,Board { page={},panel={open_tab=select} } },

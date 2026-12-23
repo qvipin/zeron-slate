@@ -1,0 +1,55 @@
+local function open()
+	local app = mount("slate_checkout_fixture.luau")
+	app:resize(1340, 920)
+	app:frames(40)
+	app:click('#shell-sidebar >> role:button "Investigate handoff"')
+	app:frames(40)
+	return app
+end
+
+local function follow(app, name)
+	app:click(`role:link "{name}"`)
+	app:frames(40)
+	expect(app:error()).to_be_nil()
+end
+
+test("Slate checkout opens the project report from a worktree without swapping same-name files", function()
+	local app = open()
+	follow(app, "Report")
+	expect(app:has('role:dialog "File outside project"')).to_be(false)
+	expect(app:state("checkout_opened")).to_be("beacon|mac|/work/beacon|handoff/.planning/run/REPORT.md")
+	follow(app, "Worktree")
+	expect(app:state("checkout_opened")).to_be("checkout|mac|/work/trees/beacon/feature|handoff/.planning/run/REPORT.md")
+	local function tabs()
+		return app:state("panel_sessions")["chat:checkout"]
+	end
+	local worktree = tabs().active
+	expect(#tabs().tabs).to_be(2)
+	follow(app, "Report")
+	expect(#tabs().tabs).to_be(2)
+	expect(tabs().active == worktree).to_be(false)
+end)
+
+test("Slate checkout opens another project's file from there and asks about a folder in none", function()
+	local app = open()
+	follow(app, "Another project")
+	expect(app:has('role:dialog "File outside project"')).to_be(false)
+	local opened = app:state("checkout_opened")
+	expect(opened).to_contain("|mac|/work/atlas|REPORT.md")
+	-- (Its name starts as the project's does: it isn't in it.)
+	follow(app, "Other")
+	expect(app:has('role:dialog "File outside project"')).to_be(true)
+	app:click('role:button "Cancel"')
+	app:frames(25)
+	expect(app:state("checkout_opened")).to_be(opened)
+end)
+
+test("Slate checkout reveals a linked file from its actual project folder", function()
+	local app = open()
+	app:right_click('role:link "Report"')
+	app:frames(30)
+	app:click('role:menuitem ~"Reveal in"')
+	app:frames(30)
+	expect(app:state("calls")).to_contain("reveal:beacon:/work/beacon:handoff/.planning/run/REPORT.md")
+	expect(app:error()).to_be_nil()
+end)

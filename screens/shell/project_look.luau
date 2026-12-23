@@ -28,7 +28,9 @@ local files = ui.state("project_look_files", {} :: { [string]: string | false })
 local artworks = ui.state("project_look_artwork", {} :: { [string]: string | false })
 local asking: { [string]: boolean } = {}
 
-local answers: { { map: State<{ [string]: string | false }>, key: string, value: string | false, asked: string } } = {}
+-- (`version`: a search's, let go if a reload began since.)
+local revisions: { [string]: number } = {}
+local answers: { { map: State<{ [string]: string | false }>, key: string, value: string | false, asked: string, version: number? } } = {}
 local function write_answers()
 	if #answers == 0 then
 		return
@@ -37,6 +39,9 @@ local function write_answers()
 	answers = {}
 	local maps: { [any]: { [string]: string | false } } = {}
 	for _, a in got do
+		if a.version and revisions[a.key] ~= a.version then
+			continue
+		end
 		local next = maps[a.map]
 		if not next then
 			next = table.clone(a.map:peek())
@@ -50,8 +55,8 @@ local function write_answers()
 	end
 end
 local writing = false
-local function with(map: State<{ [string]: string | false }>, key: string, value: string | false, asked: string, soon: boolean?)
-	table.insert(answers, { map = map, key = key, value = value, asked = asked })
+local function with(map: State<{ [string]: string | false }>, key: string, value: string | false, asked: string, soon: boolean?, version: number?)
+	table.insert(answers, { map = map, key = key, value = value, asked = asked, version = version })
 	if soon then
 		ui.after(0, write_answers)
 	elseif not writing then
@@ -97,36 +102,86 @@ end
 
 -- A native icon can change without changing its filename. The file API
 -- returns a content-addressed image, which bypasses the old decoded bitmap.
-local function fresh_image(p: sessions.Project, src: string, done: (string) -> ())
-	local prefix = p.path .. "/"
-	if p.device ~= sessions.here:peek() or src:sub(1, #prefix) ~= prefix then
-		done(src)
+-- One above the project's own folder (a project inside a bigger repository)
+-- isn't the project's to read: it's read as a chat here reads a file
+-- elsewhere on this computer, a chat in the project's own folder first (a
+-- worktree's may be gone), then its others, then any. `done`'s second is
+-- whether it was read again: when not, `src` may still draw its old picture.
+local MOST_READERS = 4
+local function fresh_image(p: sessions.Project, src: string, done: (string, boolean) -> ())
+	-- (Another computer's artwork comes content-addressed already.)
+	if p.device ~= sessions.here:peek() then
+		done(src, true)
 		return
 	end
+	local readers: { { target: any, path: string } } = {}
+	local prefix = p.path .. "/"
+	if src:sub(1, #prefix) == prefix then
+		table.insert(readers, { target = { space = p.id, device = p.device, root = p.path }, path = src:sub(#prefix + 1) })
+	end
+	local inside, own, others = {}, {}, {}
+	for _, c in (sessions.now:peek() :: any).chats or {} do
+		if c.device == nil or c.device == p.device then
+			table.insert(if c.project ~= p.id then others elseif c.cwd == p.path then inside else own, { target = { chat = c.id, device = p.device, root = c.cwd }, path = src })
+		end
+	end
+	for _, list in { inside, own, others } do
+		for _, reader in list do
+			if #readers < MOST_READERS then
+				table.insert(readers, reader)
+			end
+		end
+	end
 	local api = require("@app/screens/files/api")
-	local target = { space = p.id, device = p.device, root = p.path }
-	local path = src:sub(#prefix + 1)
-	local function fallback() done(src) end
-	api.read(target, path):after(function(file: any)
-		if not file or not file.checkout then return fallback() end
-		api.image(target, path, file.checkout):after(function(image: any)
-			done(if image and image.src then image.src else src)
-		end, fallback)
-	end, fallback)
+	local function try(i: number)
+		local reader = readers[i]
+		if not reader then
+			done(src, false)
+			return
+		end
+		local function on()
+			try(i + 1)
+		end
+		api.read(reader.target, reader.path):after(function(file: any)
+			if not file then
+				return on()
+			end
+			api.image(reader.target, reader.path, file.checkout or ""):after(function(image: any)
+				if image and image.src then
+					done(image.src, true)
+				else
+					on()
+				end
+			end, on)
+		end, on)
+	end
+	try(1)
 end
 
-local revisions: { [string]: number } = {}
 local function want_artwork(p: sessions.Project, refresh: ((string) -> ())?)
 	local source = source_of(p)
 	local key, asked = source.key, `art:{source.key}`
 	if not refresh and (artworks:peek()[key] ~= nil or asking[asked]) then return end
 	local version = (revisions[key] or 0) + 1
 	revisions[key], asking[asked] = version, true
-	local function finish(src: string?)
+	local function finish(src: string?, read: boolean?)
 		if revisions[key] ~= version then return end
+		-- (As the window opens, every project's answer comes at once: written
+		-- together, as Zeron's are.)
+		if not refresh then
+			with(artworks, key, src or false, asked, false, version)
+			return
+		end
 		asking[asked] = nil
+		-- (Not read again: the picture it has stays, and says so.)
+		if src and read == false then
+			if not artworks:peek()[key] then
+				artworks:set_key(key, src)
+			end
+			refresh("kept")
+			return
+		end
 		artworks:set_key(key, src or false)
-		if not refresh then return end
 		if src then
 			refresh("found")
 		elseif p.git and p.device == sessions.here:peek() then

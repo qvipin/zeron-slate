@@ -144,6 +144,11 @@ test("Slate usage keeps three providers on one line at every sidebar size", func
 		for _, mode in { "left", "used" } do
 			flip(app, mode)
 			local values = if mode == "left" then { "47.66%", "23.46%", "87.66%" } else { "52.34%", "76.54%", "12.34%" }
+			-- (No room for decimals: whole numbers, inside the margin.)
+			if not app:has(`~"{values[1]}"`) then
+				expect(width <= 272).to_be(true)
+				values = if mode == "left" then { "48%", "23%", "88%" } else { "52%", "77%", "12%" }
+			end
 			local y, edge = nil, 0
 			for i, value in values do
 				local line = app:tree(`~"{value}"`):match("[^\n]+") or ""
@@ -153,9 +158,64 @@ test("Slate usage keeps three providers on one line at every sidebar size", func
 				expect(top).to_be(y)
 				expect(tonumber(x) > edge).to_be(true)
 				edge = tonumber(x) + tonumber(w)
-				expect(edge <= width).to_be(true)
+				expect(edge <= width - 11).to_be(true)
 				if i == 3 then
 					expect(line).to_contain(`{value} {mode}`)
+				else
+					expect(line).to_contain(`"{value}"`)
+				end
+			end
+		end
+	end
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate usage shares its row evenly between any number of providers", function()
+	local app = mount("shell_fixture.luau")
+	app:resize(1050, 800)
+	app:frames(30)
+	app:command("settings_stub.sign_in")
+	app:frames(30)
+	flip(app, "used")
+	local USED = { 0.89, 0.35, 0.07 }
+	local function box(selector: string): (number, number)
+		local x, w = app:tree(selector):match(" (%-?%d+),%-?%d+ (%d+)x%d+")
+		return tonumber(x) :: number, tonumber(w) :: number
+	end
+	for _, width in { 242, 300, 400 } do
+		app:set_state("shell_sidebar_width", width)
+		for n = 1, 3 do
+			local list, here = {}, {}
+			for i = 1, n do
+				local id = "agent" .. i
+				table.insert(list, { id = id, name = id, enabled = true })
+				here[id] = { { id = id, active = true, windows = { { label = "Week", used = USED[i] } } } }
+			end
+			app:set_state("agents", { state = "ready", list = list })
+			app:set_state("agents.on_device", { [""] = here })
+			app:frames(50)
+			local bars, ends = {}, {}
+			for i = 1, n do
+				local percent = `{math.round(USED[i] * 100)}%`
+				local said = if n < 3 or i == n then `"{percent} used"` else `"{percent}"`
+				local x, w = box(said)
+				ends[i] = { x, x + w }
+				local meter = `role:status "Week used, {percent}"`
+				if app:has(meter) then
+					local bx, bw = box(meter)
+					table.insert(bars, { bx, bw })
+				end
+			end
+			-- The last word ends on the gear's edge.
+			expect(math.abs(ends[n][2] - (width - 12)) <= 1).to_be(true)
+			-- A bar each, or none; of one length, not a stub; and what's
+			-- between two providers no more than their gap and a mark.
+			expect(#bars == n or (#bars == 0 and n == 3 and width == 242)).to_be(true)
+			for i, b in bars do
+				expect(b[2] >= 14).to_be(true)
+				expect(math.abs(b[2] - bars[1][2]) <= 1).to_be(true)
+				if i > 1 then
+					expect(b[1] - ends[i - 1][2] <= 12 + 16 + 5 + 1).to_be(true)
 				end
 			end
 		end
@@ -183,4 +243,39 @@ test("Slate usage keeps the workspace visible and context centered after a narro
 		expect(math.abs((context + context_end) - (send + send_end)) <= 1).to_be(true)
 	end
 	expect(app:error()).to_be(nil)
+end)
+
+test("Slate usage matches the shelf spacing and keeps the same clearance above the profile", function()
+	local app = mount("shell_fixture.luau")
+	app:resize(1100, 850)
+	app:frames(35)
+	app:command("settings_stub.sign_in")
+	app:set_state("shell_star_banner_dismissed", true)
+	app:set_state("slate_sidebar_usage", false)
+	app:command("sleep_a3")
+	app:frames(35)
+	app:set_state("agents.on_device", { [""] = { ["claude-code"] = {
+		{ id = "a1", active = true, windows = { { label = "Week", used = 0.63 } } },
+	} } })
+	app:frames(30)
+	local function middle(selector: string): number
+		local y, h = app:tree("#shell-sidebar >> " .. selector):match(" %d+,(%d+) %d+x(%d+)")
+		return tonumber(y) + tonumber(h) / 2
+	end
+	local archived = 'role:button "Archived 1"'
+	local profile = ".account-profile"
+	local clearance = middle(profile) - middle(archived)
+	for _, on in { true, false, true } do
+		app:click('#shell-sidebar >> role:checkbox "Usage"')
+		app:frames(35)
+		expect(app:has('#shell-sidebar >> "37% left"')).to_be(on)
+		local last = middle(archived)
+		if on then
+			local step = last - middle('role:button "Asleep 1"')
+			expect(middle('"37% left"') - last).to_be(step)
+			last = middle('"37% left"')
+		end
+		expect(middle(profile) - last).to_be(clearance)
+	end
+	expect(app:error()).to_be_nil()
 end)

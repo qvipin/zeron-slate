@@ -288,18 +288,21 @@ end
 
 -- Slate: a command past 32 KB (a long heredoc) isn't parsed: it shows as it
 -- is, and its line is cut early. What's parsed is remembered by its words,
--- a few hundred at most, as a row reads it many times while it streams.
+-- a few hundred at most, and a megabyte's worth, as a row reads it many
+-- times while it streams.
 local PARSE_MOST = 32 * 1024
 local LINE_MOST = 1024
 local REMEMBERED_MOST = 512
+local REMEMBERED_BYTES = 1024 * 1024
 local function remembered(): (t: { [string]: string }, k: string, value: string) -> ()
-	local n = 0
+	local n, bytes = 0, 0
 	return function(t: { [string]: string }, k: string, value: string)
 		if t[k] == nil then
 			n += 1
-			if n > REMEMBERED_MOST then
+			bytes += #k + #value
+			if n > REMEMBERED_MOST or bytes > REMEMBERED_BYTES then
 				table.clear(t)
-				n = 1
+				n, bytes = 1, #k + #value
 			end
 		end
 		t[k] = value
@@ -390,6 +393,12 @@ end
 -- Slate: a shell command's row (its verb "Ran"), not a tool's ("Used …").
 local function is_command(t: Tool): boolean
 	return t.kind == "exec" and t.verb == "Ran"
+end
+
+-- The host also uses exec for MCP and named tools. These have a tool name
+-- and optional arguments, so they need a different inspector from a shell.
+local function is_tool_call(t: Tool): boolean
+	return t.kind == "exec" and t.verb == "Used" and not t.prose
 end
 
 local function raw_command(t: Tool): string
@@ -494,11 +503,10 @@ local function tool_pictures(now: () -> Tool, shown: ReplyPicture.Pictures): Nod
 	return ReplyPicture.Thumbs { pictures = shown, items = entries, group = `tool:{group_id}`, set = entries }
 end
 
--- Slate: an opened command's detail without its call: Slate draws the whole
--- command itself (`full_command_block`), wrapped, instead of Zeron's call
--- block, which scrolls sideways.
+-- Slate draws the command or tool arguments. Keep the native detail view
+-- for results, including deferred output, patches and retry controls.
 local function detail_of(t: Tool): Tool
-	if not is_command(t) or t.prose or (t.call == nil and t.call_raw == nil) then
+	if not (is_command(t) or is_tool_call(t)) or t.prose or (t.call == nil and t.call_raw == nil) then
 		return t
 	end
 	local shown = table.clone(t)
@@ -565,6 +573,87 @@ local function full_command_block(command: () -> string): Node
 	}
 end
 
+-- Zeron formats a saved MCP call as "server · tool" followed by optional
+-- JSON. Only remove that first line if it names the tool in this row.
+local function arguments_of(t: Tool): string?
+	local call = t.call
+	if not call or call == "" then return nil end
+	local newline = call:find("\n", 1, true)
+	local head = if newline then call:sub(1, newline - 1) else call
+	if head == t.target or head:gsub(" · ", ".", 1) == t.target then
+		call = if newline then call:sub(newline + 1) else ""
+	end
+	return if call:find("%S") then call else nil
+end
+
+-- These describe the operation, never the result of a particular call.
+local TOOL_HELP: { [string]: { string } } = {
+	["zeron.zeron_discover"] = { "Finds available tools and their parameters.", "查找可用工具及其参数。" },
+	["zeron.list_harnesses"] = { "Lists agent providers and their connection status.", "列出智能体提供商及其连接状态。" },
+	["zeron.list_models"] = { "Lists the models offered by an agent provider.", "列出智能体提供商支持的模型。" },
+}
+
+local function tool_inspector(now: () -> Tool, detail: State<Tool>): Node
+	local zh = ui.locale.current == "zh-Hans"
+	local args = ui.computed(function(): string? return arguments_of(now()) end)
+	local function id(): string return now().id or "" end
+	return ui.column {
+		class = "tool-inspector", w_full = true, min_w = 0,
+		ui.div { w_full = true, h = 1, bg = "$border.subtle" },
+		ui.column {
+			w_full = true, min_w = 0, px = "$space.3", py = "$space.2", gap = "$space.1",
+			ui.presence(function(): string?
+				local help = TOOL_HELP[now().target or ""]
+				return if help and not args:get() and not ToolDetail.has(detail:get() :: any)
+					then help[if zh then 2 else 1] else nil
+			end, function(text: string): Node
+				return ui.text { text, wrap = true, text_size = "$font.size.sm", color = "$text.primary" }
+			end, { w_full = true }),
+			ui.show(function(): boolean return id() ~= "" end, ui.row {
+				w_full = true, items = "center", gap = "$space.2",
+				ui.text { if zh then "调用 ID" else "Call ID", shrink = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
+				ui.text { id, literal = true, min_w = 0, shrink = 1, truncate = true,
+					font = "$font.mono", text_size = "$font.size.sm", color = "$text.secondary" },
+				ToolDetail.CopyButton { text = id, compact = true },
+			}),
+			ui.presence(function(): string? return args:get() end, function(text: string): Node
+				local _, breaks = text:gsub("\n", "")
+				local code = ui.scroll_x {
+					w_full = true, fade_x = { 12, 24 }, fade_overflow = true,
+					ToolDetail.highlighted_node(text, "json", {
+						class = "tool-arguments", shrink = 0,
+						line_height = ui.raw(COMMAND_LINE, "match tool output"),
+					}),
+				}
+				return ui.column {
+					w_full = true, min_w = 0,
+					ui.row {
+						w_full = true, gap = "$space.2", items = "center",
+						ui.text { if zh then "参数" else "Arguments", text_size = "$font.size.sm", color = "$text.tertiary" },
+						ToolDetail.CopyButton { text = function() return text end, compact = true },
+					},
+					if breaks >= 12 then ui.scroll {
+						w_full = true, h = 12 * COMMAND_LINE, fade = { 12, 12 }, fade_overflow = true, code,
+					} else code,
+				}
+			end, { w_full = true }),
+			ui.show(function(): boolean
+				local t = detail:get()
+				return not args:get() and not ToolDetail.has(t :: any) and not (t.pictures and #t.pictures > 0)
+			end, ui.text {
+				function(): string
+					-- (Its name is all the transcript has: Zeron leaves the rest
+					-- out of it, though the agent's own log may have it.)
+					if now().failed then return if zh then "调用失败。Zeron 不在聊天中保留其详细信息。" else "Call failed. Zeron keeps its details out of the chat." end
+					if now().live then return if zh then "正在运行…" else "Running…" end
+					return if zh then "Zeron 不在聊天中保留此调用的详细信息。" else "Zeron keeps this call’s details out of the chat."
+				end,
+				wrap = true, text_size = "$font.size.sm", color = "$text.secondary",
+			}),
+		},
+	}
+end
+
 local Opened = ui.component(function(props: { now: () -> Tool, edits: EditedFiles.Reply?, pictures: ReplyPicture.Pictures?, command: (() -> string?)? }): Node
 	local now = props.now
 	local pictures = props.pictures
@@ -575,6 +664,7 @@ local Opened = ui.component(function(props: { now: () -> Tool, edits: EditedFile
 	return ui.column {
 		w_full = true,
 		min_w = 0,
+		if is_tool_call(now()) then tool_inspector(now, detail_tool) else nil,
 		if command
 			then ui.show(function(): boolean
 				return command() ~= nil
@@ -1080,6 +1170,7 @@ local function row(
 		if private_call(n) then
 			return false
 		end
+		if is_tool_call(n) then return true end
 		if in_flight() and is_command(n) and not n.prose then
 			return true
 		end
@@ -1434,7 +1525,7 @@ local function row(
 				bg = function(): string
 					return if showing() then "$zeron.prose.code.bg" else "#00000000"
 				end,
-				if t.kind == "exec"
+				if t.kind == "exec" and not is_tool_call(t)
 					then ui.show(showing, expanded_exec_header, function(): Node
 						return ui.show(can_open, function(): Node
 							return standard_header(true)

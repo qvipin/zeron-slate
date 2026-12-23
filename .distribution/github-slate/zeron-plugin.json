@@ -40,28 +40,29 @@
   ],
   "signature": {
     "files": {
-      "badge.luau": "d83a5f53124076548e7d7d6bc5d2965788843f201668288e46d5b4ff45632b1e",
-      "board.luau": "92fbd79833372d1fa2b4cffe26166863b9108d8028fc0c5e36aa6bb417b482c0",
+      "badge.luau": "e6d6bde3b852052f975302473ed952928084b74248581fd963f2d9a20700c7ad",
+      "board.luau": "4b7a2b00d4bad8d9fcc0946ec30d698b1bf55377ca273f301cfd1dfd1301baaa",
       "card_row.luau": "ee394d2cf797f7e0c685686f949fc00c865056983497e76b0cb392d640fcfa41",
       "detail_ui.luau": "be7657e841c435c0a15d62a9dd71aaf50cfc93026f891a2fe054aa7f56605c8b",
       "gh.luau": "99df5799e5c56e46f458cb46ab5368223711b275143fe6f525addfac5b440b1a",
-      "git_history.luau": "652ea6ffd776cc010604948013897988e2097083e3f38c4b1676d3e23ca8e27e",
-      "git_slot.luau": "25dcd351f387623531063477f03fc3acbaac62f6564cda630475fd79e1849518",
+      "git_history.luau": "a328dc5481f479191f80eef2ab22256f5f09d9f5c4241a785ab2047c4da1f3a2",
+      "git_slot.luau": "4743621682a8f3f2edc17ef18c1a8746892aef3b3a6a955937c77e78d7b3c3cf",
       "html.luau": "db5303c1f1b79a412394a89a666a762cd5ad87693e72a92e381ae6dd8fc84443",
       "icon.svg": "377ce3c0dd6181e4350bdc9816a3e6440f0f33ca9dafa3eeabbf837976fdf11f",
-      "init.luau": "52101abcedccdb19481bf45a1be1ee203759dbc32fdcdc5bc7ab80c5b38232d6",
-      "issues.luau": "59c3bdacb2165615ad6d4182a50eb4cd57a81d59b49fe50ed59074a526935977",
+      "init.luau": "56665db73f4a56efd24f58c77d4df336c75cba84de6b81df5f029dd38af4c4b0",
+      "issues.luau": "a96555e7ef2ee769ca0fcf9bbd27bbbfe204081c8e4156b480f113961b303521",
       "locales/en.json": "00f0e2634256930c6c5584f5d0047bb1f697d1df678fc06d498bb9dd721a4c76",
       "locales/zh-Hans.json": "4d240047d0d7ada8aa63ced623f010c847cc3463ad80db63918c30bd8fe40f0b",
       "notices.luau": "cc45199cab161a8dd5fcbe9383e200582aa971a69c118091cbc2936fd1b17b8c",
-      "panel_row.luau": "74c3d1a1162230dba97d65d68fd3b6e9cc6a9deb8ca08c39d6312fa9e6cd69e8",
+      "panel_row.luau": "547216adab9a5593e70b6e96ff0b21a73f5653ca54456ce588a02daaeafed8fa",
+      "places.luau": "e016782b07f0764f93e92a66f7d15d817d4cf78910874f405896e431576017bd",
       "pulls.luau": "33652910431900da7d12c7249432d59521f01d212c677211be4244d96b81e17d",
-      "viewer.luau": "d134bc7bb62793da4ef6fc1b2306beb8f9e60b6cebcfa049566a3260137334d5",
+      "viewer.luau": "777906efcf47cc8549341ac6d76b6e96a3894bfc59736b3173c6c33bb6845025",
       "watch.luau": "2880895e4dc0cc5e7099d41cdda0a10fe3fe337a4131031d86813da3fe1cb3e6",
       "zeron.luau": "66b8049da842b0dcd38bedd461c74ae3aa0863249032a1246a4086fea44d6185"
     },
     "key": "-LbT5V9Mi_zrnOPDOfV88PGtVV_526e_ubuhZXkpVKY",
-    "sig": "ysDguFv45E5Np7Nz-k9dUkfgBL_XsEIZ3S15E0gkJvloHh-RQ1FCx-_7XxJMGYYMCVN3VHNH1-rPgdrX0b0OAg"
+    "sig": "8aD2HIQTHF5nuh8oZNQCpJnL6YXsdAabKOVH91nkwOGijnMdWGH4uFKIkD-T4S-PMwsrnBskLgDvUoFH25ubAQ"
   },
-  "version": "0.2.4"
+  "version": "0.2.5"
 }

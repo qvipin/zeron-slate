@@ -75,10 +75,10 @@ test("Slate folders put the pin in the menu position and align icons with chats"
 	for _, density in {"folders","all"} do
 		app:set_state("slate_card_density",density)
 		app:frames(45)
-		local folder = app:tree(selector("Docs"))
-		local glyph = tonumber(folder:match("img (%d+),%d+ 18x18"))
+		local glyph = box(app:tree(selector("Docs") .. " >> .folder-open"), "img")
 		local icon = box(app:tree(selector("Fix the build")), 'button "Change icon for Atlas"')
-		expect(glyph + 9).to_be(icon.x + icon.w / 2)
+		expect(glyph.x).to_be(icon.x)
+		expect(glyph.w).to_be(icon.w)
 	end
 	local center = pin("Docs")
 	app:hover(selector("Docs"))
@@ -107,6 +107,10 @@ test("Slate folders reflect fold state independently of the project filter",func
 		app:hover(selector("Tidy the tests"))
 		app:frames(30)
 		expect(app:has(folder)).to_be(expanded)
+		local mark = if expanded then ".folder-open" else ".folder-closed"
+		local glyph = box(app:tree(selector("Docs") .. " >> " .. mark), "img")
+		expect(glyph.x).to_be(12)
+		expect(glyph.w).to_be(16)
 		expect(app:has(projects)).to_be(true)
 	end
 	expect(app:error()).to_be_nil()
@@ -153,5 +157,34 @@ test("Slate folders apply external fold changes to unpinned groups in one frame"
 	app:set_state("shell_sidebar_folded",{})
 	app:frames(1)
 	expect(gap(app,"Review","Answer the review")).to_be(2)
+	expect(app:error()).to_be_nil()
+end)
+
+test("Slate pinned cards move the pin beside Archive on hover without shifting the title", function()
+	local app = mount("shell_fixture.luau")
+	app:resize(1100, 800)
+	app:frames(40)
+	app:set_state("shell_places", { pinned = { "a1", "a3" }, sections = {} })
+	local chat = selector("Fix the build")
+	local function pin_end()
+		return tonumber(app:tree(chat):match("img (%d+),%d+ 12x12")) + 12
+	end
+	for _, density in { "full", "all" } do
+		app:set_state("slate_card_density", density)
+		app:frames(40)
+		local title = chat .. " >> .session-title"
+		local before = app:tree(title)
+		local clock = tonumber(app:tree(chat):match('"Working" (%d+),%d+'))
+		expect(clock - pin_end()).to_be(4)
+		app:hover(chat)
+		app:frames(20)
+		local archive = app:tree(chat .. ' >> role:button "Archive"')
+		local glyph = tonumber(archive:match("img (%d+),%d+ 14x14"))
+		expect(glyph - pin_end()).to_be(4)
+		expect(app:tree(title)).to_be(before)
+		app:hover(selector("Tidy the tests"))
+		app:frames(25)
+		expect(tonumber(app:tree(chat):match('"Working" (%d+),%d+')) - pin_end()).to_be(4)
+	end
 	expect(app:error()).to_be_nil()
 end)

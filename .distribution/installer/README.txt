@@ -1,6 +1,6 @@
 SLATE FOR ZERON
 
-Extract the entire folder and open Zeron 0.3.33. Leave it running.
+Extract the entire folder and open Zeron 0.3.39. Leave it running.
 
 On macOS open Install Slate.command. On Windows use Install Slate.cmd.
 On Linux run python3 install.py from this folder. The launcher needs Python
@@ -9,7 +9,7 @@ system, use the manual steps below.
 
 Check the signer on each request. Preview Slate and click Keep.
 
-Zeron 0.3.33 runs plugins as trusted code. Only install GitHub (Slate)
+Zeron 0.3.39 runs plugins as trusted code. Only install GitHub (Slate)
 if you trust its publisher. It uses GitHub, the network, your clipboard,
 git and gh. Sign in to gh for private pull requests and issues.
 In Settings → Plugins turn off built-in GitHub before enabling GitHub (Slate).

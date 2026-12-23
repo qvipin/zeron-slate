@@ -125,6 +125,10 @@ function M.bind(b: Bind): { [string]: any }
 	local at_typed = ui.computed(function(): boolean
 		return Draft.holds(b.text, "@")
 	end)
+	-- (Each on its own, so the lists aren't made again with every key.)
+	local hash_typed = ui.computed(function(): boolean
+		return Draft.holds(b.text, "#")
+	end)
 	local lists = ui.computed(function(): any
 		local base = sources:get()
 		local given = if type(base) == "table" then table.clone(base) else { ["/"] = {}, ["$"] = {} }
@@ -143,7 +147,7 @@ function M.bind(b: Bind): { [string]: any }
 			table.insert(at, a)
 		end
 		given["@"] = at
-		if b.project and Draft.holds(b.text, "#") then
+		if b.project and hash_typed:get() then
 			given.pull_project = b.project()
 			given.pull_chat = if b.chat and b.in_chat() then b.chat() else nil
 			given.pull_repo = Pulls.repository(given.pull_project)

@@ -93,6 +93,12 @@ export type Props = {
 	-- fill (a scope's menu: the sidebar's project filter); its search's
 	-- glyph in a row's glyph box, so the query starts where the names do.
 	check: boolean?,
+	-- Slate: the page its list shows, by its place among them (the model
+	-- picker's tabs): as it turns, the new page's rows come from its side.
+	page: (() -> number)?,
+	-- Slate: points the list takes from the rows under it (or, below 0,
+	-- gives them) so the panel keeps its size: as it eases, and where to.
+	spare: { now: () -> number, to: State<number> }?,
 }
 
 local ROW = 28
@@ -227,6 +233,14 @@ local TRIGGER = {
 }
 
 local CHIP_LABEL, CHIP_FADE = 160, 24
+
+-- Slate: a page's rows come in from its side, short of a row's own text
+-- inset, and at once: what they replace is gone the moment they start, so
+-- they're whole from the first frame. Faded in, the list was seen empty.
+local TURN = 10
+local function turn(side: number): { [string]: any }
+	return { x = { side * TURN, 0 }, duration = 200, ease = "outCubic" }
+end
 
 local function folding(open: () -> boolean, height: number, ...: Node): Node
 	return ui.column {
@@ -454,6 +468,12 @@ return ui.component(function(props: Props): Node
 	local hi = ui.use_state(nil :: string?)
 	local offset = ui.use_state(0)
 	local under = ui.use_state(nil :: string?)
+	-- Slate: the pointer is on the rows under the list, which light up on their
+	-- own: the list's last one doesn't stay lit with them.
+	local below = ui.use_state(false)
+	local function lit(v: string): boolean
+		return hi:get() == v and not below:get()
+	end
 	local function index_of(v: string?): number?
 		for i, item in shown:peek() do
 			if item.value == v then
@@ -489,21 +509,26 @@ return ui.component(function(props: Props): Node
 		remeasured:get()
 		return extent(shown:get())
 	end)
+	local spare = props.spare
+	local function spared(): number
+		return if spare then spare.now() else 0
+	end
 	local function list_height(): number
 		if #shown:get() == 0 then
 			return EMPTY_H
 		end
-		return math.min(VIEW, whole:get())
+		return math.min(VIEW + (if spare then spare.to:get() else 0), whole:get())
 	end
 	local function reveal(i: number)
 		local list = shown:peek()
 		local top, h = row_at(list, i)
 		local o = offset:peek()
-		local most = math.max(0, extent(list) - VIEW)
+		local view = VIEW + (if spare then spare.to:peek() else 0)
+		local most = math.max(0, extent(list) - view)
 		if top - GUTTER < o then
 			offset:set(math.max(0, top - GUTTER))
-		elseif top + h + GUTTER > o + VIEW then
-			offset:set(math.min(most, top + h + GUTTER - VIEW))
+		elseif top + h + GUTTER > o + view then
+			offset:set(math.min(most, top + h + GUTTER - view))
 		end
 	end
 	local actions: { Action } = props.actions or {}
@@ -522,6 +547,7 @@ return ui.component(function(props: Props): Node
 		return out
 	end
 	local function move(by: number)
+		below:set(false)
 		local list = stops()
 		if #list == 0 then
 			return
@@ -1017,7 +1043,11 @@ return ui.component(function(props: Props): Node
 					return true
 				elseif e.key == "Enter" then
 					local v = hi:peek()
-					if v then
+					if below:peek() then
+						-- Slate: nothing in the list is lit: Enter lights the row
+						-- it would take before it takes it.
+						below:set(false)
+					elseif v then
 						choose(v)
 					end
 					return true
@@ -1119,7 +1149,7 @@ return ui.component(function(props: Props): Node
 				local function trailing(item: Item): Node?
 					local node = if props.trailing_item
 						then props.trailing_item(item, function(): boolean
-							return hi:get() == item.value
+							return lit(item.value)
 						end)
 						else nil
 					local expanded = props.expanded
@@ -1150,7 +1180,7 @@ return ui.component(function(props: Props): Node
 							if value:get() == item.value and not props.check then
 								return "$zeron.menu.selected"
 							end
-							return if hi:get() == item.value then "$hover" else "#00000000"
+							return if lit(item.value) then "$hover" else "#00000000"
 						end,
 						on_hover = function(inside: boolean)
 							if inside then
@@ -1215,7 +1245,7 @@ return ui.component(function(props: Props): Node
 								},
 							}
 							elseif item.hint then named(item, function(): boolean
-								return hi:get() == item.value
+								return lit(item.value)
 							end)
 							else text(item_label),
 						if item.tag
@@ -1297,7 +1327,7 @@ return ui.component(function(props: Props): Node
 							w_full = true,
 							h = if props.expanded
 								then function(): number
-									return math.max(EMPTY_H, view_h:get()) - INSET * 2
+									return math.max(EMPTY_H, view_h:get()) + spared() - INSET * 2
 								end
 								else EMPTY_H - INSET * 2,
 							relative = true,
@@ -1364,7 +1394,12 @@ return ui.component(function(props: Props): Node
 					end
 					table.insert(rows, gated(ui.column { w_full = true, p = "$space.1", gap = "$zeron.list.gap", table.unpack(items) }))
 				else
-					local h = if props.expanded then view_h else list_height
+					local h: any = if props.expanded and spare
+						then function(): number
+							return view_h:get() + spared()
+						end
+						elseif props.expanded then view_h
+						else list_height
 					local list = ui.show(
 						function(): boolean
 							return #shown:get() > 0
@@ -1421,9 +1456,31 @@ return ui.component(function(props: Props): Node
 							local v = value:peek()
 							return if index_of(v) then v else nil
 						end
+						if props.page then
+							local page = props.page
+							local el: Element? = nil
+							local was = page()
+							ui.effect(function()
+								local now = page()
+								local side = if now > was then 1 else -1
+								local turned = now ~= was
+								was = now
+								if turned and el and not folded() then
+									anime.animate(el, motion.transition(turn(side)) :: any)
+								end
+							end)
+							list = ui.div {
+								w_full = true,
+								on_mount = function(node: Element)
+									el = node
+								end,
+								list,
+							}
+						end
 						list = ui.div {
 							w_full = true,
 							relative = true,
+							overflow = if props.page then "hidden" else nil,
 							list,
 							ui.show(
 								folded,
@@ -1510,7 +1567,9 @@ return ui.component(function(props: Props): Node
 				table.insert(rows, row)
 			end
 			if props.extra then
-				local foot = ui.column { w_full = true, rule(), ui.column { w_full = true, p = "$space.1", gap = "$zeron.list.gap", props.extra } }
+				local foot = ui.column { w_full = true, on_hover = function(inside: boolean)
+					below:set(inside)
+				end, rule(), ui.column { w_full = true, p = "$space.1", gap = "$zeron.list.gap", props.extra } }
 				table.insert(rows, if props.extra_when then ui.show(props.extra_when, foot) else foot)
 			end
 			local function finish(col: { [any]: any }): Node

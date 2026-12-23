@@ -276,3 +276,92 @@ test("Slate groups place the mixed rows at distinct screen positions", function(
 		previous = y
 	end
 end)
+
+local function edit(app: any, change: (state: any) -> ())
+	local state = table.clone(app:state("sessions") :: any)
+	local chats = {}
+	for i, c in state.chats do chats[i] = table.clone(c) end
+	state.chats = chats
+	change(state)
+	app:set_state("sessions", state)
+	app:frames(45)
+end
+
+test("Slate groups archive the whole group, whatever shelf holds a member", function()
+	local app = open()
+	app:set_state("activity_working_shelf", true)
+	group(app, { "a1", "a3" }, false)
+	-- a1 is at work, on the Working shelf: the group's row shows a3 alone.
+	options(app)
+	expect(app:tree('role:menuitem "Archive all"')).to_contain("disabled")
+	app:key("Escape")
+	app:command("finish")
+	app:frames(40)
+	edit(app, function(state)
+		for _, c in state.chats do
+			if c.id == "a1" then c.updated = os.time() - 9 * 86400 end
+		end
+	end)
+	-- Now in Earlier: still the group's.
+	options(app)
+	app:click('role:menuitem "Archive all"')
+	app:frames(40)
+	expect(app:state("calls")).to_contain("archive:a1")
+	expect(app:state("calls")).to_contain("archive:a3")
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate groups made from an old chat show with it", function()
+	local app = open()
+	edit(app, function(state)
+		for _, c in state.chats do
+			if c.id == "b2" then c.updated = os.time() - 9 * 86400 end
+		end
+	end)
+	app:click(SIDE .. ' >> role:button "Earlier 1"')
+	app:frames(45)
+	app:right_click(SIDE .. ' >> role:button "Answer the review"')
+	app:frames(20)
+	app:click('role:menuitem "Add to group"')
+	app:frames(50)
+	expect(app:has(SIDE .. ' >> role:button "Earlier 1"')).to_be(false)
+	app:key("Enter")
+	app:frames(30)
+	expect(app:has(SIDE .. ' >> role:button "New group"')).to_be(true)
+	expect(app:has(SIDE .. ' >> role:button "Answer the review"')).to_be(true)
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate groups show a chat pinned twice once, and keep to numbers and names", function()
+	local app = open()
+	app:set_state("slate_group_order", "custom")
+	app:set_state("shell_places", { pinned = { "a1", "a1", "b1" }, sections = {} })
+	app:frames(50)
+	expect(order(app):sub(1, 5)).to_be("a1,b1")
+	local _, n = order(app):gsub("a1", "")
+	expect(n).to_be(1)
+	expect(app:error()).to_be(nil)
+end)
+
+test("Slate groups keep a pin dropped under the last one among the pins", function()
+	local app = open()
+	app:set_state("slate_group_order", "custom")
+	app:set_state("shell_places", { pinned = { "a1", "a3", "b1" }, sections = {} })
+	app:set_state("slate_pin_layout", { "s:a3", "s:a1", "s:b1" })
+	app:frames(50)
+	-- (The fixture says its own list again as the pins are placed.)
+	edit(app, function(state)
+		local only = {}
+		for _, c in state.chats do
+			if c.id ~= "a2" and c.id ~= "b2" then table.insert(only, c) end
+		end
+		state.chats, state.archived = only, {}
+	end)
+	expect(order(app)).to_be("a3,a1,b1")
+	-- (The sidebar's middle: the list's empty foot, under its three cards.)
+	app:drag(SIDE .. ' >> role:button "Fix the build"', SIDE)
+	app:frames(50)
+	expect(order(app)).to_be("a3,b1,a1")
+	expect(table.concat((app:state("shell_places") :: any).pinned, ",")).to_be("a1,a3,b1")
+	expect(app:error()).to_be(nil)
+end)

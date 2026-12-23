@@ -16,9 +16,12 @@ local function pr_badge(id: string, panel: any): Node
 	end, Badge {
 		words = zeron,
 		pr = pr,
-		on_open = function()
+		on_open = function(e: any?)
 			local now = pr()
-			if now and panel then
+			-- (⌘ held, or Ctrl elsewhere: on GitHub, in the default browser.)
+			if now and e and e.cmd then
+				zeron.open_url(now.url)
+			elseif now and panel then
 				zeron.open({ session = id })
 				panel.open_tab {
 					kind = "github-pr",

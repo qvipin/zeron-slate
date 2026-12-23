@@ -533,7 +533,12 @@ return function(zeron: any, pulls: any, issues: boolean): (props: { page: any, p
 					local now = open:get()
 					return now ~= nil and now.url == item.url
 				end,
-				on_click = function()
+				on_click = function(e: any?)
+					-- (⌘ held, or Ctrl elsewhere: on GitHub, in the default browser.)
+					if e and e.cmd then
+						zeron.open_url(item.url)
+						return
+					end
 					open:set(item)
 					if props.panel then
 						props.panel.open_tab {

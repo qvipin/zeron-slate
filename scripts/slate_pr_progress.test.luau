@@ -318,3 +318,53 @@ test("Thread PRs keep a newer request if an older one finishes last", function()
 	expect(linked[1].order > linked[2].order).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
+
+test("Thread PRs read only a chat's newest replies when its history lands after them", function()
+	local app = open()
+	local s = table.clone(app:state("chat.session") :: any)
+	s.running = false
+	app:set_state("chat.session", s)
+	app:set_state("slate_thread_prs", { s2 = { items = { pr(12) }, hidden = {} } })
+	app:frames(20)
+	local function reply(i: number, command: string, output: string): any
+		return { id = `r{i}`, role = "assistant", text = "Done", streaming = false, tools = { exec(`t{i}`, command, output, 0) } }
+	end
+	local tail = { reply(59, "gh pr merge 12", "merged"), reply(60, "ls", "") }
+	app:set_state("chat.messages", tail)
+	app:frames(30)
+	local asked = app:state("test_pr_asked")
+	local all = {}
+	for i = 1, 58 do
+		-- An old reply far up opened one that isn't linked any more.
+		table.insert(all, reply(i, if i == 5 then "gh pr create" else "gh pr edit 12", if i == 5 then url(91) else ""))
+	end
+	table.insert(all, tail[1])
+	table.insert(all, tail[2])
+	app:set_state("chat.messages", all)
+	app:frames(40)
+	expect(#items(app)).to_be(1)
+	expect(app:state("test_pr_asked")).to_be(asked)
+	-- A new command afterwards still counts.
+	table.insert(all, reply(61, "gh pr create", url(41)))
+	app:set_state("chat.messages", all)
+	app:frames(30)
+	expect(#items(app)).to_be(2)
+	expect(app:error()).to_be(nil)
+end)
+
+test("Thread PRs ask for several links at once when a turn ends", function()
+	local app = mount("slate_pr_shell.luau")
+	app:resize(1200, 900)
+	app:frames(35)
+	app:set_state("plugins.settings", { { plugin = "github-slate", name = "GitHub (Slate)", settings = {}, values = {} } })
+	app:set_state("slate_thread_prs", { a1 = { items = { pr(12), pr(13), pr(14) }, hidden = {} } })
+	app:frames(20)
+	local batches, asked = app:state("test_pr_batches") :: number, app:state("test_pr_asked") :: number
+	app:set_state("pr_test_states", { ["13"] = "MERGED" })
+	app:command("finish")
+	app:frames(40)
+	expect(app:state("test_pr_asked")).to_be(asked + 3)
+	expect(app:state("test_pr_batches")).to_be(batches + 1)
+	expect((app:state("slate_thread_prs") :: any).a1.items[2].state).to_be("merged")
+	expect(app:error()).to_be(nil)
+end)

@@ -24,9 +24,12 @@ return function(zeron: any, watch: any)
 			local s = if now then now.state else nil
 			return if s and STATES[s] then s else "open"
 		end
-		local function open()
+		local function open(e: any?)
 			local now = pr()
-			if now and panel then
+			-- (⌘ held, or Ctrl elsewhere: on GitHub, in the default browser.)
+			if now and e and e.cmd then
+				zeron.open_url(now.url)
+			elseif now and panel then
 				panel.open_tab {
 					kind = "github-pr",
 					title = if now.title and now.title ~= "" then now.title else `#{now.number}`,

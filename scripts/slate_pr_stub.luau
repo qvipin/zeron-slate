@@ -36,6 +36,20 @@ pulls.fetch = function(pr: any, session: string?, project: string?, done: (any) 
 	end
 end
 
+-- One question for many is the same answers, by link.
+local batches = ui.state("test_pr_batches", 0)
+pulls.fetch_many = function(prs: { any }, done: (any) -> ())
+	batches:add(1)
+	local out, left = {}, #prs
+	for _, pr in prs do
+		pulls.fetch(pr, nil, nil, function(d: any)
+			out[pr.url:lower()] = d
+			left -= 1
+			if left == 0 then done(out) end
+		end)
+	end
+end
+
 -- The combined lookup is available when GitHub (Slate) is enabled.
 -- Keep the PR-only stub above to cover built-in GitHub and manual PR linking.
 pulls.fetch_number = function(repo: string, n: number, done: (any) -> ())

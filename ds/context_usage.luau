@@ -15,10 +15,13 @@ function M.display_fraction(used: number): number
 	return if M.mode:get() == "left" then 1 - f else f
 end
 
-function M.percent(used: number): string
+function M.percent(used: number, whole_only: boolean?): string
 	-- Round once so the two readings always add up to 100%.
 	local consumed = math.round(math.clamp(used, 0, 1) * 10000)
 	local hundredths = if M.mode:get() == "left" then 10000 - consumed else consumed
+	if whole_only then
+		return `{math.round(hundredths / 100)}%`
+	end
 	local whole, rest = math.floor(hundredths / 100), hundredths % 100
 	if rest == 0 then
 		return `{whole}%`
@@ -27,8 +30,8 @@ function M.percent(used: number): string
 	return `{whole}.{decimals}%`
 end
 
-function M.summary(used: number): string
-	return `{M.percent(used)} {M.mode:get()}`
+function M.summary(used: number, whole_only: boolean?): string
+	return `{M.percent(used, whole_only)} {M.mode:get()}`
 end
 
 function M.context_label(): string
