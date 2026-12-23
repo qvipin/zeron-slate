@@ -6,7 +6,7 @@ export type Pr = { number: number, title: string?, url: string?, state: string? 
 
 local STATES: { [string]: boolean } = { open = true, merged = true, closed = true, draft = true }
 
-return ui.component(function(props: { pr: () -> Pr?, on_open: () -> (), words: any }): Node
+return ui.component(function(props: { pr: () -> Pr?, on_open: (e: any?) -> (), words: any }): Node
 	local hovered = ui.use_state(false)
 	local function state(): string
 		local now = props.pr()

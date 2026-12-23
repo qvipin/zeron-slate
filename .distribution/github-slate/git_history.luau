@@ -138,8 +138,11 @@ return function(zeron: any, pulls: any)
 			tooltip = if pr.title then Tooltip { pr.title } else nil,
 			cursor = "pointer",
 			shrink = 0,
-			on_click = function()
-				if panel and pr.url then
+			on_click = function(e: any?)
+				-- (⌘ held, or Ctrl elsewhere: on GitHub, in the default browser.)
+				if pr.url and e and e.cmd then
+					zeron.open_url(pr.url)
+				elseif panel and pr.url then
 					panel.open_tab {
 						kind = "github-pr",
 						title = if pr.title and pr.title ~= "" then pr.title else `#{pr.number}`,

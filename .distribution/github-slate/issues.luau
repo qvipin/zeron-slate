@@ -108,6 +108,7 @@ return function(zeron: any, pulls: any)
 
 	-- Keep the disclosure preference across issue tabs and refreshes.
 	local description_open = ui.persist("github_issue_description_open", true)
+	local places = require("./places")()
 	local Viewer = ui.component(function(props: {tab: any}): Node
 		local url = (props.tab.data or {}).url
 		local owner, repo, number = parse(if type(url) == "string" then url else "")
@@ -118,7 +119,11 @@ return function(zeron: any, pulls: any)
 		-- Let short discussions size the panel so the action follows the
 		-- last comment. The scroll viewport shrinks to fit longer threads.
 		local content_height = ui.use_state(240)
-		local tab = ui.use_state("summary")
+		local place = places.key(props.tab, url)
+		local tab = ui.use_state(places.of(place).tab or "summary")
+		ui.effect(function()
+			places.keep(place, tab:get(), nil)
+		end)
 		local error_text = ui.use_state(nil :: string?)
 		local busy = ui.use_state(false)
 		local disposed = false
